@@ -34,6 +34,9 @@ _WHATSAPP_METADATA = frozenset({'whatsapp_native_type', 'whatsapp_native', 'what
 _WHATSAPP_NATIVE_KEYS = frozenset({'video', 'audio', 'sticker', 'location', 'contact', 'contacts',
                                    'reaction', 'poll', 'pollUpdate'})
 _WHATSAPP_NATIVE_MAX_BYTES = 16 * 1024
+# The Matrix adapter stamps every inbound event with the peer-bot flag Д7(б)
+# (``MatrixAdapter._build_inbound_event``); admission keeps exactly that one key.
+_MATRIX_METADATA = frozenset({'sender_is_bot'})
 _MEDIA_FIELDS = ('media_urls', 'media_types', 'media_text_inlined')
 
 
@@ -43,8 +46,16 @@ def _native_metadata(event):
     metadata = event.metadata
     if not metadata:
         return {}
-    if (not isinstance(metadata, dict) or event.source.platform.value != 'whatsapp'
-            or not set(metadata) <= _WHATSAPP_METADATA):
+    if not isinstance(metadata, dict):
+        return None
+    if event.source.platform.value == 'matrix':
+        # 4ef3dc3bb5a made the bot flag ride on every matrix input while this contract still
+        # allowed only WhatsApp keys: text admission refused (metadata) every message. Same
+        # closed-set rule, one key.
+        if set(metadata) <= _MATRIX_METADATA and all(type(v) is bool for v in metadata.values()):
+            return dict(metadata)
+        return None
+    if event.source.platform.value != 'whatsapp' or not set(metadata) <= _WHATSAPP_METADATA:
         return None
     kind, native = metadata.get('whatsapp_native_type'), metadata.get('whatsapp_native')
     if (kind is not None and not (isinstance(kind, str) and 0 < len(kind) <= 64)
