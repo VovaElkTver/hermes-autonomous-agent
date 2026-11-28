@@ -2,6 +2,7 @@
 import ast
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -118,12 +119,32 @@ async def test_native_codec_closed_metadata_contract_and_reply_expected(tmp_path
                     snapshot_native(runner, replace(event, **{name: bad}))
     finally:
         authority.db.close()
-    # Closed producer matrix: no other adapter stamps MessageEvent.metadata on ordinary inbound,
-    # so the WhatsApp keys above are the whole contract. A new producer must extend it here.
+    # Closed producer matrix: adapters that stamp MessageEvent.metadata on ordinary inbound
+    # must extend the admission contract (_MATRIX_METADATA / _WHATSAPP_METADATA) and be listed
+    # here. A new producer has to show up in this assertion.
     producers = set()
     for path in [*REPO.glob('gateway/platforms/**/*.py'), *REPO.glob('plugins/platforms/**/*.py')]:
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if (isinstance(node, ast.Call) and getattr(node.func, 'id', getattr(node.func, 'attr', '')) == 'MessageEvent'
                     and any(k.arg == 'metadata' for k in node.keywords)):
                 producers.add(path.relative_to(REPO).as_posix())
-    assert producers == {'plugins/platforms/whatsapp/adapter.py'}, producers
+    assert producers == {'plugins/platforms/whatsapp/adapter.py',
+                         'plugins/platforms/matrix/adapter.py'}, producers
+
+
+def test_matrix_native_metadata_contract():
+    """Д7(б): the matrix adapter stamps {'sender_is_bot': bool} on every inbound event;
+    admission keeps exactly that projection and refuses anything else (4ef3dc3bb5a rode on
+    a contract that still only knew WhatsApp keys and refused every matrix text input)."""
+    from gateway.session_envelope import _native_metadata
+
+    def ev(platform, metadata):
+        return SimpleNamespace(metadata=metadata, source=SimpleNamespace(platform=SimpleNamespace(value=platform)))
+
+    assert _native_metadata(ev('matrix', {'sender_is_bot': False})) == {'sender_is_bot': False}
+    assert _native_metadata(ev('matrix', {'sender_is_bot': True})) == {'sender_is_bot': True}
+    assert _native_metadata(ev('matrix', {})) == {}
+    for bad in ({'sender_is_bot': 'no'}, {'sender_is_bot': False, 'gateway_session_key': 'x'},
+                {'arbitrary': 1}, 'not-a-dict'):
+        assert _native_metadata(ev('matrix', bad)) is None, bad
+    assert _native_metadata(ev('telegram', {'sender_is_bot': False})) is None
