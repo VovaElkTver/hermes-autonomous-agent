@@ -515,3 +515,34 @@ prompt, детерминируемый бинарный grading, есть дол
 - У2: свой инженерный APEX из 33 elk-миров, rubric от Архитектора, gold от специалистов.
 Их валидные ориентиры объёма: ~4 критерия/задача, 12% задач с файловым выходом, est. hours
 на задачу.
+
+## Mercor org: OWE-Bench + CoworkerBench (28.11) — инженерная приёмка и агентский стенд
+
+https://huggingface.co/mercor/datasets — 10 репо; два ключевых, оба **Apache-2.0** (без NC и без
+«только-оценка», в отличие от apex-agents, см. секцию выше):
+
+1. **mercor/OpenWorldEngineer (OWE-Bench)** — 26 long-horizon инженерных задач в нативных
+   **Harbor**-пакетах (task.toml + environment/ + tests/). CAD-трек прямо в нашу линию AP242/
+   cad-studio: `drawing-to-cad`, `scan-to-cad`, `parametric-cad-reconstruction`; плюс
+   concrete-multistorey-building, dbf-aircraft-design, ML-системы (int4-decode-attention,
+   b300-attention-engine), perf (lvgl/micropython/skew-join), прогнозы (plume/storm-surge/seismic).
+   Скоринг — эталон для наших acceptance-критериев: детерминированный verifier в отдельном
+   контейнере, без LLM-судьи, held-out тесты не видны агенту, экспертные якоря
+   score=(raw−baseline)/(ceiling−baseline), 8 попыток, Elo-лидерборд. Провенанс и canary-строки
+   задокументированы; GPL-2.0 третьих лиц карантлен в LICENSES/.
+   Работа: прогнать CAD-поднабор базой vs LoRA-V5/V6 через наш paired-замер; импорт Harbor-пакетов
+   в наш workspace-профиль (формат сходный с harness-hub/traj2envs-rl — общий конвертер).
+2. **mercor/coworker-bench** (выложен 28.11) — симулированная организация: агент занимает рабочее
+   место на рабочий день, 100 задач / 60 профессий, почта/чат/календарь клоны рабочих приложений,
+   **коллеги — живые агенты других моделей на симулированных часах**; AI-судья по 566 checks.
+   SOTA 68% сингл / 50% во всех трёх ранах. Это бенч прямо для hermes-agency/флота: тестирует
+   координацию, Approval-гейты, «когда ждать другого» — нашу же предметку.
+   Работа: поставить наш agency-тулсет (expert-позиции) на поднабор задач, сверить с лидербордом.
+3. **apex-agents-v1.1** — v1.0 в docker-средах (apex-world/apex-verifier, archipelago-адаптер);
+   для LoRA-приёмки предпочесть v1.1 механику верификатора, intended-use «eval only» остаётся.
+4. **ApexAgentsRecipe EvalTraces** (480 + TBench2_1) — полные трейсы Qwen3.5-397B/3.6-35B до/после
+   SkyRL-RL — референс методики paired base-vs-trained, наш формат Trek1 совпадает.
+
+Стратегическая заметка: Mercor целиком мигрировал на Harbor-формат пакетов — вместе с harness-hub
+(вчерашнее золото) это дважды подтверждает: Harbor = de-facto формат агентских задач, нашему
+harness-контракту нужен импорт/экспорт Harbor.
