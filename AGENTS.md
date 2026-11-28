@@ -162,6 +162,7 @@ Every former god file is a **facade** (public entry points + the names other pac
 | `tools/`, `toolsets.py`, `model_tools.py` | `tools/AGENTS.md` | adding tools, registry, toolsets, delegation, session-scoped surface tools |
 | `plugins/`, `hermes_cli/plugins*.py` | `plugins/AGENTS.md` | plugin kinds, native compat contract, in-tree policy, boundary lint |
 | `controller/`, `plugins/{supervisor,fork-guardrails,controller}` | `docs/controller.md` | managed autonomy: ctl_* state lives in SCHEMA_SQL only; commands routed in gateway/run_inbound before the turn; causal DAG (ctl_causal_link, V-O9) in controller/causal.py |
+| `plugins/egm` (fork plugin) | skill `egm-goldfish-review` | Goldfish spec-review bridge: compiles reviewer prompts for plain `delegate_task` from a PINNED clone of google/elephant-goldfish-model (Apache-2.0, NOT vendored — provision by `git clone` + `git checkout 46933754e63c`; override path via `EGM_ROOT`), verifies reviewer artifacts (missing report = Failed Reviewer, never pass). Opt-in `plugins.enabled` + manual corpus clone — tool errors name both commands. |
 | `plugin-catalog/` | `plugin-catalog/README.md` | catalog admission rules (mirrored in the developer guide; keep identical) |
 | `tui_gateway/`, `ui-tui/` | `tui_gateway/AGENTS.md` | process model, JSON-RPC transport, slash flow |
 | `web/`, `hermes_cli/web_routers/` | `web/AGENTS.md` | dashboard embeds the real TUI |
