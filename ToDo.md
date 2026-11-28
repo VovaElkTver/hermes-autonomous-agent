@@ -557,3 +557,39 @@ harness-контракту нужен импорт/экспорт Harbor.
   (agent/verifier/world три образа); предметно (сверка счетов) близко elk, раскатать при нехватке.
 - Не брать: ACE (бытовые rubric-критерии, годится лишь шаблоном формулировок), CL-bench-samples
   (gated, «other»), apex-agents v1.0 (перекрыт v1.1).
+
+## FineEnvs (Harbor-среды) + доктрина «специфика форка -> датасет» (28.11)
+
+https://huggingface.co/datasets/FineEnvs/data-agent-harbor-train — 5 000 верифицированных
+задач «агент-аналитик данных» (датасет+вопрос из Kaggle-ноутбуков jupyter-agent, ответ в
+/workdir/answer.txt, детерминированный grader: exact -> numeric tolerance -> list/percent
+нормализация -> math-verify; ноль LLM-судей). **MIT — обучение разрешено** (уникально среди
+сегодняшних находок). Ресурсы: 1 CPU / 1 ГБ / GPU=0 — gpu.sh-гейт не трогается; общий
+base-image, данные хуком из бакета. Делёнки train/test/eval. Приоритет для stage3_rl — выше
+harness-hub/Mercor.
+Всего у FineEnvs 52 репо — фабрика Harbor-сред: MiMo-V2.6-RL-harbor-{terminal,code,cyber,...}
+(готовые RL-домены), **repo2rlenv-*** (20 репо: механизм конвертации git-репозиториев в RL-среды),
+qwen38-27b-harbor-rollouts (роллауты нашей модельной семьи — paired base-vs-trained даром),
+SmolDataEnvs-multiharness-sft (SFT в нескольких harness на одних задачах — третья сегодняшняя
+находка про «обвязка = переменная»).
+Ямы: allow_internet=true (контеминация вебом, выключается флагом), бакет-зависимость
+(зеркалить один раз на .100), gold из ноутбуков (верификация прогоном смягчает), schema 1.2
+молодая.
+
+Доктрина: специфика нашего форка превращается в датасет, четыре полки:
+1. **Форк-репа как SWE-bench-среда** (repo2rlenv-паттерн commit-runtime/pr-runtime): пары
+   «сломанный коммит -> фикс с регрессионным тестом» из нашей git-истории. Учебный пример
+   дня: 4ef3dc3bb5a сломал Matrix-приёмщик, cab008d9a4c починил,
+   test_matrix_native_metadata_contract = верификатор. RL-сред про admission/declaration-гейты,
+   controller followups, memory-лимиты — больше ни у кого нет.
+2. **Готовые верификаторы**: run_all.sh (AP242 gate-0, 29/29), Stellwand (970 подтверждённых
+   авто-вердиктов = gold; human-vs-critic = калибровка порога), 1C-резолв (34/34),
+   mail-gate _ledger (PASS/FAIL). Контракт тот же: instruction + sandbox + grader -> 1.0/0.0.
+3. **Треек-датасет из логов флота**: state.db нод + session.v4 (экстрактор mail-gate v2,
+   первая партия 1 098 траекторий) = SFT на НАШИХ тулсхемах, которых нет у вендоров; в связке
+   с AgentRx-разметкой (критический шаг+категория) — ещё и failure-supervision.
+4. **Elk-домены как data-agent-клон**: Секретариат/закупки/параметрические позиции/Разборная ->
+   «вот CSV/SQLite, вот вопрос, вот детерминируемый ответ», шаблон FineEnvs один в один.
+Работа: один конвертер «наша задача -> Harbor-пакет» (task.toml+Dockerfile+grader.py), он же
+импортирует OWE/traj2envs/data-agent в наш paired-замер (окупается дважды); + сплиты по
+source_trace и canary-строки.
