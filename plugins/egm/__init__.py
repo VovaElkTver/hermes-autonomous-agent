@@ -99,8 +99,9 @@ def handle_prepare(args: dict, **_kw) -> str:
     tasks = []
     for name in wanted:
         short = name.removeprefix("egm-")
-        sub = str(Path(outdir) / short)
-        report = f"{sub}/report.md"
+        # Native join end-to-end: f-string "/" here produced mixed-separator paths
+        # that broke both egm_check keys and win test assertions (win bug 29.11).
+        report = str(Path(outdir) / short / "report.md")
         goal = (f"Goldfish REVIEW as persona '{name}' of target document. "
                 f"Write the complete report, then reply with: report path, "
                 f"counts (Blocker/Major/Nit), one line per Blocker/Major.")
@@ -120,7 +121,10 @@ def handle_prepare(args: dict, **_kw) -> str:
     return json.dumps({
         "egm_root": str(root), "sha": _root_sha(root), "outdir": outdir,
         "delegate_tasks": [{k: v for k, v in t.items() if k != "_report"} for t in tasks],
-        "expected_reports": {t["_report"].split("/")[-2]: t["_report"] for t in tasks},
+        # Host-agnostic last directory: Windows children receive backslash paths,
+        # PurePath would resolve by HOST os, so split on BOTH separators (win bug 29.11).
+        "expected_reports": {re.split(r"[/\\]+", t["_report"].rstrip("/\\"))[-2]: t["_report"]
+                             for t in tasks},
         "orchestrator_notes": [
             "Spawn ALL tasks in ONE delegate_task call (parallel children).",
             "Children need explicit user permission for subagents on this fork — "

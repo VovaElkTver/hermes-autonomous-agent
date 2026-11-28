@@ -1,6 +1,7 @@
 """Regression tests for the EGM bridge plugin (prompt compiler + verifier)."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,7 @@ def test_prepare_emits_lease_scoped_paths_and_reads_personas(tmp_path):
     assert len(prep["delegate_tasks"]) == 2
     assert set(prep["expected_reports"]) == {"design", "style"}
     for persona, report in prep["expected_reports"].items():
-        assert report.endswith(f"/{persona}/report.md")  # lease pitfall 28.11
+        assert report.endswith(os.sep + persona + os.sep + "report.md")  # lease pitfall 28.11
     for t in prep["delegate_tasks"]:
         assert str(EGM / "agents") in t["context"]  # persona path, not copied text
         assert "ONLY allowed write" in t["context"]
@@ -81,7 +82,7 @@ def test_pipeline_gate_contracts(tmp_path):
         "standard": "none", "outdir": str(tmp_path / "g2")}))
     ctx2 = g2["delegate_tasks"][0]["context"]
     assert "comprehension.md" in ctx2 and "Standard: none" in ctx2
-    assert g2["expected_reports"]["comprehension"].endswith("comprehension/report.md")
+    assert g2["expected_reports"]["comprehension"].endswith("comprehension" + os.sep + "report.md")
     g1 = json.loads(egm.handle_prepare({
         "reviewers": ["egm-implementation-readiness"], "target": str(target),
         "standard": "implementation-readiness-standard",
@@ -90,4 +91,16 @@ def test_pipeline_gate_contracts(tmp_path):
     assert "implementation_readiness.md" in ctx1
     assert "implementation-readiness-standard.md" in ctx1
     assert "MISSING" not in ctx1
+
+
+@needs_clone
+def test_expected_reports_keys_survive_windows_separators(tmp_path):
+    """Win bug 29.11: backslash outdir must still key by persona, not full path."""
+    target = tmp_path / "doc.md"
+    target.write_text("# t\n")
+    prep = json.loads(egm.handle_prepare({
+        "target": str(target), "repo": str(tmp_path),
+        "outdir": "C:\\Users\\user\\projects\\egm-out",
+        "reviewers": ["design", "comprehension"]}))
+    assert set(prep["expected_reports"]) == {"design", "comprehension"}
 
