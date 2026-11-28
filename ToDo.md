@@ -453,3 +453,32 @@ may change without notice); в фокусе анализа — два механ
 свежий аналог SWE-bench-Live; проверить формат на совместимость со stage2_traces паков.
 Ссылка на механизм: github.com/MotifTechnologies/AgentTracer (не читан).
 
+
+## AgentRx (microsoft) — на разбор и внедрение (28.11)
+
+https://huggingface.co/datasets/microsoft/AgentRx — Agent Root Cause Attribution Benchmark
+(бумага arXiv 2602.02475v2, Microsoft). 170 вручную размеченных ПРОВАЛЬНЫХ траекторий из 4
+доменов (tau-bench retail, LinkedIn Flash, Magentic-One, RelWork-инциденты): критический шаг +
+категория из 9-клапанной таксономии (grounded theory): Instr./Plan Adherence, Invention of
+Information, Invalid Invocation, Misinterpretation of Output, Intent-Plan Misalignment,
+Under-specified Intent, Intent Not Supported, Guardrails Triggered, System Failure.
+Inter-annotator kappa=0.89; цена разметки измерена: 20–24 мин/траектория, 62,5 ч всего.
+
+Что брать (порядок работ):
+1. **Маппинг таксономии на наши классы** trace-стека (tool_trace_export.py / weekly-trace-digest
+   «топ-8 ПРИЧИН»): format-misuse, false_success, «not processed», пропуски инструкций — покрытие
+   почти полное; kappa=0.89 как норматив качества нашей разметки.
+2. **Механика constraint-диагноста в Observer-линию**: глобальные constraints из tool schema +
+   доменной политики, динамические из префикса траектории, guarded-проверка пошагово,
+   АУДИРУЕМЫЙ validation log нарушений — LLM-судья только поверх лога + чек-листа таксономии
+   (+75% локализации шага против бейзлайнов). Это our-доктрина «декларация без артефакта» в
+   published-виде; пилот — на наших cleaned-корпусах GEPA.
+3. **Калибровка классификатора**: 170 эталонных провалов как few-shot/eval-набор (шаг-локализация,
+   категория). Дополняет Zihan-Zoe same-skill-different-harness (там причинные лейблы успех/провал,
+   тут локализация шага) — не дубликаты. Appendix C «root cause ≠ first failure» — наш тезис.
+4. **Step-level failure labels = constraint-based supervision** для stage2/RL (Magentic-траеки
+   median 33 шага, до 130 — длинный горизонт с разметкой; наш класс К4 «потеря ходов»).
+
+Ограничения: 170 — мало как бенч, ценно как методология/калибровка; домены чужие — маппить, не
+копировать пороги; данные gated-auto — нужен HF-аккаунт с accepted terms (токена на ноде нет —
+решение Вл: заводить/нет). Лицензия cc-by-4.0 (коммерция ок, в отличие от CivilCADBench NC).
