@@ -593,3 +593,24 @@ SmolDataEnvs-multiharness-sft (SFT в нескольких harness на одни
 Работа: один конвертер «наша задача -> Harbor-пакет» (task.toml+Dockerfile+grader.py), он же
 импортирует OWE/traj2envs/data-agent в наш paired-замер (окупается дважды); + сплиты по
 source_trace и canary-строки.
+
+### Дополнение: глубокий проход по оргу FineEnvs (28.11, все ссылки проверены 200/API)
+
+- Фабрика работает на туле github.com/huggingface/Repo2RLEnv (владелец — орг huggingface, 813*,
+  создан 05.2026) поверх harbor-framework/harbor (7.5k*) + openenv/OpenEnv (2.9k*), визуализатор
+  HuggingFaceH4/harbor-visualiser. Провенанс пинится до ревизий: MiMo-среда — HF-ревизия
+  XiaomiMiMo/MiMo-V2.6-RL-oss@639865fd3374 (26.09.2026, проверено API), адаптер mimo_harbor 1.3.0.
+- Данные data-agent — HF-бакет AdithyaSK/jupyter-agent-kaggle-all (существует, API buckets),
+  не внешний GCS -> зеркалится на .100 штатно.
+- 19 моделей: они сами гоняют GRPO на своих средах. retroenv-qwen3.8-27b-grpo — на НАШЕЙ базе
+  (Qwen/Qwen3.8-27B), merged 55.6 ГБ; в -checkpoints — поштучные LoRA-адаптеры 435 МБ на шаг
+  (step 100..525, несколько ранов) — можно навешивать на нашу 27B без перезагрузки весов.
+  Пары LFM2.5-2.6B и Qwen3.5-2B «multiharness vs opencode» SFT/RL = опубликованная абляция
+  «данные те же, обвязка разная» (третье подтверждение доктрины harness-переменной за день).
+- data-agent-sft: 4 677 верифицированно-верных траекторий, TRL drop-in (messages+tools), MIT.
+- Риски-дополнения: «other»-лицензии у HF_ML_Tasksmith и половины repo2rlenv-* = унаследованы от
+  upstream (читать LICENSES перед каждым); geoguesser/PortSimEnv cc-by-sa (share-alike заражает);
+  fineproof — единственный их контур с llm-judge; qwen38-27b-harbor-rollouts без лицензии (base
+  Qwen apache-2.0, практически ок, формально пусто); Kaggle-data внутри jupyter-agent помечена
+  одним apache-2.0 поверх поштучных data-лицензий Kaggle — претензионный хвост на внутреннее
+  обучение не влияет.
