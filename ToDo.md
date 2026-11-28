@@ -636,8 +636,10 @@ harness-hub: ~400 шагов на 2×H200 (их пилот). Наш этап sta
   Ключевое: decode c1 65.4 ток/с ≈ 85–95% DRAM-предела (ускорять в лоб нельзя);
   масштабирование почти линейное (c8 = 453 суммарно); prefix caching уже включён и бьёт
   97%; рестарт serve 66 с (mmap-грабля не наша); в чекпойнте NVFP4 есть MTP-головки
-  (spec-decode множитель). Не тронуты: util 0.60 (29 ГБ простоя → KV +60% за рестарт),
-  пилот MTP, EXL3 Flash-Next all-VRAM (46 ГБ скачивание). Ждут слова.
+  (spec-decode множитель). **[29.11, «делай»] Оба дешёвых рычага внедрены в прод:**
+  util 0.85 + MTP k=2 — decode c1 65.4→**116.1** (x1.77), c8 453→708, KV 666k→1.09M;
+  tool-call сани чистый на base и LoRA. Отчёт `~/work/gpu-opt-2911/rtx5000-72gb-serve-tuned-v2.md`.
+  Не тронуто: EXL3 Flash-Next all-VRAM (46 ГБ скачивание) — ждёт слова.
 
 https://github.com/sybil-solutions/inference-optimisation-skill — MIT, Claude-format skill
 (SKILL.md + references/{ceilings,methodology,levers,gotchas,publishing}.md + scripts/
