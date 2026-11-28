@@ -429,3 +429,27 @@ harness); Daisuke675/scugnizz-v22-hermes-harness (самопальная син�
 harness-race/* и yitongl/harness_distillation (без License/описаний); ~150 хвостовых — lighteval
 2023, биотех/электрические «harness», daily-paper дампы, дубли.
 
+
+## Motif-Technologies/agenttracer — на последующий анализ (28.11)
+
+https://huggingface.co/datasets/Motif-Technologies/agenttracer — 1 023 агентские SFT-траектории
+(OpenAI-формат: conversations + tools + per-step tool_calls + eval-мета), всё сгенерировано Kimi-K3.
+Сами строки для нас пока «не берём» (синтетика 999/1023, стиль облачной модели, schema WIP —
+may change without notice); в фокусе анализа — два механизма:
+
+1. **ATTRIBUTION.md как шаблон для наших need2lora-паков.** Единственный встреченный датасет, где
+   посчитаны клаузулы ГЕНЕРИРУЮЩЕЙ модели до конца продукта: Kimi K3 License §2 (MaaS >$20М/год —
+   договор с Moonshot), §3 (>100М MAU или >$20М/мес — брендинг в UI), §4(a) internal-use exemption
+   НЕ покрывает редистрибуцию выходов (выложили адаптер — уже не internal use). Плюс: вербатим
+   лицензий 24 репо в LICENSES/ на точных коммитах, issue-текст вынесен за рамки лицензий репо.
+   Для elk обе клаузулы не срабатывают (не MaaS, MAU нет), но при выкладке наших LoRA на HF —
+   проверка генератора обязательна.
+2. **Построчный provenance внутри данных** — взять к себе в build_pack.py (~/need2lora):
+   source.synthetic{model, ground_truth, system_prompt} + extra{usage, missing_tools, error,
+   exit_status, steps, duration_s}. Ровно то, чего не хватило в инциденте «sft_all сгенерирован
+   старой моделью»: фильтр «строки только генератора X» должен быть тривиальным.
+
+Отдельно полезны 24 строки subset `swe` (реальные репо, те же, что в их ATTRIBUTION) — маленький
+свежий аналог SWE-bench-Live; проверить формат на совместимость со stage2_traces паков.
+Ссылка на механизм: github.com/MotifTechnologies/AgentTracer (не читан).
+
