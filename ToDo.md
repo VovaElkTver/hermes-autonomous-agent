@@ -731,3 +731,31 @@ pr-scope-advisory CI-адвайзор (их .github/scripts/review_pr.py) — и
 Границы: формат плагина под Antigravity/Claude — в Hermes ложатся только персоны/правила;
 полный EGM-lifecycle (bootstrap, resolve, review-loop, drift-report workflow'ы windsurf/*.md)
 разобрать при переносе отдельно.
+
+# MCP ext-events (SEP-3415) — следить, пилот poll на agency-mcp (28.11)
+
+https://github.com/modelcontextprotocol/ext-events — рабочая группа Tasks & Events MCP,
+beta-спека extension `io.modelcontextprotocol/events` (SEP-3415), Apache-2.0, лиды AWS/Microsoft
+(C. Liguori, C. McCaffrey и др.), push 25.11, reference-имплементаций ещё нет. Смысл: сервер MCP
+сам пушит клиенту состояние, три режима на выбор типа события: **poll** (events/poll по
+курсорам, первый null-курсор сам создаёт подписку, сервер stateless), **push** (долгий
+events/stream; на stdio — нотификации в stdout), **webhook** (events/subscribe с callback-URL +
+secret, POST с подписью Standard Webhooks, TTL+refresh как рычаг ресурсов). Плюс: capability
+через extensions-блок, notifications/events/list_changed, курсоры с truncated, упорядоченность
+сквозь транспорты, forward-proxy паттерн (хук != клиент, отдаёт дальше poll/push), threat model
+взрослый: payload события = untrusted (prompt injection как у tool results), минимальность
+нагрузки, SSRF/секреты в webhook.
+
+Почему следить (вердикт Вл 28.11):
+1. Это стандартизация того, что у нас уже自建: elk.a2a RabbitMQ + forward-приёмник + wake-доктрина
+   (ctl_followup, wake-seam <=15 с). Наш a2a-контракт можно со временем выставить шлюзом в
+   events вместо самоподписных подписок; не изобретать несовместимое с SEP-1686 (Tasks
+   completion) — он пересекается с task_queue JOIN/fanout.
+2. Пилот-кандидат — наш же agency-mcp (.100): позиция approved / mandate выдан / ответ эксперта =
+   событие. Режим **poll** первый: stateless-курсоры работают в любом сетевом положении, без
+   входящего URL и без держания коннектов (наши stdio-юниты долгой подписки не умеют).
+3. Режим poll закрывает нашу периодическую доктрину честнее: событийный маркер становится
+   штатным источником, ticker 1 Гц перестаёт имитировать события опросом.
+
+Триггеры пересмотра: появление reference-реализаций в репо; поддержка в Python MCP SDK (наш
+1.x); принятие SEP-3415 из beta. Проверять раз в неделю репо+spec (ctl_followup review, не cron).
