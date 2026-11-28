@@ -95,7 +95,9 @@ def test_pipeline_gate_contracts(tmp_path):
 
 @needs_clone
 def test_expected_reports_keys_survive_windows_separators(tmp_path):
-    """Win bug 29.11: backslash outdir must still key by persona, not full path."""
+    """Win bug 29.11: persona key must survive backslash paths on ANY host."""
+    assert egm._report_key("C:\\Users\\user\\egm-out\\design\\report.md") == "design"
+    assert egm._report_key("/home/u/out/comprehension/report.md") == "comprehension"
     target = tmp_path / "doc.md"
     target.write_text("# t\n")
     prep = json.loads(egm.handle_prepare({

@@ -76,6 +76,15 @@ def handle_personas(args: dict, **_kw) -> str:
                        "standards": sorted(_standards(root))}, ensure_ascii=False)
 
 
+def _report_key(report_path: str) -> str:
+    """Persona key = last directory component, host-agnostic.
+
+    Windows children receive backslash report paths; PurePath().parts resolves
+    by the HOST os, so on linux nodes a win path stays one opaque component and
+    the bug hides. Split on BOTH separators explicitly (win bug 29.11)."""
+    return re.split(r"[/\\]+", report_path.rstrip("/\\"))[-2]
+
+
 def handle_prepare(args: dict, **_kw) -> str:
     root = _root(args)
     target = str(Path(str(args.get("target") or "")).expanduser())
@@ -121,10 +130,7 @@ def handle_prepare(args: dict, **_kw) -> str:
     return json.dumps({
         "egm_root": str(root), "sha": _root_sha(root), "outdir": outdir,
         "delegate_tasks": [{k: v for k, v in t.items() if k != "_report"} for t in tasks],
-        # Host-agnostic last directory: Windows children receive backslash paths,
-        # PurePath would resolve by HOST os, so split on BOTH separators (win bug 29.11).
-        "expected_reports": {re.split(r"[/\\]+", t["_report"].rstrip("/\\"))[-2]: t["_report"]
-                             for t in tasks},
+        "expected_reports": {_report_key(t["_report"]): t["_report"] for t in tasks},
         "orchestrator_notes": [
             "Spawn ALL tasks in ONE delegate_task call (parallel children).",
             "Children need explicit user permission for subagents on this fork — "
