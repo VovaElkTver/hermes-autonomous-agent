@@ -692,3 +692,42 @@ GPU-кэшем, n-gram таблица 32.6 ГБ рандомно читаетс�
 = износ NVMe; pinned RAM 55+ ГБ вытесняет чужие процессы; их числа — EXL3, не наш NVFP4.
 Ветки репо содержат рецепты DeepSeek-V4.1 на 4x RTX PRO 6000 и GLM-5.3-flash offload — глянуть
 при случае (наша же GLM-пара !63).
+
+# Google EGM (Elephant-Goldfish Model) — уделяем внимание: 3 прививки в наш пайплайн (28.11)
+
+Первоисточник проверен: Google Open Source Blog 22.10.2026 (Suchy, Quinn, Ewing, Newth, Rensin);
+репо github.com/google/elephant-goldfish-model — 23619*, Apache-2.0, создан 13.09, жив (push
+25.11), 291 файл. Reddit-тред r/ClaudeAI 1xkn61s (801*, 31.10, через Wayback 08.11 — Reddit режет
+и curl, и браузер) — вторичка, цифры блога («тысячи гугловцев») непроверяемы, берём методику.
+Суть: «Слон» = длинная дизайн-сессия с жёстким No Code rule, пишет Markdown-спеку; «Золотые
+рыбки» = stateless zero-context субагенты, трёхшаговый протокол: Comprehension -> Antagonistic
+Review -> Implementation Readiness. Плагин нативен Antigravity, но репо уже несёт .claude-plugin/,
+.codex-plugin/, .cursor/.windsurf/.gemini/opencode адаптеры — персоны лежат отдельными
+markdown-файлами (agents/*.md), съёмными без плагина.
+
+Что уже ВСТРОЕНО у нас (не копировать, сверка): delegate_task-дети по определению zero-context
+= золотые рыбки; plan_multistage + brainstorming + скилл plan = слон; critic-as-advisor/
+critic-queue = antagonistic review; merge-reconciler = рыбка-третий судья; drift-check = наш
+claim-verify (сегодня дважды резал) + ctl_step_done с verification; acceptance в ctl-шагах.
+
+ПРИВИТЬ (приоритет, «стоит уделить внимание» Вл 28.11):
+1. Implementation Readiness Check как ФИНАЛЬНЫЙ гейт plan_multistage перед делегированием
+   кодерам: прагматичный техлид отвечает «знаю ли я ровно что/где/как кодить по этому тексту»;
+   любая инструкция, оставляющая имплементеру независимый дизайн-выбор (тип БД, сигнатура API,
+   стратегия обработки ошибок) = дефект спеки, не «детали на месте». Go/no-go, чеклист
+   пути/структуры/сигнатуры. Наш план сейчас может быть «принят» и всё ещё не транскрибируем.
+2. Comprehension-check отдельным примитивом ПЕРЕД критикой: «Paraphrase First» — холодный
+   пересказ секции своими словами; не можешь пересказать = blocker. Их формулировка золота:
+   «список неопределённых терминов не найдёт документ, где все термины определены, но части не
+   связываются — пересказ найдёт». Дёшево ловит двусмысленность до дорогостоящего ревью.
+3. Pack персонажей в данные: agents/{comprehension,design_critic,implementation_readiness,
+   structural,style,codebase_details,inventive_catalyst,synthesizer,zoom_out,
+   bootstrap_orchestrator}.md — каждый с Universal Goldfish Context (read-only, stateless,
+   no-chitchat) + двухрежимный Mode: BRAINSTORM (upstream-риски: миграция схем, rollout/rollback
+   безопасность, эргономика API) / REVIEW (аудит файл+диапазон строк). Готовые context-блоки для
+   delegate_task; наш critic-queue заигрывает мульти-персонно (сейчас один критик).
+Мелочи к переносу: No Code rule как блокирующая привилегия в дизайн-режиме (у нас мягкая);
+pr-scope-advisory CI-адвайзор (их .github/scripts/review_pr.py) — идея для наших PR-ритуалов.
+Границы: формат плагина под Antigravity/Claude — в Hermes ложатся только персоны/правила;
+полный EGM-lifecycle (bootstrap, resolve, review-loop, drift-report workflow'ы windsurf/*.md)
+разобрать при переносе отдельно.
