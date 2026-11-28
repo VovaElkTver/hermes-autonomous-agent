@@ -2132,6 +2132,10 @@ DEFAULT_CONFIG = {
         # restart. The loop watchdog above cannot see a dead sync task in a healthy loop.
         "stale_transport_watchdog": True,
         "stale_transport_threshold_s": 600.0,
+        # Admission-deafness contour (incident 28.11: Д4/Д7 refused every matrix text
+        # 36 min; stale-sync guard blind to refusals). K refusals for one chat inside
+        # the window -> one owner alert delivered into that chat, no restart.
+        "admission_deafness_watchdog": True,
         # Allow all users without allowlists (security opt-in).
         "allow_all_users": False,
         # Bot-to-bot loop guard: max_events per window before a cooldown; max_hops bot messages per exchange.

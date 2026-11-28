@@ -5,12 +5,15 @@ Multiplex callbacks bind current connector ownership; roles require fresh prefli
 Relay snapshots bind the authenticated connector and exact source; replay rechecks both.
 """
 import asyncio
+from collections import deque
 from copy import copy, deepcopy
 from dataclasses import replace
 from datetime import datetime
 import json
 import logging
 import os
+import threading
+import time
 
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionSource
@@ -98,12 +101,39 @@ def _drop_remote_media(event):
                    media_filenames=keep(event.media_filenames))
 
 
+# Admission-deafness ledger (incident 28.11: Д4/Д7 refused EVERY matrix text for
+# 36 minutes while the transport looked fresh — the Д2 stale-sync guard could not see
+# it because refusals do not stall the sync). _refuse is the single choke point; every
+# refusal is stamped here so the run_watchers contour can turn sustained refusal into
+# a visible alert instead of a gateway.log line nobody reads at 3 a.m.
+_REFUSALS = deque(maxlen=512)
+_REFUSAL_LOCK = threading.Lock()
+
+
+def record_refusal(platform, chat_id, clause):
+    with _REFUSAL_LOCK:
+        _REFUSALS.append((time.time(), platform, chat_id, clause))
+
+
+def recent_refusals(window_s=300.0, now=None):
+    now = time.time() if now is None else now
+    with _REFUSAL_LOCK:
+        return [row for row in _REFUSALS if now - row[0] <= window_s]
+
+
+def reset_refusal_ledger():
+    with _REFUSAL_LOCK:
+        _REFUSALS.clear()
+
+
 def _refuse(event, reason, clause):
     """Name the refused clause in gateway.log and on the error; the wire reason stays stable."""
     source = event.source
+    platform = getattr(getattr(source, 'platform', None), 'value', None)
+    chat = getattr(source, 'chat_id', None)
     logger.warning('Native admission refused: %s (%s) platform=%s chat=%s message=%s', reason, clause,
-                   getattr(getattr(source, 'platform', None), 'value', None), getattr(source, 'chat_id', None),
-                   event.message_id)
+                   platform, chat, event.message_id)
+    record_refusal(platform, chat, clause)
     raise RuntimeStoreError(reason, field=clause)
 
 

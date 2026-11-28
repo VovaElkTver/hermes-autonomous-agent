@@ -26,6 +26,42 @@ logger = logging.getLogger("gateway.run")
 _SESSION_STORE_PRUNE_INTERVAL = 3600.0  # once per hour
 
 
+def deafness_scan(window_s: float = 300.0, min_refusals: int = 3) -> list:
+    """One pass of the admission-deafness contour: group the refusal ledger by
+    (platform, chat), alert the deaf ones, clear the alert key for the recovered
+    ones (recurrence is news again). Separate from the async watcher so the
+    contour is testable without a GatewayRunner (incident 28.11 matrix-deafness)."""
+    from gateway import session_envelope
+    rows = session_envelope.recent_refusals(window_s)
+    grouped: dict[Any, list] = {}
+    for ts, platform, chat, clause in rows:
+        grouped.setdefault((platform, chat), []).append(clause)
+    from controller import alerts, model
+    conn = model.connect()
+    fired: list = []
+    try:
+        for (platform, chat), clauses in grouped.items():
+            if len(clauses) < min_refusals:
+                continue
+            key = f"admission-deafness:{platform}:{chat}"
+            line = alerts.maybe_alert(
+                conn, key, "admission-deafness", backoff_s=3600.0,
+                platform=platform, chat=chat, n=len(clauses),
+                window_min=int(window_s // 60), clauses=",".join(sorted(set(clauses))[:3]))
+            if line:
+                alerts.deliver(line, f"{platform}:{chat}" if platform and chat else "")
+                fired.append(line)
+        live_keys = {f"admission-deafness:{p}:{c}" for (p, c), cl in grouped.items()
+                     if len(cl) >= min_refusals}
+        for row in conn.execute("SELECT alert_key FROM ctl_alert_state"
+                                " WHERE alert_key LIKE 'admission-deafness:%'"):
+            if row["alert_key"] not in live_keys:
+                alerts.clear_alert(conn, row["alert_key"])
+    finally:
+        conn.close()
+    return fired
+
+
 async def _interruptible_sleep(runner, seconds: int) -> None:
     """Sleep in 1s increments so the watcher stops quickly when ``runner._running`` flips."""
     for _ in range(seconds):
@@ -318,6 +354,32 @@ class GatewaySessionWatchersMixin:
                         return
                 else:
                     strikes[name] = 0
+            await _interruptible_sleep(self, int(max(1, interval)))
+
+    async def _admission_deafness_guard(self, interval: float = 60.0, window_s: float = 300.0,
+                                        min_refusals: int = 3) -> None:
+        """Admission-deafness contour (incident 28.11: Д4/Д7 shipped a red admission
+        contract and the gateway refused EVERY matrix text for 36 min while the Д2
+        stale-sync guard above stayed silent — refusals do not stall the sync, so
+        transport freshness proved nothing). The ledger in
+        ``gateway.session_envelope._refuse`` is the choke-point record; K refusals for
+        one chat inside W means that chat is deaf: alert the owner once per persisting
+        condition (backoff ladder via ctl_alert_state), delivered to the deaf chat
+        itself — sending works there, receiving is what died. Restart deliberately NOT
+        requested: the cause is deterministic contract code, a bounce re-runs it.
+        Opt out: ``gateway.admission_deafness_watchdog=false``.
+        """
+        config = getattr(self, "config", None)
+        if config is not None and not getattr(config, "admission_deafness_watchdog", True):
+            return
+        await _interruptible_sleep(self, 90)  # boot/reconnect churn refuses things legitimately
+        while getattr(self, "_running", True):
+            try:
+                fired = await asyncio.to_thread(deafness_scan, window_s, min_refusals)
+                for line in fired:
+                    logger.critical("admission deafness: %s", line)
+            except Exception as exc:  # a broken contour must log, never strand the loop
+                logger.debug("admission deafness guard error: %s", exc)
             await _interruptible_sleep(self, int(max(1, interval)))
 
     async def _session_stall_watcher(self, interval: float = 30.0):

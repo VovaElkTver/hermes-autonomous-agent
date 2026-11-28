@@ -44,6 +44,10 @@ ALERT_TEMPLATES = {
                       "(прошлый держатель мёртв или строка протухла)",
     # Pump lock takeover decisions (first sighting / self-hold), pre-kill signal.
     "pump-lock-stale": "PUMP LOCK: {phase} — holder pid {pid} молчит {age_s} с",
+    # Admission-deafness contour (incident 28.11 matrix-deafness): native admission
+    # keeps refusing this chat while the transport is fresh — the chat is deaf to text.
+    "admission-deafness": "⚙ Приём глухой: {platform}:{chat} — {n} refusals за "
+                         "{window_min} мин (clause: {clauses}); транспорт свеж, текст не входит",
 }
 
 
