@@ -631,6 +631,13 @@ harness-hub: ~400 шагов на 2×H200 (их пилот). Наш этап sta
 железе».
 
 # sybil-solutions/inference-optimisation-skill — брать, портировать в скиллы (28.11)
+- **[29.11] Первая порция выполнена (разрешение Вл на GPU):** замеры карты и базовая
+  линия прод-тенанта serve — отчёт `~/work/gpu-opt-2911/rtx5000-72gb-baseline-v1.md`.
+  Ключевое: decode c1 65.4 ток/с ≈ 85–95% DRAM-предела (ускорять в лоб нельзя);
+  масштабирование почти линейное (c8 = 453 суммарно); prefix caching уже включён и бьёт
+  97%; рестарт serve 66 с (mmap-грабля не наша); в чекпойнте NVFP4 есть MTP-головки
+  (spec-decode множитель). Не тронуты: util 0.60 (29 ГБ простоя → KV +60% за рестарт),
+  пилот MTP, EXL3 Flash-Next all-VRAM (46 ГБ скачивание). Ждут слова.
 
 https://github.com/sybil-solutions/inference-optimisation-skill — MIT, Claude-format skill
 (SKILL.md + references/{ceilings,methodology,levers,gotchas,publishing}.md + scripts/
