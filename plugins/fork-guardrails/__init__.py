@@ -79,6 +79,15 @@ v0.6.2 (26.11, ToDo «Про́риоцепция» §4, Вл 21.11): один п
 (git worktree list --porcelain, первый запись) — две сессии в разных checkout
 одного проекта теперь блокируются друг другом, как и в подкаталогах.
 Регрессия 21.11: main+worktree одного репо писали одновременно.
+v0.6.3 (29.11, ToDo «Про́риоцепция» §1 остаток, Вл 21.11): прямой убийца
+процессов — ресурс того же арбитража. ``pkill -f <паттерн>`` даёт ресурс
+``proc:<паттерн>``, ``fuser -k PORT/tcp`` и ``kill $(lsof -ti:PORT)`` —
+``port:<PORT>``; минтся/блоцируются/освобождаются тем же циклом, что юниты.
+Два механических блокера без промпта: паттерн, находящийся в /proc/self
+cmdline, убивает интерпретатор собственного гейтвея (питфолл 23.11) — блок
+всегда; паттерн, пересекающийся с токеном живого чужого lease (unit:NAME,
+docker:NAME), блокируется с именем владельца — это класс аварии 21.11, только
+без systemctl. read-only pgrep/lsof без kill-глагола не минтят.
 """
 from __future__ import annotations
 
@@ -922,11 +931,87 @@ def _service_ops(text: str):
     return out
 
 
+def _self_cmdline() -> str:
+    """argv of the process hosting this plugin (the gateway itself). Test hook."""
+    try:
+        with open("/proc/self/cmdline", "rb") as fh:
+            return fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+_PORT_KILL_RES = (
+    re.compile(r"\bkill\b[^\n;|&]*?\(?\s*lsof\s+[^\n)]*?:\s*(\d+)"),          # kill $(lsof -ti:8006)
+    re.compile(r"lsof\s+[^\n|;&]*?:\s*(\d+)[^\n|;&]*\|\s*xargs\b[^\n|;&]*\bkill\b"),
+    re.compile(r"\bfuser\b[^\n;|&]*?(\d+)/(?:tcp|udp)"),                        # fuser -k 8006/tcp
+)
+
+
+def _proc_ops(text: str):
+    """Yield (resource, verb) for direct process killers (v0.6.3).
+
+    pkill [-f] PATTERN -> proc:PATTERN (verb 'signal': mint/refresh, no release);
+    fuser -k PORT/tcp, kill $(lsof -ti:PORT), lsof -ti:PORT | xargs kill ->
+    port:PORT (verb 'kill': owner release like systemctl stop). pgrep/lsof
+    without a kill verb are read-only and mint nothing.
+    """
+    out = []
+    for seg in _SERVICE_SEGMENT_SPLIT.split(text or ""):
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            toks = seg.split()
+        if "pkill" in toks:
+            rest = [t for t in toks[toks.index("pkill") + 1:] if not t.startswith("-")]
+            if rest:
+                out.append((f"proc:{rest[-1].strip(chr(39) + chr(34))}", "signal"))
+    seen = set(out)
+    for rx in _PORT_KILL_RES:
+        for m in rx.finditer(text or ""):
+            item = (f"port:{m.group(1)}", "kill")
+            if item not in seen:
+                out.append(item)
+                seen.add(item)
+    return out
+
+
+def _proc_pattern_conflicts(pattern: str, sid: str, s: dict):
+    """Live foreign leases whose resource name collides with a pkill pattern.
+
+    Returns (resource, holder_sid) of the first hit. Token match is one-directional
+    (lease token inside the pattern), >=5 chars — 'python' vs 'qwen27b' never hits.
+    """
+    low = pattern.lower()
+    d = os.path.join(_plugin_dir(s), "leases")
+    now = time.time()
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return None
+    for name in names:
+        lease = _read_lease(os.path.join(d, name))
+        if not lease:
+            continue
+        holder = str(lease.get("session_id") or "")
+        res = str(lease.get("resource") or "")
+        if not holder or holder == sid or not res.startswith(("unit:", "docker:")):
+            continue
+        if (now - float(lease.get("ts") or 0)) >= CHECKOUT_TTL_S:
+            continue
+        base = res.split(":", 1)[1]
+        if "." in base:
+            base = base.rsplit(".", 1)[0]  # strip .service/.socket suffix
+        toks = [t for t in re.split(r"[-_.@:/]+", base.lower()) if len(t) >= 5]
+        if any(t in low for t in toks):
+            return (res, holder)
+    return None
+
+
 def _service_gate(tool_name: str, text: str, kw: dict, s: dict, _verdict):
     """Arbitration for services: owner+queue, enforced in the kernel write path."""
     if tool_name not in ("terminal", "execute_code") or not text:
         return None
-    ops = _service_ops(text)
+    ops = _service_ops(text) + _proc_ops(text)
     if not ops:
         return None
     sid = _sid(kw)
@@ -935,6 +1020,23 @@ def _service_gate(tool_name: str, text: str, kw: dict, s: dict, _verdict):
     args = {"command": text[:200]}
     now = time.time()
     for resource, verb in ops:
+        if resource.startswith("proc:") and verb == "signal":
+            pattern = resource[5:]
+            self_cmd = _self_cmdline().lower()
+            if len(pattern) >= 4 and not s["log_only"] and pattern.lower() in self_cmd:
+                return _verdict({"action": "block", "rule_key": "fork-guardrails:proc-lease",
+                                 "message": f"pkill pattern {pattern!r} matches our own interpreter"
+                                            " (/proc/self cmdline — this hook runs INSIDE the gateway): "
+                                            "it would kill the fleet's own process. Use verified pgrep "
+                                            "paths and act by explicit pid (pitfall 23.11)."})
+            conflict = _proc_pattern_conflicts(pattern, sid, s)
+            if conflict and not s["log_only"]:
+                res_l, holder = conflict
+                return _verdict({"action": "block", "rule_key": "fork-guardrails:proc-lease",
+                                 "message": f"pkill {pattern!r} reaches {res_l} which is leased to "
+                                            f"{_session_name(s, holder)!r} (live service lease). Killing "
+                                            "another session's process without arbitration is the 21.11 "
+                                            ":8006 class. Coordinate with the holder or act on your own pids."})
         lf = _lease_file(s, resource)
         lease = _read_lease(lf)
         holder = str((lease or {}).get("session_id") or "")
