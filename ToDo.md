@@ -787,3 +787,36 @@ secret, POST с подписью Standard Webhooks, TTL+refresh как рыча�
   server vs per-event-type (context cost, находимость, коллизии имён). Это нашенский ракур
   роутинга в профиль: кластерный анализ промахов роутера даёт нам право голоса; при решении
   помечать в апстрим — candidate.
+
+# Орг modelcontextprotocol — обзор 49 репо (28.11, по просьбе Вл)
+
+Находка уровня ext-events, но своя: **ext-skills** (io.modelcontextprotocol/skills, SEP-2640
+FINAL с 13.09, beta) — транспортный биндинг ровно нашего формата скиллов (директория с
+SKILL.md + YAML-frontmatter + progressive disclosure, делегирует agentskills.io): skills/list,
+skills/get, resources/directory/read; файлы как skill:// ресурсы с дайджестами и проверкой
+целостности при чтении. Значит наш дерево Hermes-скиллов можно отдавать флоту (rtx5090,
+observer, win) одним MCP-скилл-сервером вместо копирования — кандидат в инфраструктуру флота.
+Уже в TS/C#/Rust(rmcp)/Ruby SDK и FastMCP 4.2; Python SDK — статус проверить.
+
+Слои обзора:
+- ЗОЛОТО: ext-skills (выше); ext-tasks (SEP-2663, stable 2026-07-28, TS-пакет) — durable task
+  handle call-now/fetch-later = наш task_queue/fanout JOIN, сверить семантику, не разъезжаться;
+  inspector (11.4k*, «deterministic testing») + conformance — готовый стенд для agency-mcp /
+  nextcloud-mcp / glmocr; python-sdk (25k*, push 11.17) — наша зависимость, ext-events в ней ещё
+  нет (триггер fup-6417e8c132).
+- СЛЕДИТЬ: progressive-disclosure-wg (Primitive Grouping IG) — flat-списки примитивов = context
+  overload = наши кластерные промахи роутера скиллов (hermes-ops->hermes-agent 8x и др.); IG без
+  власти, но наш кластер-анализ промахов — ценный experimental findings в апстрим; agents-ig
+  (SEP-1686,Tasks-completion x events); ext-auth + access (IaC MCP access mgmt) + ext-server-card
+  — к мандатной модели hermes-agency; transports-wg — упорядоченность событий (wake-seam);
+  experimental-ext-interceptors — middleware/hooks.
+- НЕЙТРАЛЬНО: registry (community-каталог), servers (92k* reference), mcpb (desktop one-click),
+  example-remote-server (хостed Everything — для conformance), quickstart-resources, actions,
+  dns/static/.github, SDK-и других языков (ts/go/java/rust/swift/kotlin/ruby/php — не наш путь),
+  financial-services-interest-group (словарь для elk-закупок, позже), прочие experimental-*.
+- НЕ ЧИТАТЬ: archived (docs, use-mcp, create-*, servers-archived).
+
+Резюме: MCP-орг формализует ровно то, что у нас уже работает (скиллы — их формат = наш; tasks =
+task_queue; events = elk.a2a/wake-seam). Появился процессный способ совмещаться со стандартом
+вместо самописства. Первым шагом — проверить skills-поддержку Python SDK и поднять пилот
+скилл-сервера для флота (по слову).
