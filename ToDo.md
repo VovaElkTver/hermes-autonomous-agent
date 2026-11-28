@@ -659,3 +659,36 @@ promises»). Формат = наш, портируется копировани�
   «cache-hit prefill не печатать как prefill» (наш seeded-урок 25.11 — их версия).
 Границы: одно-машинный фокус (TP=2 кластера нет), consumer/Intel/Apple числа — направления,
 не обещания; queue.sh = наш flock, не везём.
+
+# sybil-solutions/local-ai-recipe-kit — протокол замеров + EXL3-offload нашего Flash-Next (28.11)
+
+https://github.com/sybil-solutions/local-ai-recipe-kit — MIT, intake-конвейер local-ai-registry
+(баунти $50 за рецепт на непокрытую карту). Первый таргет — Qwen3.8-Flash-Next (180B MoE, 6B
+активных, AA Index 40): EXL3 3.05bpw на ОДНОЙ 24-32 ГБ карте — 45.8 ГБ экспертов в pinned RAM за
+GPU-кэшем, n-gram таблица 32.6 ГБ рандомно читается с NVMe (8 ГБ row-cache). Референс на 3090
+(EPYC, PCIe4, 990 Pro): decode c1 62.7 / c3 84.8 агрегат, prefill ~2800-2850 на 8k-64k,
+контекст 200k. Движок: SGLang 0.5.20 + плагин trellis-serve (github.com/0xSero/trellis-serve),
+пинен image sha + revision весов (turboderp/Qwen3.8-Flash-Next-exl3, branch 3.05bpw_h5_ng5).
+
+Что берём:
+1. Quality-гейт квантизации: reference/qwen3.8-flash-next-exl3-ref-panel.json (1.6 МБ
+   teacher-forced top-20 logprobs с exllamav3) + tools/score_ref_panel.py — регресс-тест
+   «не та ли модель / не съехал ли квант» по логпробам, а не по названию. Прививка против
+   инцидента «sft_all от старой модели»; применить к нашим NVFP4-квантам до выкладки.
+2. PROTOCOL.md как наш стандарт замеров: prefill 8k/16k/32k/64k уникальными промптами (nonce
+   против prefix-cache, SHA-256 в evidence), decode 1-4 юзера без max_tokens до естественного
+   конца, усреднение мощности nvidia-smi 0.25 c, early-exit <95% от best_known, «needs» с
+   memwatch.sh а не из размеров файлов. probe.py проверяет models-dir реально на NVMe сквозь
+   dm-crypt/LVM/btrfs — актуально WSL-нодам (virtio-диски).
+3. PCIe как измерямая переменная: hw_bw.py; арендная 3090 на 14-16 ГБ/с против эталонных 26-28
+   ГБ/с = -15% decode. Чек для spark-пары .99/.98 и WSL-passthrough прежде чем объяснять
+   тормоза софтом.
+4. Заявка на рецепт RTX PRO 5000 (карта у них непокрыта): на 72 ГБ все эксперты влезают в VRAM,
+   offload не нужен — сравнить их EXL3-конфиг с нашим vLLM NVFP4 по их протоколу (окно через
+   gpu.sh, разрешение Вл). Побочно: апгрейд-трек слабых флот-нод (24 ГБ GPU + >=75 ГБ RAM +
+   локальный NVMe -> флагманская flashnext в 60+ ток/с).
+
+Осторожности: плагин молодой (SGLang 0.5.20, trellis-serve сторонний); 32.6 ГБ случайных чтений
+= износ NVMe; pinned RAM 55+ ГБ вытесняет чужие процессы; их числа — EXL3, не наш NVFP4.
+Ветки репо содержат рецепты DeepSeek-V4.1 на 4x RTX PRO 6000 и GLM-5.3-flash offload — глянуть
+при случае (наша же GLM-пара !63).
