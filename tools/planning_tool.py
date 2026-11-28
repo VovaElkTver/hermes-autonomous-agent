@@ -59,7 +59,11 @@ PLAN_MULTISTAGE_SCHEMA = {
     "description": (
         "Run the five-pass planning pipeline (contract → research → strategy → plan → review) "
         "for a non-trivial task. Returns a status plus artifact refs and, on success, the "
-        "reviewed plan. Planning only — no implementation."
+        "reviewed plan. Planning only — no implementation. A plan with acceptance criteria may "
+        "be enqueued/delegated only after a cold 'egm-implementation-readiness' review passes "
+        "go/no-go (no-go = rework, blocks enqueue); upstream of that, a standalone cheap "
+        "'egm-comprehension' paraphrase pass gates coherence — failed paraphrase is a "
+        "pipeline-stopping blocker class, not a review finding."
     ),
     "parameters": {
         "type": "object",

@@ -67,3 +67,27 @@ def test_check_empty_report_fails(tmp_path):
     chk = json.loads(egm.handle_check({"outdir": str(tmp_path), "reviewers": ["a"]}))
     assert chk["ok"] is False
     assert any("empty" in f for f in chk["failed_reviewers"])
+
+
+@needs_clone
+def test_pipeline_gate_contracts(tmp_path):
+    """28.11 contract: gate 2 (comprehension pre-filter, standard none) and
+    gate 1 (implementation-readiness with bound standard) compile on the
+    existing bridge with zero plugin changes."""
+    target = tmp_path / "plan.md"
+    target.write_text("# plan\n")
+    g2 = json.loads(egm.handle_prepare({
+        "reviewers": ["egm-comprehension"], "target": str(target),
+        "standard": "none", "outdir": str(tmp_path / "g2")}))
+    ctx2 = g2["delegate_tasks"][0]["context"]
+    assert "comprehension.md" in ctx2 and "Standard: none" in ctx2
+    assert g2["expected_reports"]["comprehension"].endswith("comprehension/report.md")
+    g1 = json.loads(egm.handle_prepare({
+        "reviewers": ["egm-implementation-readiness"], "target": str(target),
+        "standard": "implementation-readiness-standard",
+        "outdir": str(tmp_path / "g1")}))
+    ctx1 = g1["delegate_tasks"][0]["context"]
+    assert "implementation_readiness.md" in ctx1
+    assert "implementation-readiness-standard.md" in ctx1
+    assert "MISSING" not in ctx1
+
