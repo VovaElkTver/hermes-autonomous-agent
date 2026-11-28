@@ -820,3 +820,34 @@ observer, win) одним MCP-скилл-сервером вместо копи�
 task_queue; events = elk.a2a/wake-seam). Появился процессный способ совмещаться со стандартом
 вместо самописства. Первым шагом — проверить skills-поддержку Python SDK и поднять пилот
 скилл-сервера для флота (по слову).
+
+## Глубокий проход MCP-орга (28.11, второй заход, по файлам)
+- ext-skills механика (specification/beta/skills.mdx): идентичность скилла = ПАРА (сервер,uri),
+  host обязан кодировать id сервера в путях кэша, uri-одиночки запрещены; entry несёт verbatim
+  frontmatter + полный манифест resources с size — реестр строится без чтения SKILL.md;
+  лимиты 512 файлов / 16 MiB на скилл, проверяемы из entry ДО загрузки; acting window = held
+  entry: чтение файла вне манифеста = failure на уровне digest-mismatch (у нас live-edit
+  references/ во время работы —违反!); digests = консистентность, НЕ доверие (гейт может
+  переписать и entry и контент вместе — наш lesson: подпись только на канале Matrix/E2EE);
+  nested skills: вложенный SKILL.md = markdown, активация = СВЕЖЕЕ согласие пользователя
+  (approval per-skill, «публикация плоская»).
+- СТАТУС РЕАЛИЗАЦИЙ (docs/implementations.md): в проде TS SDK v2.4.0, C# 2.4.0, rmcp 3.9.0,
+  Ruby 1.9.0, FastMCP 4.2.0; **Python SDK: merged, не релизнут**. Для нашего пилота скилл-сервера
+  для флота → писать на FastMCP 4.2 (серверная сторона готова), не ждать Python SDK;
+  Inspector core/extension/skills/schemas.ts = worked example с граблями (typescript-sdk#2789).
+- ext-tasks (SEP-2663) schema/2026-07-28: статусы working/input_required/completed/failed/
+  cancelled + ttlMs + taskIds-подписки-нотификации; TS пакет @modelcontextprotocol/ext-tasks
+  (v1/v2 схемы, полная lifecycle-обвязка в src/client). Наш fanout/JOIN/именованные события/
+  deliver-target в него НЕ ложатся — расхождение сознательное (фиксировать в доках hermes-agency).
+- Inspector: CLI для CI/агентных циклов — npx @modelcontextprotocol/inspector --cli (и tui,
+  mcpdo); conformance: npx @modelcontextprotocol/conformance server --url <http>/mcp (все
+  сценарии), --scenario server-initialize, list, suite auth — готовый вечерний прогон по
+  agency-mcp (.100 streamable HTTP) и nextcloud-mcp (:8061); client-тесты через --command.
+- PD-wg: approaches.md и experimental-findings.md ПУСТЫЕ (навигация без контента, 273/258 байт)
+  — IG на словах, данных нет; наша кластерная аналитика промахов роутера = дефицитный контент
+  для них (кандидат PR с цифрами, когда/gepa-не-занято).
+- access (31К README): Pulumi-IaC для GitHub-команд/репо/токенов орфа — их внутренний менеджмент,
+  не протокол — МИМО; ext-server-card = SEP-2127 статик-описание remote-сервера (experimental,
+  кандидат для реестра наших MCP-серверов на .100, следить); ext-auth = дополняющие авторизационные
+  механизмы (per-extension), сверить с нашим T1/T2 tool-grant при случае; interceptors (SEP-2624)
+  = экспериментальные перехватчики вызовов, мульти-lang — пересечение с нашими guard-хуками, следить.
