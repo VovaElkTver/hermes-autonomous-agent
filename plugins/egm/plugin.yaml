@@ -1,0 +1,8 @@
+name: egm
+version: 0.1.0
+description: "Elephant-Goldfish review bridge: mechanical prompt-compiler and artifact verifier for the EGM protocol (google/elephant-goldfish-model). Children still spawn via delegate_task — no privilege change."
+author: "@VovaElkTver (adapter), Google (protocol corpus, Apache-2.0)"
+provides_tools:
+  - egm_personas
+  - egm_prepare
+  - egm_check
