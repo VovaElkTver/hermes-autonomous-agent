@@ -112,6 +112,16 @@ def _agent_status_update(sid: str, kind: str, text: str | None = None) -> None:
     if not _agent_presentation_enabled(sid, diagnostic=is_warning_status(kind, text if text is not None else kind)):
         return
     _status_update(sid, str(kind), None if text is None else str(text))
+    if kind != "strip":
+        # agentstrip overlay (11.29): machine state rides the same generic
+        # status.update channel — the TUI handler setStatus()-s any non-goal
+        # kind, so no bundle change is needed. Throttled; never fatal.
+        try:
+            from agentstrip_bridge import strip_line
+            if (line := strip_line(min_interval_s=30.0)):
+                _status_update(sid, "strip", line)
+        except Exception:
+            pass
 
 
 def _agent_thinking_update(sid: str, text: str) -> None:

@@ -649,7 +649,14 @@ class GatewayTurnProgressMixin:
 
     @staticmethod
     def _progress_text(lines: list) -> str:
-        return "\n".join(str(line) for line in lines)
+        text = "\n".join(str(line) for line in lines)
+        try:  # agentstrip overlay (11.29): machine line under human progress text
+            from agentstrip_bridge import strip_line
+            if (strip := strip_line()) and not text.endswith(strip):
+                text = text + "\n" + strip
+        except Exception:
+            pass
+        return text
 
     def _split_progress_groups(self, st, lines: list) -> list[list]:
         """Partition progress lines into platform-sized editable bubbles."""

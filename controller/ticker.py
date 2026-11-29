@@ -673,9 +673,19 @@ class Ticker:
         hand the reader half a JSON document (audit 28.10)."""
         if not self.gates_path:
             return
-        data = json.dumps({"digest": alerts._digest(
+        payload = {"digest": alerts._digest(
             json.dumps(snap, sort_keys=True, ensure_ascii=False)),
-            "ts": self._now(), "gates": snap}, ensure_ascii=False)
+            "ts": self._now(), "gates": snap}
+        try:  # agentstrip overlay (11.29): machine status line into the fleet
+            from agentstrip_bridge import strip_line  # contract, never a crash
+            if (line := strip_line()):
+                payload["strip"] = line
+                if self._now() - getattr(self, "_strip_log_ts", 0.0) > 300:
+                    logger.info("agentstrip | %s", line)
+                    self._strip_log_ts = self._now()
+        except Exception:
+            pass
+        data = json.dumps(payload, ensure_ascii=False)
         tmp = self.gates_path + ".tmp"
         try:
             os.makedirs(os.path.dirname(self.gates_path), exist_ok=True)
