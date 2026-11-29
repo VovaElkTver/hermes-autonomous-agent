@@ -608,6 +608,12 @@ CREATE TABLE IF NOT EXISTS session_admissions (
     outcome TEXT,
     owner_epoch INTEGER,
     generation INTEGER,
+    -- Д12.3: wall-clock stamps for post-mortem ordering (an unacked input was otherwise
+    -- undatable). Reconciled onto live databases as a declared-column addition; NULL on
+    -- rows written before the upgrade. settled_at stamps the terminal transition only —
+    -- an 'unknown' fence is not a settlement.
+    admitted_at REAL,
+    settled_at REAL,
     UNIQUE (principal_id, target_session_id, request_id),
     CHECK (status != 'started' OR (owner_epoch IS NOT NULL AND generation IS NOT NULL))
 );

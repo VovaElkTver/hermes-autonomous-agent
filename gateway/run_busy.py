@@ -1272,20 +1272,45 @@ class GatewayBusySessionMixin:
             flag.unlink(missing_ok=True)
         threading.Timer(2.0, lambda: os._exit(0)).start()
 
+    def _receipt_hard_reset(self) -> int:
+        """Д12.2: a hard reset must be a kill that knows it was a kill. Before quitting
+        force, stamp the in-flight sessions through the update-interrupt receipt so boot
+        recovery settles their ``unknown`` rows as a KNOWN interruption with a
+        person-facing notice — instead of the FIFO pausing on input the user already
+        sent (29.11 Win: /reset killed two admitted turns; both were lost silently).
+        Mirrors the graceful restart path in run_shutdown; never raises — a missing
+        receipt degrades to the old behavior, it must not block the reset itself."""
+        from contextlib import suppress
+        with suppress(Exception):
+            from gateway.update_interrupt_receipt import active_turn_sessions, write_receipt
+            from hermes_constants import get_hermes_home
+            authority = getattr(self, "session_authority", None)
+            if authority is None:
+                return 0
+            sessions = active_turn_sessions(authority.db)
+            if sessions:
+                write_receipt(get_hermes_home(), sessions)
+                return len(sessions)
+        return 0
+
     async def _handle_reset_safe_command(self, event: MessageEvent):
         """/reset-safe — quit force (no drain, no save) and boot the SAFE identity:
         owner transport only; scheduled, controller pump and MCP discovery stay off."""
         from agent import safe_mode
+        receipted = self._receipt_hard_reset()
         self._hard_reboot("safe")
         was = "already safe" if safe_mode.is_safe() else "from full"
-        return f"quit force ({was}) → boot SAFE: транспорт + слэш, автономия выключена."
+        extra = f"; in-flight {receipted} — boot оформит как прерванные" if receipted else ""
+        return f"quit force ({was}) → boot SAFE: транспорт + слэш, автономия выключена{extra}."
 
     async def _handle_hard_reset_full_command(self, event: MessageEvent):
         """/reset — quit force and boot the main autonomous identity (safe flag disarmed)."""
         from agent import safe_mode
+        receipted = self._receipt_hard_reset()
         self._hard_reboot("full")
         was = "was safe" if safe_mode.is_safe() else "was full"
-        return f"quit force ({was}) → boot основной автономный режим."
+        extra = f"; in-flight {receipted} — boot оформит как прерванные" if receipted else ""
+        return f"quit force ({was}) → boot основной автономный режим{extra}."
 
     async def _busy_start_command(self, event: MessageEvent, quick_key: str, source):
         # Telegram's /start is a platform ping (bot launch/deep-link), not a user command.

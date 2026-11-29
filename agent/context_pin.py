@@ -104,6 +104,32 @@ def advertised_context_length(model: str, base_url: str = "") -> Optional[int]:
     return hit[1] if hit else None
 
 
+def clamped_pin_context_length(model: str, base_url: str, config_context_length):
+    """Fleet Д12.4: a ``model.context_length`` pin ABOVE the locally advertised window is
+    capped down to it; a pin BELOW advertised still wins (that is the case a pin exists
+    for — an endpoint that cannot report its real window). Upstream doctrine (#66168)
+    let the pin win in both directions; on this fleet an oversized pin (config 250K/512K
+    against a provider ceiling of 131K/262K) made long agent rides overrun the ceiling
+    and die in the provider's refusal / empty-stream path instead of compacting. The
+    advertised value is read from LOCAL sources only (see :func:`advertised_context_length`)
+    — unknown advertised fail-opens to the pin."""
+    try:
+        advertised = advertised_context_length(model, base_url)
+    except Exception:
+        logger.debug("context pin clamp lookup failed for %s", model, exc_info=True)
+        return config_context_length
+    if (isinstance(advertised, int) and advertised > 0 and isinstance(config_context_length, int)
+            and config_context_length > advertised):
+        logger.warning(
+            "model.context_length pins %s at %s tokens above the advertised %s; clamping the "
+            "effective window to the advertised one (fleet Д12.4). Lower the pin or raise the "
+            "provider ceiling to override.",
+            model or "?", f"{config_context_length:,}", f"{advertised:,}",
+        )
+        return advertised
+    return config_context_length
+
+
 def warn_once_on_pin_disagreement(model: str, base_url: str, config_context_length) -> bool:
     """Log ONE warning per (model, pin) when ``model.context_length`` disagrees with the
     advertised window. Returns True when the warning fired (the pin still wins)."""
@@ -117,8 +143,10 @@ def warn_once_on_pin_disagreement(model: str, base_url: str, config_context_leng
         return False
     _warned_pins.add(key)
     logger.warning(
-        "model.context_length pins %s at %s tokens but the provider advertises %s; the pin wins. "
-        "Remove model.context_length from config.yaml to use the advertised window.",
+        "model.context_length pins %s at %s tokens but the provider advertises %s; the pin wins "
+        "only BELOW that ceiling — above it the effective window is clamped to the advertised "
+        "one (Д12.4, clamped_pin_context_length). Remove model.context_length from config.yaml "
+        "to use the advertised window.",
         model, f"{config_context_length:,}", f"{advertised:,}",
     )
     return True

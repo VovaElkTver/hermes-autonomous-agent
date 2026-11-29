@@ -2218,16 +2218,19 @@ def get_model_context_length(
     probe, Ollama); 4 Anthropic /v1/models (API keys only); 5 provider-aware (profile live
     catalog, Nous, Codex OAuth, GMI, Ollama, OpenRouter live, models.dev); 6 OpenRouter for
     unknown providers; 7 local server; 8 hardcoded defaults; 9 256K fallback."""
-    # 0. Explicit config override — user knows best
+    # 0. Explicit config override — user knows best; Д12.4 caps an oversized pin at the
+    # locally advertised ceiling (a pin above the provider's real window overruns it).
     if isinstance(config_context_length, int) and config_context_length > 0:
-        return config_context_length
+        from agent.context_pin import clamped_pin_context_length
+        return clamped_pin_context_length(model, base_url or "", config_context_length)
     if (provider or "").strip().lower() == "moa":
         ctx = _resolve_moa_context_length(model, custom_providers)
         if ctx is not None:
             return ctx
     ctx = _config_override_context_length(model, base_url, provider, custom_providers)
     if ctx is not None:
-        return ctx
+        from agent.context_pin import clamped_pin_context_length
+        return clamped_pin_context_length(model, base_url, ctx)
     # Malformed URLs (unmatched IPv6 bracket) make urllib.parse raise; treat them as unknown so
     # the inference layer reports the configuration error itself.
     if base_url:

@@ -75,3 +75,35 @@
 - Откат: `git revert` этого коммита (хуки только добавляют ветки поведения; выключатель
   — удалить вызов `_hmwa_schedule_autoretry`). Выкатка: мерж в main → ноды `hermes update`.
 
+## 2026-11-30 — волна-2 (Д12): наблюдаемость и добиваемость приёмa входa
+
+- **Д12.3 — timestamps приёмов** (`hermes_state_common.py`, `hermes_state_runtime.py`):
+  `session_admissions` получает `admitted_at` (в момент приёма) и `settled_at` (только
+  терминальный переход; `unknown`-ограждение — не расчёт, остаётся NULL). Живые БД
+  добираются колонки штатным `_reconcile_columns` при открытии. Инцидент 29.11 (Win):
+  два принятых сообщения, убитых /reset, были недатируемы — постмортем упирался в
+  «между чем-то». Тесты: `tests/gateway/test_admission_timestamps.py` (4).
+- **Д12.2 — receipt перед hard-reset** (`gateway/run_busy.py`, `session_automation.py`):
+  /reset и /reset-safe пишут update-interrupt receipt по активным сессиям ДО
+  `_hard_reboot` — бут settles unknown-строки как ИЗВЕСТНОЕ прерывание с человек
+  -уведомлением вместо паузы FIFO. Receipt пишется из обеих веток (Linux/Win) — механизм
+  один, Windows-twin гейтвея уже использует `os._exit` путь. Механизм не блокирует сам
+  reset при сбое записи. Тесты: `tests/gateway/test_hard_reset_receipt.py` (4).
+  Ограничение: полной перезаписи /reset в state-op (без kill процесса) здесь нет —
+  семантика identity-switch требует рестарта; ампутированный ход теперь хотя бы
+  не теряется молча. State-op /reset — волна-2b.
+- **Д12.4 — clamp перепиненного контекста** (`agent/context_pin.py`,
+  `agent/model_metadata.py`): `model.context_length` ПОВЕРХ locally-advertised окна
+  клампится к advertised (effective = min(pin, advertised)); пин НИЖЕ advertised
+  по-прежнему выигрывает (законный кейс пина — эндпоинт, не умеющий сообщить окно);
+  неизвестное advertised — fail-open на пин. Инцидент 29.11 (WSL): пин 250K против
+  131K провайдера долгие ходы упёрлись в refusals, конфиг правился руками.
+  Тесты: `tests/agent/test_context_pin_clamp.py` (5, включая resolver step-0).
+- **Д12.5 — memory-full не рвёт ход**: проверено в этом же дереве — cap
+  `#42405` (`_MAX_CONSOLIDATION_FAILURES_PER_TURN=3`) + сброс счётчика на границе хода
+  (`agent/turn_context.py:687`) уже в main; отдельного кода не потребовалось.
+- Win-совместимость: никаких новых потоков/тредов, только `time.time()` + SQL +
+  существующий receipt-механизм; тесты без pytest-asyncio (plain `asyncio.run`).
+- Прогон: 11 файлов (новые 3 + соседние admission/busy/pin-сьюты) — 40 passed, 0 failed.
+- Откат: `git revert` коммита; кламп выключается конфигурационным пином НИЖЕ advertised.
+
