@@ -56,6 +56,13 @@ def _dispatched_tasks(conn):
     ).fetchall()
 
 
+
+
+def _agent_events(conn):
+    from controller import agent_events
+    agent_events.ensure_schema(conn)
+    return [dict(r) for r in conn.execute(
+        "SELECT msg_id, kind, payload, state FROM ctl_agent_event ORDER BY created_at")]
 @pytest.fixture(autouse=True)
 def _clean_s3_state():
     """Module-level S3 state must not leak between tests."""
@@ -86,11 +93,11 @@ def test_agent_identical_body_second_cycle_skipped_quiet(conn, scope_task):
     fid = followups.add(conn, kind="review", scope_task=scope_task,
                         text="обзор CI", period_s=60, now=0.0)
     d = _Deliver()
-    assert followups.scan(conn, d, now=61.0) == [fid]       # first cycle dispatches
-    ref_a = _row(conn, fid)["dispatch_ref"]
-    model.set_task_state(conn, ref_a, "completed")
+    assert followups.scan(conn, d, now=61.0) == [fid]       # first cycle wakes
+    assert len(_agent_events(conn)) == 1
     assert followups.scan(conn, d, now=121.0) == []         # same body → skipped_quiet
-    assert len(_dispatched_tasks(conn)) == 1                 # no second task
+    assert len(_agent_events(conn)) == 1                    # no second wake
+    assert d.sent == []
 
 
 def test_agent_heartbeat_ok_with_content_still_wakes(conn, scope_task):
@@ -99,17 +106,20 @@ def test_agent_heartbeat_ok_with_content_still_wakes(conn, scope_task):
                         text="HEARTBEAT_OK — но CI красный", period_s=60, now=0.0)
     d = _Deliver()
     assert followups.scan(conn, d, now=61.0) == [fid]       # content → wakes
-    assert len(_dispatched_tasks(conn)) == 1
+    assert len(_agent_events(conn)) == 1
+    assert d.sent == []
 
 
-def test_agent_off_bare_token_dispatches_as_before(conn, scope_task):
-    """Flag OFF (default) → bare token dispatches exactly as pre-S3."""
+def test_agent_off_bare_token_wakes_as_before(conn, scope_task):
+    """Flag OFF (default) → bare token wakes the agent channel exactly as
+    pre-S3 (and, S2, never the user's chat)."""
     assert followups.is_heartbeat_dedup_enabled() is False   # default OFF
     fid = followups.add(conn, kind="review", scope_task=scope_task,
                         text="HEARTBEAT_OK", period_s=60, now=0.0)
     d = _Deliver()
     assert followups.scan(conn, d, now=61.0) == [fid]
-    assert len(_dispatched_tasks(conn)) == 1
+    assert len(_agent_events(conn)) == 1
+    assert d.sent == []
 
 
 # ---- user-recipient path: quiet review answers are not delivered to the chat ----

@@ -93,11 +93,19 @@ def test_ctl_todo_roundtrip(conn, monkeypatch):
 def test_ctl_followup_roundtrip(conn, monkeypatch):
     from plugins.controller import agent_tools
     monkeypatch.setattr(agent_tools, "_conn", lambda: conn)
+    # TZ controller-wake-syscalls v1 (§1/§3): the repeat cap must be stated
+    # explicitly, and the reply carries the persisted row, not ok:true.
     add = json.loads(agent_tools._ctl_followup(
         {"op": "add", "kind": "reminder", "text": "проверить снимок M6",
-         "due_at": 4102444800.0}, session_id="sess-B"))
-    assert add["ok"] and add["followup_id"].startswith("fup")
-    assert add["scope_task"] == "session:sess-B"  # provenance, not None
+         "due_at": 4102444800.0, "max_repeats": 1}, session_id="sess-B"))
+    assert add["ok"] and add["row"]["followup_id"].startswith("fup")
+    assert add["row"]["scope_task"] == "session:sess-B"  # provenance, not None
+    assert add["row"]["max_repeats"] == 1                # S3 read-back
+    # an absent cap is a validation error now, not an implicit default (§1)
+    assert json.loads(agent_tools._ctl_followup(
+        {"op": "add", "kind": "reminder", "text": "нет кэпа",
+         "due_at": 4102444800.0}))[
+        "ok"] is False
     lst = json.loads(agent_tools._ctl_followup({"op": "list"}))
     assert lst["count"] == 1
     assert json.loads(agent_tools._ctl_followup(

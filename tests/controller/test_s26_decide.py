@@ -107,20 +107,20 @@ def test_delivered_wake_advances_watermark_once(conn):
     _ = decide.scan(conn)
     _seed_transition(conn, "a" * 16, "completed", time.time() + 1)
     sent = []
-    assert decide.decide_tick(conn, deliver_fn=_sent(sent)) is True
+    assert decide.decide_tick(conn, agent_deliver=_sent(sent)) is True
     assert len(sent) == 1 and "DECIDE" in sent[0]
     # same moment again: watermark moved past it, nothing new to say
-    assert decide.decide_tick(conn, deliver_fn=_sent(sent)) is False
+    assert decide.decide_tick(conn, agent_deliver=_sent(sent)) is False
     assert len(sent) == 1
 
 
 def test_failed_delivery_keeps_the_moment_alive(conn):
     _ = decide.scan(conn)
     _seed_transition(conn, "b" * 16, "blocked", time.time() + 1)
-    assert decide.decide_tick(conn, deliver_fn=lambda _m: False) is False
+    assert decide.decide_tick(conn, agent_deliver=lambda _m: False) is False
     # transport recovered: the SAME moment is still there (watermark held)
     sent = []
-    assert decide.decide_tick(conn, deliver_fn=_sent(sent)) is True
+    assert decide.decide_tick(conn, agent_deliver=_sent(sent)) is True
     assert any("blocked" in ln for ln in sent[0].splitlines())
 
 
@@ -132,15 +132,15 @@ def test_same_digest_within_cooldown_does_not_rewake(conn, tmp_path):
     conn.commit()
     _permission_on(conn)
     sent = []
-    assert decide.decide_tick(conn, deliver_fn=_sent(sent)) is True
-    assert decide.decide_tick(conn, deliver_fn=_sent(sent)) is False
+    assert decide.decide_tick(conn, agent_deliver=_sent(sent)) is True
+    assert decide.decide_tick(conn, agent_deliver=_sent(sent)) is False
     assert len(sent) == 1
 
 
 def test_wake_event_lands_in_ledger(conn):
     _ = decide.scan(conn)
     _seed_transition(conn, "c" * 16, "needs_human", time.time() + 1)
-    decide.decide_tick(conn, deliver_fn=lambda _m: True)
+    decide.decide_tick(conn, agent_deliver=lambda _m: True)
     row = conn.execute("SELECT payload FROM ctl_event WHERE"
                        " kind='decision-wake'").fetchone()
     assert row is not None

@@ -205,10 +205,21 @@ def run_cycle(conn, *, scope: str, worker_fn, review_fn, max_steps: int = 50) ->
                 log.append({"task": task["task_id"], "orphan_steps_released": True})
                 continue
             if total == 0:
-                transitions.transition(conn, task["task_id"], "blocked",
-                                       basis="empty plan: add steps before running")
-                log.append({"task": task["task_id"], "to": "blocked",
-                            "reason": "empty plan"})
+                if str(task.get("goal") or "").startswith("[followup"):
+                    # S1 (TZ controller-wake-syscalls v1): a stepless followup
+                    # shadow parks instead of blocking — by construction add()
+                    # creates no task for a stepless row; this parks a legacy
+                    # straggler instead of the `blocked: empty plan` noise
+                    # class. The shadow wakes on its followup's next fire.
+                    transitions.transition(conn, task["task_id"], "sleeping",
+                                           basis="followup shadow: no steps; parked")
+                    log.append({"task": task["task_id"], "to": "sleeping",
+                                "reason": "empty followup shadow"})
+                else:
+                    transitions.transition(conn, task["task_id"], "blocked",
+                                           basis="empty plan: add steps before running")
+                    log.append({"task": task["task_id"], "to": "blocked",
+                                "reason": "empty plan"})
                 continue
             # A preempted (paused) step is NOT "all done": the task parks until the step is
             # resumed, instead of marching into verifying with unfinished work.
@@ -248,6 +259,37 @@ def run_cycle(conn, *, scope: str, worker_fn, review_fn, max_steps: int = 50) ->
                                         target_accept.parse_accept(
                                             json.loads(step["accept"])) or {},
                                         task.get("workdir") or ".")
+        # TZ controller-wake-syscalls v1 (B/D): the check_cmd pre-gate — the
+        # detector runs BEFORE the LLM turn. rc=0: the step closes silently
+        # (no run row, no wake — a passing detector wakes nobody). rc!=0: the
+        # report becomes the step's brief, so the agent gets ONE wake turn
+        # with the report instead of N detector logs.
+        if step.get("check_cmd"):
+            from . import checkrun
+            ok, report = checkrun.run_check(step["check_cmd"],
+                                            task.get("workdir") or ".")
+            if ok:
+                model.finish_step(conn, step["step_id"])
+                if step.get("checkpoint", 1):
+                    # A checkpoint step closed by machine leaves a machine
+                    # review in the ledger, so completion guards see a pass.
+                    # No artifact revision exists for a machine close: the
+                    # review's artifact_hash must match the guard's empty
+                    # fallback (sha256 of json({})), or it reads as "stale".
+                    model.add_review(conn, step["step_id"], "check-cmd",
+                                     hashlib.sha256(b"{}").hexdigest(), "pass",
+                                     "check-cmd", "rc=0 (machine pre-gate)")
+                log.append({"task": task["task_id"], "step": step["step_id"],
+                            "check_cmd": "pass"})
+                continue
+            new_brief = f"[check_cmd rc!=0] {report}\n{step.get('brief') or step['title']}"
+            model.set_step_brief(conn, step["step_id"], new_brief)
+            # The worker below receives this same dict: the report must ride
+            # the wake turn, so refresh the in-memory brief too (the DB write
+            # alone would not reach the LLM turn of THIS dispatch).
+            step["brief"] = new_brief
+            log.append({"task": task["task_id"], "step": step["step_id"],
+                        "check_cmd": "fail"})
         run_id = model.start_run(conn, task_id=task["task_id"], step_id=step["step_id"],
                                  contract_version=task["contract_version"],
                                  execution_epoch=perm["execution_epoch"],

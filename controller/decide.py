@@ -115,6 +115,21 @@ def scan(conn, *, now: float | None = None) -> tuple[list[str], dict]:
                          f"step {str(p.get('step_id') or '')[-8:] or '—'}): "
                          f"{str(p.get('reason') or '')[:80]} — пора решить, "
                          f"а не посидеть ещё")
+    # TZ controller-wake-syscalls v1 (§2.D): a DECIDE wake that already has
+    # a reason to fire carries the ETA predictions of the long runs in
+    # scope (скорость шага × остаток; the step-logger is the source, the
+    # controller only renders). The prediction rides an ALREADY justified
+    # wake — it never manufactures one (empty queue + no material = zero
+    # wakes, unchanged).
+    if lines:
+        from . import eta as _eta
+        for r in conn.execute(
+                "SELECT task_id FROM ctl_task WHERE state='running'"):
+            pred = _eta.eta_line(conn, r["task_id"])
+            lines.append("- long-running task "
+                         f"{r['task_id'][-8:]}: "
+                         + (pred or
+                            "нет данных ETA (step-logger не записал s_per_step)"))
     stats = _counts(conn)
     material = stats["drafts"] + stats["needs_human"] + stats["todo_open"] \
         + stats["unassessed"]
@@ -132,10 +147,16 @@ def scan(conn, *, now: float | None = None) -> tuple[list[str], dict]:
                                 "perm_on": perm_on, "hi": hi, "wm": wm}
 
 
-def decide_tick(conn, *, deliver_fn, now: float | None = None) -> bool:
-    """One decide tick. True when a wake was sent. Delivery rides the same
-    chat channel as alerts (alert_target); the digest header spells out the
-    closed outcome menu so the woken turn cannot drift into theatre."""
+def decide_tick(conn, *, agent_deliver, now: float | None = None) -> bool:
+    """One decide tick. True when a wake was sent. S2 (TZ controller-wake-
+    syscalls v1): the digest rides the AGENT channel — ``agent_deliver``
+    enqueues ``ctl_agent_event`` (durable, per-profile) and, when the
+    gateway injected an operator sink, pushes it into the live agent's
+    context. NEVER the user's chat: DECIDE is machine material; the chat
+    stays reserved for human-gates and run failures («тишина в чате,
+    шум к человеку»). The closed outcome menu in the digest header means
+    the woken turn cannot drift into theatre; watermark semantics are
+    unchanged (advance only after a successful delivery)."""
     lines, st = scan(conn, now=now)
     if not lines:
         # nothing new: still move past scanned-but-dry transition rows only
@@ -152,7 +173,7 @@ def decide_tick(conn, *, deliver_fn, now: float | None = None) -> bool:
         if st["hi"] > st["wm"]:
             _advance(conn, st["hi"])
         return False
-    if not deliver_fn(body):
+    if not agent_deliver(body):
         return False  # transport down: try again next beat (watermark kept)
     _mark_shown(conn, sig)
     model.emit(conn, kind="decision-wake", origin="controller.decide",

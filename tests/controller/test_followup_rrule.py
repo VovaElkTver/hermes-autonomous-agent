@@ -140,6 +140,9 @@ class TestAdd:
 
 
 # --- agent path: re-plate, id stable -----------------------------------------
+# S1 (TZ controller-wake-syscalls v1): these rows carry no step spec, so they
+# are wake-only — no task exists to open/hold/complete. The series re-plates
+# the SAME row occurrence by occurrence; wakes land on the agent channel.
 
 class TestAgentReplate:
     def test_review_rrule_replates_same_row(self, conn, scope_task):
@@ -148,51 +151,52 @@ class TestAgentReplate:
         d = _Deliver()
         assert followups.scan(conn, d, now=FRI) == [fid]      # first occurrence fired
         row = _row(conn, fid)
-        assert row["state"] == "pending" and row["dispatch_ref"]
+        assert row["state"] == "pending"
         assert row["due_at"] == MON_1                          # re-plated in place
+        assert row["dispatch_ref"] is None and row["retries"] == 0  # window restarts
+        assert d.sent == []                                     # agent channel, not chat
         assert followups.scan(conn, d, now=MON_1 - 3600) == []  # not early
-        model.set_task_state(conn, row["dispatch_ref"], "completed")
         assert followups.scan(conn, d, now=MON_1) == [fid]    # next occurrence
         row2 = _row(conn, fid)
         assert row2["due_at"] == MON_2                          # series continues
         assert len(_row_ids(conn, fid)) == 1                   # id stable, no new row
-        assert len(_dispatched(conn)) == 2
+        assert len(_dispatched(conn)) == 0                     # S1: no tasks at all
 
     def test_reminder_rrule_replates_instead_of_done(self, conn, scope_task):
         fid = followups.add(conn, kind="reminder", scope_task=scope_task, text="check PR",
                             due_at=FRI, rrule="FREQ=WEEKLY;BYDAY=MO", now=0.0)
         d = _Deliver()
         assert followups.scan(conn, d, now=FRI) == [fid]
-        ref = _row(conn, fid)["dispatch_ref"]
-        model.set_task_state(conn, ref, "completed")
-        # the previous work is terminal → the series re-plates in place
-        # (no new task this scan — the row is re-armed, it does not fire again)
-        assert followups.scan(conn, d, now=MON_1) == []
         row = _row(conn, fid)
-        assert row["state"] == "pending" and row["due_at"] == MON_2
-        assert row["dispatch_ref"] is None and row["retries"] == 0
-        assert followups.scan(conn, d, now=MON_2) == [fid]   # the series fires on
+        assert row["state"] == "pending" and row["due_at"] == MON_1
+        assert row["dispatch_ref"] is None and row["retries"] == 0  # B4 window restart
+        assert followups.scan(conn, d, now=MON_1) == [fid]   # the series fires on
+        assert _row(conn, fid)["due_at"] == MON_2
 
-    def test_reminder_rrule_holds_while_prev_open(self, conn, scope_task):
+    def test_reminder_rrule_series_continues_without_piling(self, conn, scope_task):
+        """S1: a stepless series has no task to hold — every occurrence wakes
+        the agent channel; nothing piles up because nothing is created."""
         fid = followups.add(conn, kind="reminder", scope_task=scope_task, text="echo",
                             due_at=FRI, rrule="FREQ=WEEKLY;BYDAY=MO", now=0.0)
         d = _Deliver()
-        followups.scan(conn, d, now=FRI)
-        ref = _row(conn, fid)["dispatch_ref"]
-        assert followups.scan(conn, d, now=MON_1) == []   # prev task still open → hold
-        assert len(_dispatched(conn)) == 1                 # never piles up
-        model.set_task_state(conn, ref, "completed")
-        assert followups.scan(conn, d, now=MON_1) == []    # re-plate (no fire)
+        assert followups.scan(conn, d, now=FRI) == [fid]
+        assert _row(conn, fid)["due_at"] == MON_1
+        assert followups.scan(conn, d, now=MON_1) == [fid]
         assert _row(conn, fid)["due_at"] == MON_2
-        assert followups.scan(conn, d, now=MON_2) == [fid]
+        assert len(_dispatched(conn)) == 0
+        assert len(_agent_events(conn)) == 2                   # one wake per occurrence
+
 
     def test_legacy_review_untouched(self, conn, scope_task):
-        """No rrule: the period arithmetic path is byte-identical (id stable)."""
+        """No rrule: the period arithmetic path (id stable) still wakes the
+        agent channel — S2: nothing to chat."""
         fid = followups.add(conn, kind="review", scope_task=scope_task, text="обзор",
                             period_s=60, now=0.0)
         d = _Deliver()
         assert followups.scan(conn, d, now=61.0) == [fid]
         assert _row(conn, fid)["rrule"] is None
+        assert d.sent == []
+        assert len(_agent_events(conn)) == 1
 
 
 # --- user path: re-plate -------------------------------------------------------
@@ -309,6 +313,13 @@ def _row_ids(conn, fid):
 def _dispatched(conn):
     return conn.execute(
         "SELECT * FROM ctl_task WHERE goal LIKE '[followup %' ORDER BY created_at").fetchall()
+
+
+def _agent_events(conn):
+    from controller import agent_events
+    agent_events.ensure_schema(conn)
+    return [dict(r) for r in conn.execute(
+        "SELECT msg_id, kind, payload, state FROM ctl_agent_event ORDER BY created_at")]
 
 
 class TestAnchorClamp:

@@ -57,72 +57,111 @@ def _dispatched_tasks(conn):
     ).fetchall()
 
 
-# ---- agent path (default): fire = enqueue work for ME, not a chat message ----
+# ---- agent path (default): fire = wake the AGENT, never the human's chat ----
+# TZ controller-wake-syscalls v1: a stepless (wake-only) follow-up creates NO
+# task (S1 — the `blocked: empty plan` noise class is gone); the consequence is
+# the wake text itself, delivered on the agent channel (S2 — never chat). A
+# step spec creates a shadow task parked in `sleeping` (invisible to pump and
+# DECIDE), woken to `ready` on the fire.
 
-def test_agent_reminder_enqueues_task_not_chat_message(conn, scope_task):
+def _agent_events(conn):
+    from controller import agent_events
+    agent_events.ensure_schema(conn)
+    return [dict(r) for r in conn.execute(
+        "SELECT msg_id, kind, payload, state FROM ctl_agent_event ORDER BY created_at")]
+
+
+def test_agent_reminder_without_steps_wakes_agent_channel_no_task(conn, scope_task):
     fid = followups.add(conn, kind="reminder", scope_task=scope_task,
                         text="проверить свежий PR", due_at=100.0,
                         created_by="user-directive", now=0.0)
     d = _Deliver()
     assert followups.scan(conn, d, now=99.0) == []          # not yet due
-    assert followups.scan(conn, d, now=101.0) == [fid]      # fired → dispatch
-    assert d.sent == []                                     # nothing to the human
+    assert followups.scan(conn, d, now=101.0) == [fid]      # fired → agent channel
+    assert d.sent == []                                     # nothing to the human (S2)
+    assert _dispatched_tasks(conn) == []                    # S1: no task, no steps
 
     row = _row(conn, fid)
-    assert row["state"] == "awaiting_ack" and row["retries"] == 1
+    assert row["state"] == "done" and row["dispatch_ref"] == "agent-channel"
+    evts = _agent_events(conn)
+    assert len(evts) == 1 and "проверить свежий PR" in evts[0]["payload"]
+
+
+def test_agent_reminder_with_steps_parks_shadow_task(conn, scope_task):
+    """S1: the shadow exists from ADD time, parked in `sleeping` — not
+    `blocked: empty plan`, not `ready`. The fire wakes it in place."""
+    fid = followups.add(conn, kind="reminder", scope_task=scope_task,
+                        text="проверить PR", due_at=100.0,
+                        steps=[{"kind": "check", "title": "CI green",
+                                "check_cmd": "test -f out"}], now=0.0)
+    row = _row(conn, fid)
+    assert row["dispatch_ref"] is not None
     task = conn.execute("SELECT * FROM ctl_task WHERE task_id=?",
                         (row["dispatch_ref"],)).fetchone()
-    assert task is not None and task["state"] == "ready"          # pump picks it up
-    assert task["owner"] == "vovak" and task["project_id"] == "proj-1"
-    assert "[followup" in task["goal"] and "проверить свежий PR" in task["goal"]
-    # contract self-agreed so the queue does not dead-lock on review
-    agreed = conn.execute("SELECT agreed_at FROM ctl_contract_revision WHERE task_id=?",
-                          (row["dispatch_ref"],)).fetchone()["agreed_at"]
-    assert agreed is not None
+    assert task is not None and task["state"] == "sleeping"   # parked, invisible
+    assert row["state"] == "pending"
+    checks = conn.execute("SELECT check_cmd FROM ctl_step WHERE task_id=?",
+                          (row["dispatch_ref"],)).fetchall()
+    assert checks[0]["check_cmd"] == "test -f out"
+    assert conn.execute("SELECT 1 FROM ctl_state_transition WHERE task_id=? "
+                        "AND to_state='blocked'", (row["dispatch_ref"],)).fetchone() is None
+
+    d = _Deliver()
+    assert followups.scan(conn, d, now=101.0) == [fid]       # fire → wake in place
+    task2 = conn.execute("SELECT state FROM ctl_task WHERE task_id=?",
+                         (row["dispatch_ref"],)).fetchone()
+    assert task2["state"] == "ready"                          # pump picks it up
+    assert d.sent == []                                       # still nothing to chat
 
 
-def test_agent_reminder_no_duplicate_and_closes_on_terminal(conn, scope_task):
+def test_agent_reminder_no_duplicate_and_closes_on_delivery(conn, scope_task):
     fid = followups.add(conn, kind="reminder", scope_task=scope_task, text="echo",
                         due_at=10.0, created_by="agent-proposal", now=0.0)
     d = _Deliver()
-    assert followups.scan(conn, d, now=11.0) == [fid]
-    ref = _row(conn, fid)["dispatch_ref"]
-
-    assert followups.scan(conn, d, now=500.0) == []               # open task → hold
-    assert len(_dispatched_tasks(conn)) == 1                      # never piles up
-
-    model.set_task_state(conn, ref, "completed")                  # the work got done
-    assert followups.scan(conn, d, now=900.0) == []
-    assert _row(conn, fid)["state"] == "done"                     # consequence closes itself
-    assert followups.scan(conn, d, now=901.0) == []               # rests after done
+    assert followups.scan(conn, d, now=11.0) == [fid]        # wake delivered → done
+    assert _row(conn, fid)["state"] == "done"                 # consequence closed
+    assert _dispatched_tasks(conn) == []
+    assert followups.scan(conn, d, now=900.0) == []           # rests after done
 
 
-def test_agent_review_periodic_without_piling(conn, scope_task):
+def test_agent_review_periodic_without_piling_steps(conn, scope_task):
+    """Piling prevention is the task's: an open shadow is never fired over."""
     fid = followups.add(conn, kind="review", scope_task=scope_task, text="обзор темы",
-                        period_s=60, created_by="user-directive", now=0.0)
+                        period_s=60,
+                        steps=[{"kind": "check", "title": "обзор", "check_cmd": "true"}],
+                        created_by="user-directive", now=0.0)
     d = _Deliver()
     assert followups.scan(conn, d, now=61.0) == [fid]
     ref_a = _row(conn, fid)["dispatch_ref"]
+    assert conn.execute("SELECT state FROM ctl_task WHERE task_id=?",
+                        (ref_a,)).fetchone()["state"] == "ready"
 
-    assert followups.scan(conn, d, now=122.0) == []               # prev cycle still open
-    assert len(_dispatched_tasks(conn)) == 1
+    assert followups.scan(conn, d, now=122.0) == []           # prev cycle still open
+    assert len(_dispatched_tasks(conn)) == 1                  # never piles up
 
     model.set_task_state(conn, ref_a, "completed")
-    assert followups.scan(conn, d, now=130.0) == [fid]            # slot free → next cycle
+    assert followups.scan(conn, d, now=130.0) == [fid]        # slot free → next cycle
     ref_b = _row(conn, fid)["dispatch_ref"]
-    assert ref_b != ref_a and _row(conn, fid)["state"] == "pending"   # reviews stay pending
-    followups.cancel(conn, fid)
+    assert ref_b != ref_a and _row(conn, fid)["state"] == "pending"
+    assert len(_dispatched_tasks(conn)) == 2
+
+    followups.cancel(conn, fid)                                # S4: cascade
+    assert conn.execute("SELECT state FROM ctl_task WHERE task_id=?",
+                        (ref_b,)).fetchone()["state"] == "cancelled"
     assert followups.scan(conn, d, now=300.0) == []
 
 
-def test_agent_scope_task_gone_announces_once_then_rests(conn):
+def test_agent_scope_task_gone_rests_silently(conn):
+    """S1: wake-only rows need no owner lane — a vanished scope no longer
+    produces a notice; the self-contained wake text is still delivered."""
     fid = followups.add(conn, kind="reminder", scope_task="task-gone", text="проверить X",
                         due_at=10.0, created_by="user-directive", now=0.0)
     d = _Deliver()
-    assert followups.scan(conn, d, now=11.0) == []
+    assert followups.scan(conn, d, now=11.0) == [fid]
     assert _row(conn, fid)["state"] == "done"
-    assert len(d.sent) == 1 and "не исполнить" in d.sent[0] and "task-gone" in d.sent[0]
-    assert followups.scan(conn, d, now=999.0) == [] and len(d.sent) == 1
+    assert d.sent == []                                       # no chat notice (S2)
+    assert len(_agent_events(conn)) == 1
+    assert followups.scan(conn, d, now=999.0) == []
 
 
 # ---- explicit user-recipient path: v1 semantics preserved --------------------
@@ -185,10 +224,13 @@ def test_schema_in_canonical_sql(tmp_path):
 
 
 # ---- session-scope agent rows: wake-note class (24.11 defect fix) ----
+# S2: the wake text is agent-channel text — it lands in the durable agent-event
+# ledger (or the operator's sink), never in the user's chat body.
 
-def test_session_review_wakes_chat_and_cycles(conn):
-    """A review auto-scoped to a session must deliver wakes to chat each period
-    (pre-fix: closed silently via LookupError, never fired)."""
+def test_session_review_wakes_agent_channel_and_cycles(conn):
+    """A review auto-scoped to a session must deliver wakes to the agent
+    channel each period (pre-fix: closed silently via LookupError, never
+    fired; pre-S2: leaked into the user's chat)."""
     fid = followups.add(conn, kind="review", scope_task="session:abc",
                         text="проверить лог", period_s=60, max_repeats=2,
                         now=1000.0)
@@ -196,14 +238,14 @@ def test_session_review_wakes_chat_and_cycles(conn):
     fired = followups.scan(conn, d, now=1059.0)
     assert fired == [] and d.sent == []          # not due yet
     fired = followups.scan(conn, d, now=1060.0)
-    assert fired == [fid] and len(d.sent) == 1
-    assert "проверить лог" in d.sent[0]
+    assert fired == [fid] and d.sent == []       # agent channel, not chat
+    assert len(_agent_events(conn)) == 1
     r = _row(conn, fid)
     assert r["state"] == "pending" and r["last_fired_at"] == 1060.0
     assert _dispatched_tasks(conn) == []          # no phantom headless task
     followups.scan(conn, d, now=1120.0)           # second cycle -> exhausted
     r = _row(conn, fid)
-    assert r["state"] == "done" and r["dispatch_ref"] == "chat"
+    assert r["state"] == "done" and r["dispatch_ref"] == "agent-channel"
 
 
 def test_session_reminder_fires_once_and_closes(conn):
@@ -211,19 +253,26 @@ def test_session_reminder_fires_once_and_closes(conn):
                         text="одноразовый пуш", due_at=1000.0, now=900.0)
     d = _Deliver()
     followups.scan(conn, d, now=1001.0)
-    assert len(d.sent) == 1
+    assert d.sent == []                          # agent channel, not chat
+    assert len(_agent_events(conn)) == 1
     r = _row(conn, fid)
-    assert r["state"] == "done" and r["dispatch_ref"] == "chat"
+    assert r["state"] == "done" and r["dispatch_ref"] == "agent-channel"
 
 
-def test_session_row_survives_transport_refusal(conn):
+def test_session_row_survives_agent_sink_refusal(conn):
+    """A refusing AGENT sink (not chat transport) restarts the window: the
+    row stays pending, the next scan retries — the consequence is durable."""
     fid = followups.add(conn, kind="review", scope_task="session:abc",
                         text="пережить сбой", period_s=60, max_repeats=5,
                         now=1000.0)
-    d = _Deliver(fail_first=1)
-    fired = followups.scan(conn, d, now=1060.0)
+    d = _Deliver()
+    def _refusing(receipt):
+        raise RuntimeError("agent sink down (simulated)")
+    fired = followups.scan(conn, d, now=1060.0, agent_deliver=_refusing)
     assert fired == []
     r = _row(conn, fid)
     assert r["state"] == "pending" and r["last_fired_at"] == 1060.0  # window restarts
-    fired = followups.scan(conn, d, now=1120.0)
+    assert _agent_events(conn) == []                      # nothing queued
+    fired = followups.scan(conn, d, now=1120.0)           # default sink → ledger
     assert fired == [fid]
+    assert len(_agent_events(conn)) == 1

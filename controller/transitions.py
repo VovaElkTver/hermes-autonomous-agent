@@ -14,15 +14,21 @@ from . import mandate, model, wake
 OPEN_TASK_STATES_FOR_RESUME = ("blocked", "failed", "needs_human")
 
 ALLOWED: dict[str, set[str]] = {
-    "draft": {"needs_clarification", "deferred", "ready", "cancelled"},
+    "draft": {"needs_clarification", "deferred", "ready", "sleeping", "cancelled"},
     "needs_clarification": {"draft", "deferred", "ready", "cancelled"},
     "deferred": {"ready", "cancelled"},
-    "ready": {"running"},
-    "running": {"verifying", "blocked", "paused", "needs_human", "failed", "cancelled"},
+    "ready": {"running", "sleeping", "cancelled"},
+    "running": {"verifying", "blocked", "paused", "needs_human", "failed", "sleeping", "cancelled"},
     "verifying": {"completed", "ready", "needs_human", "failed", "cancelled"},
-    "blocked": {"ready", "cancelled"},
+    "blocked": {"ready", "cancelled", "sleeping"},
     "paused": {"ready", "cancelled"},
     "needs_human": {"ready", "cancelled"},
+    # TZ controller-wake-syscalls v1 (S1): followup shadow parked between fires.
+    # Not in queue.eligible (ready/running only) and not in the DECIDE trigger
+    # states — a sleeping shadow is invisible to the pump and to the decide
+    # scan; only its followup's fire moves it back to ready. Noop on the wake
+    # turn parks a shadow HERE instead of leaving it `blocked: empty plan`.
+    "sleeping": {"ready", "cancelled"},
     "completed": set(),
     "cancelled": set(),
     "failed": {"ready", "cancelled"},   # retry after failed -> ready is allowed with basis
@@ -127,8 +133,26 @@ def _draft_has_predicate(conn, t, **kw) -> str | None:
 for _edge in ((s, "ready") for s in OPEN_TASK_STATES_FOR_RESUME):
     GUARDS.setdefault(_edge, []).append(_mandate_still_valid)
 
+# TZ controller-wake-syscalls v1 (S1): waking a parked shadow is a resume —
+# the mandate re-validates like every other *->ready edge.
+GUARDS.setdefault(("sleeping", "ready"), []).append(_mandate_still_valid)
+# A parked shadow must carry the same machine predicate a draft-ready task
+# must: it will enter ready on the next fire and the strict draft gate
+# (_draft_has_predicate) would refuse it otherwise — park with the predicate
+# already in place, or not at all.
+GUARDS.setdefault(("draft", "sleeping"), []).append(_draft_has_predicate)
+
 GUARDS[("verifying", "completed")].append(_machine_validation)
 GUARDS.setdefault(("draft", "ready"), []).append(_draft_has_predicate)  # А/А/А (Вл 26.11)
+
+# TZ controller-wake-syscalls v1 (§2.B): a legacy followup shadow parked in
+# `blocked: empty plan` is released to sleeping by a decision-noop instead of
+# staying a perpetual block. Sleeping is shadow-only: an ordinary blocked task
+# keeps the original exits (ready / cancelled).
+GUARDS.setdefault(("blocked", "sleeping"), []).append(
+    lambda conn, t, **kw: None if str(t.get("goal") or "").startswith("[followup")
+    else ("sleeping is a followup-shadow state; an ordinary blocked task exits "
+          "via ready (unblock) or cancelled"))
 
 
 def transition(conn, task_id: str, to_state: str, *, basis: str,

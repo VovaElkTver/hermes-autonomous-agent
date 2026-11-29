@@ -247,6 +247,21 @@ class Ticker:
         self._thread: threading.Thread | None = None
         self._watchdog_thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        # S2 (TZ controller-wake-syscalls v1): the operator-sink injection for
+        # the AGENT channel — a callable that pushes a machine line into the
+        # live agent's context (the gateway's internal-notification seam).
+        # None in headless: the ctl_agent_event ledger stays authoritative
+        # and drains on the next sink pass.
+        self.agent_event_sink = None
+        # Human-facing chat channel (alerts/gates only, per the doctrine
+        # «тишина в чате, шум к человеку»): machine followup/DECIDE digests
+        # no longer ride it.
+        self._operator_sink = None
+
+    def set_agent_event_sink(self, sink) -> None:
+        """Inject the operator-sink callable (gateway side, S2). Must be
+        thread-safe against beat execution: a reference swap is enough."""
+        self.agent_event_sink = sink
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -498,13 +513,31 @@ class Ticker:
             self._journal_and_deliver(conn, line)
 
     def run_followups(self, conn) -> None:
-        """Async follow-ups scan (plan item 3): due reminders/reviews ride the
-        same chat channel as the live ports. A broken transport never kills the
-        tick — the row simply waits for the next interval (durable in state.db)."""
-        from . import followups, live_ports
+        """Async follow-ups scan (plan item 3). S2 (TZ controller-wake-syscalls
+        v1): due agent/session rows ride the AGENT channel — ctl_agent_event
+        is the durable ledger, the operator-sink injection (gateway) turns it
+        into a live internal notification; headless, rows stay pending.
+        Legacy review/task rows (and the human-facing chat channel, when a
+        deliver_fn is injected) keep the chat path — «тишина в чате, шум к
+        человеку»: followups are machine noise, not human gates."""
+        from . import agent_events, followups, live_ports
+        agent_events.ensure_schema(conn)
+
+        def _agent_deliver(msg: str) -> bool:
+            ok = agent_events.enqueue(conn, kind=agent_events.FOLLOWUP_WAKE_KIND,
+                                      payload={"text": msg})
+            sink = self.agent_event_sink
+            if sink is not None:
+                try:
+                    sink(msg)
+                except Exception:
+                    logger.warning("controller ticker: agent-event sink failed "
+                                   "(the ledger is authoritative)")
+            return ok
         deliver = live_ports.default_deliver(self.alert_target,
                                              deliver_fn=self.deliver_fn)
-        fired = followups.scan(conn, deliver, now=self._now(), beat_s=self.tick_s)
+        fired = followups.scan(conn, _agent_deliver, deliver=deliver,
+                               now=self._now(), beat_s=self.tick_s)
         if fired:
             self._heartbeat(conn, "followups", {"fired": fired})
 
@@ -561,26 +594,28 @@ class Ticker:
             " WHERE state IN ('ready','running')").fetchall()]
 
     def run_decide(self, conn) -> None:
-        """S2.6 (ТЗ thinking-enable): the «решить, что делать» scan.
-        Zero-SQL-cheap read over ctl_state_transition/ctl_event + a material
-        count; a wake-turn is delivered ONLY when lines exist and the same
-        digest has not been shown within the cooldown hour. The watermark
-        advances only after a successful delivery — a down transport retries
-        next beat instead of silently eating the decision moment."""
-        from . import live_ports
-        deliver = live_ports.default_deliver(self.alert_target,
-                                             deliver_fn=self.deliver_fn)
-        def _wake(msg: str) -> bool:
-            # decide_tick's deliver_fn contract is message(str)->truthy (tests
-            # test_s26_decide); default_deliver takes receipt dicts. Wiring the
-            # bare adapter made every non-dry decide tick die with
-            # "string indices must be integers" (24.11 incident: the wake loop
-            # was silently broken while follow-ups piled up unnoticed).
-            try:
-                return deliver({"text": msg}) == "sent"
-            except Exception:
-                return False
-        decide.decide_tick(conn, deliver_fn=_wake, now=self._now())
+        """S2.6 (ТЗ thinking-enable) → S2 (TZ controller-wake-syscalls v1):
+        the digest rides the AGENT channel — ``ctl_agent_event`` is the
+        durable ledger; the operator-sink injection (gateway), when
+        present, turns it into a live internal notification; headless,
+        the row stays pending and drains on the next sink pass. Never
+        the user's chat: DECIDE is machine material — «тишина в чате,
+        шум к человеку» is reserved for human-gates and run failures."""
+        from . import agent_events
+        agent_events.ensure_schema(conn)
+
+        def _agent_deliver(msg: str) -> bool:
+            ok = agent_events.enqueue(conn, kind=agent_events.DECIDE_EVENT_KIND,
+                                      payload={"text": msg})
+            sink = self.agent_event_sink
+            if sink is not None:
+                try:
+                    sink(msg)
+                except Exception:
+                    logger.warning("controller ticker: agent-event sink failed "
+                                   "(the ledger is authoritative)")
+            return ok
+        decide.decide_tick(conn, agent_deliver=_agent_deliver, now=self._now())
 
     def _worker_cfg(self) -> tuple:
         """Fresh config read per drain (the periodic tick did the same); a failed

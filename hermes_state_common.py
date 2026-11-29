@@ -921,7 +921,11 @@ CREATE TABLE IF NOT EXISTS ctl_step (
   brief TEXT,
   depends_on TEXT NOT NULL DEFAULT '[]',
   -- M1 (TZ-memdoor-5090): step-level machine target {command|file}; NULL = as before.
-  accept TEXT
+  accept TEXT,
+  -- TZ controller-wake-syscalls v1 (B): detector-command of a check step;
+  -- the pump pre-gate runs it BEFORE the LLM turn: rc=0 closes the step
+  -- silently (no wake), rc!=0 wakes the agent with the report.
+  check_cmd TEXT
 );
 CREATE TABLE IF NOT EXISTS ctl_run (
   run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, step_id TEXT NOT NULL,
@@ -1032,10 +1036,27 @@ CREATE TABLE IF NOT EXISTS ctl_followup (
   dispatch_ref TEXT,
   last_fired_at REAL, retries INTEGER NOT NULL DEFAULT 0,
   repeat_beats INTEGER NOT NULL DEFAULT 300, max_repeats INTEGER NOT NULL DEFAULT 3,
-  created_by TEXT NOT NULL, created_at REAL NOT NULL, provenance_json TEXT
+  created_by TEXT NOT NULL, created_at REAL NOT NULL, provenance_json TEXT,
+  -- TZ controller-wake-syscalls v1 (S1): shadow-task step spec
+  -- [{kind,title,check_cmd?,accept?}]; empty = wake-only row, no task.
+  steps_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_followup_open ON ctl_followup(state, due_at);
 CREATE INDEX IF NOT EXISTS idx_followup_review ON ctl_followup(state, last_fired_at);
+-- TZ controller-wake-syscalls v1 (S2/E): the AGENT channel — DECIDE digests and
+-- agent-directed followup wakes land HERE (durable, per-profile), never in the
+-- user's chat. The ticker's delivery filter routes machine text to this queue;
+-- an operator-installed sink (gateway internal-notification injection) drains
+-- it. Chat keeps exactly two alert classes: human-gates and run failures.
+CREATE TABLE IF NOT EXISTS ctl_agent_event (
+  msg_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','acked')),
+  created_at REAL NOT NULL,
+  acked_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_event_pending ON ctl_agent_event(state, created_at);
 -- ctl_mandate — immutable authorization a task entered running under
 -- (controller/mandate.py): recorded by transitions.py at every ready->running,
 -- revalidated against the CURRENT policy before blocked/failed/needs_human resume;

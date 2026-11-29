@@ -245,6 +245,31 @@ def _file_step_verdict(conn, kw: dict, row: dict, step_id: str, reason: str) -> 
         return 0
 
 
+def ctl_step_add(args: dict, **_: Any) -> str:
+    """Add a step to an existing task (TZ controller-wake-syscalls v1, §2.B).
+    ``check_cmd`` turns the step into a machine check: the pump's pre-gate
+    runs the detector BEFORE any LLM turn — rc=0 closes the step silently,
+    rc!=0 wakes the agent with the report. Returns the persisted row
+    (S3 read-back: the stored step, not ``ok:true``)."""
+    task_id = str(args.get("task_id") or "").strip()
+    title = str(args.get("title") or "").strip()
+    if not task_id or not title:
+        return _err("'task_id' and 'title' are required")
+    kind = str(args.get("kind") or "generic").strip()
+    check_cmd = str(args.get("check_cmd") or "").strip() or None
+    checkpoint = args.get("checkpoint")
+    checkpoint = True if checkpoint is None else bool(checkpoint)
+    with _lock, _conn() as conn:
+        from controller import model
+        if _task_row(conn, task_id) is None:
+            return _err(f"unknown task_id {task_id!r}")
+        sid = model.add_step(conn, task_id, kind, title,
+                             checkpoint=checkpoint, check_cmd=check_cmd)
+        row = conn.execute("SELECT * FROM ctl_step WHERE step_id=?",
+                           (sid,)).fetchone()
+        return _out(ok=True, row=dict(row))
+
+
 def ctl_block(args: dict, **_: Any) -> str:
     """Report that a running task is stuck: transitions to 'blocked' through the
     authoritative guard path (audited in ctl_state_transition), with the reason
@@ -316,6 +341,37 @@ def _ctl_decision(args: dict, **kw: Any) -> str:
             if not reason:
                 return _err("decision noop is an asserted success — reason "
                             "required (что рассмотрено и почему без действий)")
+            # TZ controller-wake-syscalls v1 (§2.B): a noop said AGAINST a
+            # wake-shadow task releases it to sleeping — the shadow leaves the
+            # blocked list and the decide scan until its next fire. A shadow
+            # that is not blocked or draft has nothing to release.
+            shadow = str(args.get("task_id") or "").strip()
+            if shadow:
+                task = _task_row(conn, shadow)
+                if task is None:
+                    return _err(f"unknown task_id {shadow!r}")
+                if not str(task.get("goal") or "").startswith("[followup"):
+                    return _err("noop shadow-release applies to followup shadow "
+                                "tasks only (goal '[followup …')")
+                if task["state"] in ("sleeping", "cancelled", "completed"):
+                    return _out(ok=True, kind="noop", task_id=shadow,
+                                task_state=task["state"],
+                                note="shadow already closed/parked; nothing to release")
+                from controller import transitions
+                try:
+                    transitions.transition(conn, shadow, "sleeping",
+                                           basis=f"decision noop: {reason[:80]}")
+                except ValueError as exc:
+                    return _err(f"shadow release failed: {exc}")
+                after = _task_row(conn, shadow)
+                if after is None:
+                    return _err("shadow task vanished after release (concurrent "
+                                "writer); re-read with ctl_status")
+                return _out(ok=True, kind="noop", task_id=shadow,
+                            task_state=after["state"],
+                            note="shadow parked in sleeping: it is invisible to "
+                                 "the pump and the decide scan until the next "
+                                 "followup fire")
             like = reason.replace("%", r"\%").replace("_", r"\_")
             prior = conn.execute(
                 "SELECT COUNT(*) FROM ctl_event WHERE kind='decision_noop'"
@@ -378,7 +434,19 @@ def _periodic_kwargs(conn, args: dict, kind: str, scope_task: str,
 
 def _ctl_followup(args: dict, **kw: Any) -> str:
     """Due-date wake notes (S2.2): the ticker delivers them as events — an agent
-    cannot wake itself with model text, only register a due row here."""
+    cannot wake itself with model text, only register a due row here.
+
+    TZ controller-wake-syscalls v1 (§2.A, §1):
+    - ``add`` returns the PERSISTED ROW (all columns), not ``ok:true`` — echo/
+      row divergence is the S3 defect class; the caller sees the stored types.
+    - behavior-changing fields are passed EXPLICITLY, never re-encoded:
+      ``steps`` (nested list) and ``max_repeats`` reach the row as given.
+      ``max_repeats`` is REQUIRED on the agent surface: an absent cap is a
+      validation error, not an implicit default (§1).
+    - a shadow task is created ONLY when ``steps`` are present (S1);
+      wake-only rows have no queue task at all.
+    - ``fire_state`` diagnoses WHY a row is (or is not) firing — no SQL to
+      state.db by hand."""
     import os
     op = str(args.get("op") or "").strip()
     with _lock, _conn() as conn:
@@ -388,30 +456,84 @@ def _ctl_followup(args: dict, **kw: Any) -> str:
             kind = str(args.get("kind") or "").strip()
             if not (text and kind):
                 return _err("add requires kind and text")
+            # S3 (§1): no implicit defaults for behavior-changing fields —
+            # the cap that changes behavior must be SAID: explicitly as
+            # max_repeats, or via the L2 form (times/expiry_h). Neither given
+            # = validation error, not a silent DEFAULT_MAX_REPEATS.
+            explicit_mr = args.get("max_repeats")
+            l2_form = args.get("times") is not None or args.get("expiry_h") is not None
+            if explicit_mr is None and not l2_form:
+                return _err("add requires an explicit repeat cap: max_repeats, or "
+                            "the L2 form times/expiry_h (no implicit default, §1)")
+            max_repeats: int | None = None
+            if explicit_mr is not None:
+                try:
+                    max_repeats = int(explicit_mr)
+                except (TypeError, ValueError):
+                    return _err("max_repeats must be an integer")
+                if max_repeats < 1:
+                    return _err("max_repeats must be >= 1")
             scope_task = str(args.get("scope_task") or "").strip() \
                 or os.environ.get("HERMES_CONTROLLER_TASK_ID", "") \
                 or "session:" + str(kw.get("session_id") or "unknown")
+            steps = args.get("steps")
+            if steps is not None and not isinstance(steps, list):
+                return _err("'steps' must be an array of {kind,title[,check_cmd]}")
             try:
-                fid = followups.add(conn, kind=kind, scope_task=scope_task,
+                periodic = _periodic_kwargs(conn, args, kind, scope_task, text)
+            except ValueError as exc:
+                return _err(str(exc))
+            if max_repeats is None:
+                # L2 form: the derived cap is the explicit statement
+                max_repeats = periodic.get("max_repeats")
+                if max_repeats is None:
+                    return _err("L2 form stated without a cap: give times or "
+                                "max_repeats (an expiry horizon alone does not "
+                                "say how many repeats)")
+            elif "max_repeats" in periodic:
+                return _err("'max_repeats' is stated explicitly AND derived from "
+                            "times/expiry_h (L2) — say one, not both")
+            # The cap is stated exactly once: it now rides the explicit
+            # keyword; strip the L2-derived copy so the call carries one value.
+            periodic.pop("max_repeats", None)
+            try:
+                row = followups.add(conn, kind=kind, scope_task=scope_task,
                                     text=text,
                                     due_at=args.get("due_at"),
                                     period_s=args.get("period_s"),
                                     rrule=args.get("rrule"),
                                     recipient=str(args.get("recipient") or "agent"),
-                                    **_periodic_kwargs(conn, args, kind, scope_task, text))
+                                    steps=steps,
+                                    check_cmd=args.get("check_cmd"),
+                                    max_repeats=max_repeats,
+                                    full=True,
+                                    **periodic)
             except ValueError as exc:
                 return _err(str(exc))
-            return _out(ok=True, followup_id=fid, scope_task=scope_task)
+            # S3 read-back: the persisted row, all columns — the source of
+            # truth a caller can diff against what it sent.
+            return _out(ok=True, row=row,
+                        note="persisted row returned; a shadow task exists ONLY "
+                             "when steps were given (S1)")
         if op == "list":
-            rows = followups.list_open(conn, scope_task=args.get("scope_task") or None)
+            rows = followups.list_open(conn, scope_task=args.get("scope_task") or None,
+                                       state=args.get("state") or None)
             return _out(ok=True, followups=rows, count=len(rows))
+        if op == "fire_state":
+            fid = str(args.get("followup_id") or "").strip()
+            if not fid:
+                return _err("fire_state requires followup_id")
+            out = followups.fire_state(conn, fid)
+            if out is None:
+                return _err(f"unknown followup_id {fid!r}")
+            return _out(ok=True, **out)
         if op == "cancel":
             fid = str(args.get("followup_id") or "").strip()
             if not fid:
                 return _err("cancel requires followup_id")
             done = followups.cancel(conn, fid, str(args.get("reason") or ""))
             return _out(ok=done, followup_id=fid, cancelled=done)
-        return _err(f"unknown op {op!r} (use add/list/cancel)")
+        return _err(f"unknown op {op!r} (use add/list/fire_state/cancel)")
 
 
 # ------------------------------------------------------------------ schema ----
@@ -509,14 +631,19 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                  ["op"]),
     "ctl_followup": (_ctl_followup,
                      "Register a due-date wake note (cognitive class): the ticker "
-                     "delivers it as an event when it comes due — you cannot wake "
-                     "yourself with model text, only with a row like this. kind='reminder' "
-                     "needs due_at (epoch seconds); kind='review' needs period_s or rrule "
-                     "(periodic re-check). Fires at most max_repeats times, then sleeps. "
-                     "list shows open rows with next_due; cancel retires one. Text goes "
-                     "through the scheduled-prompt tripwire at INSERT (a command you "
-                     "would not execute verbatim, do not register verbatim).",
-                     {"op": {"type": "string", "enum": ["add", "list", "cancel"]},
+                     "delivers it on the AGENT channel when it comes due — you cannot "
+                     "wake yourself with model text, only with a row like this. "
+                     "kind='reminder' needs due_at (epoch seconds); kind='review' "
+                     "needs period_s or rrule (periodic re-check). max_repeats is "
+                     "REQUIRED (no implicit default, §1) and read back in the "
+                     "persisted row the reply carries. A shadow task is created "
+                     "ONLY when you pass steps=[...] (S1) — wake-only notes have no "
+                     "queue task. list: open rows with next_due (state filter "
+                     "optional). fire_state: diagnose why a row is (or is not) "
+                     "firing, no SQL. cancel retires one and cascades its shadow "
+                     "task in one transaction. Text goes through the "
+                     "scheduled-prompt tripwire at INSERT.",
+                     {"op": {"type": "string", "enum": ["add", "list", "fire_state", "cancel"]},
                       "kind": {"type": "string", "enum": ["reminder", "review"]},
                       "text": _str("What to do when it fires, one line (add)"),
                       "due_at": {"type": "number", "description": "Epoch seconds (reminder)"},
@@ -525,13 +652,39 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                       "scope_task": _str("Task the wake belongs to (default: running task or session)"),
                       "recipient": {"type": "string", "enum": ["agent", "user"],
                                     "description": "Default agent (self-wake); user pings the owner in chat"},
-                      "followup_id": _str("Target for cancel"),
+                      "followup_id": _str("Target for cancel/fire_state"),
+                      "max_repeats": {"type": "integer",
+                                      "description": "REQUIRED: repeat cap 1..60 — explicit, "
+                                                     "no implicit default; persisted and echoed back"},
+                      "steps": {"type": "array",
+                                 "items": {"type": "object",
+                                           "properties": {"kind": _str("step kind"),
+                                                          "title": _str("step title"),
+                                                          "check_cmd": _str("Optional detector (rc=0 = ok)")},
+                                           "required": ["title"]},
+                                 "description": "Shadow-task plan: created ONLY when present (S1)"},
+                      "check_cmd": _str("Detector for a stepless shadow (rc=0 = ok)"),
+                      "state": {"type": "string",
+                                "description": "list filter by row state (default: open set)"},
                       "times": {"type": "integer",
-                                 "description": "L2: repeat cap 1..60 (needs agent_periodic_bounds)"},
+                                 "description": "L2: repeat cap 1..60 (needs agent_periodic_bounds); conflicts with explicit max_repeats"},
                       "expiry_h": {"type": "number",
                                     "description": "L2: horizon cap in hours, default 12 (needs agent_periodic_bounds)"},
                       "reason": _str("Why cancelling (cancel)")},
                      ["op"]),
+    "ctl_step_add": (ctl_step_add,
+                     "Add a step to an existing controller task (TZ controller-wake-"
+                     "syscalls v1 §2.B): an optional check_cmd makes it a machine "
+                     "check step — the pump's pre-gate runs the detector before any "
+                     "LLM turn (rc=0 closes the step silently, rc!=0 wakes with the "
+                     "report). Returns the persisted step row (read-back).",
+                     {"task_id": _str("Task to add the step to"),
+                      "kind": _str("Step kind (default: generic)"),
+                      "title": _str("One-line step title"),
+                      "check_cmd": _str("Optional detector command; rc=0 = pass"),
+                      "checkpoint": {"type": "boolean",
+                                     "description": "Counts as a checkpoint step (default true)"}},
+                     ["task_id", "title"]),
     "ctl_decision": (_ctl_decision,
                      "The OUTCOME of a DECIDE wake-turn (S2.6). The wake message "
                      "lists decision material; your answer is exactly one of: "
@@ -564,6 +717,7 @@ TOOL_META: dict[str, dict[str, bool]] = {
     # not from readOnlyHint (only ctl_status keeps the read-only survival path).
     "ctl_todo": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_followup": {"readOnlyHint": False, "destructiveHint": False},
+    "ctl_step_add": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_decision": {"readOnlyHint": False, "destructiveHint": False},
 }
 

@@ -337,17 +337,22 @@ def block_on_budget_exhausted(conn, task_id: str, metric: str,
 # ---- steps / artifacts / reviews --------------------------------------------
 
 def add_step(conn, task_id: str, kind: str, title: str, *, checkpoint: bool = True,
-             depends_on: list | None = None, accept: dict | None = None) -> str:
+             depends_on: list | None = None, accept: dict | None = None,
+             check_cmd: str | None = None) -> str:
     sid = new_id("step")
     # Named columns: the positional INSERT broke the day ctl_step gained `brief`
     # (S2.3) — a schema reconcile must not depend on column ORDER of the VALUES.
     # M1 (TZ-memdoor-5090): `accept` is a validated target spec or NULL; the
     # column stays NULL-and-unread for every legacy caller (flag-off identity).
+    # TZ controller-wake-syscalls v1 (B): `check_cmd` is the detector command of
+    # a check step (NULL for legacy steps) — the pump's pre-LLM pre-gate runs it.
     conn.execute("INSERT INTO ctl_step (step_id, task_id, kind, title, status,"
-                 " checkpoint, depends_on, accept) VALUES (?,?,?,?,?,?,?,?)",
+                 " checkpoint, depends_on, accept, check_cmd)"
+                 " VALUES (?,?,?,?,?,?,?,?,?)",
                  (sid, task_id, kind, title, "pending", 1 if checkpoint else 0,
                   json.dumps(depends_on or []),
-                  json.dumps(accept) if accept else None))
+                  json.dumps(accept) if accept else None,
+                  check_cmd))
     conn.commit()
     return sid
 
