@@ -435,7 +435,9 @@ harness-race/* и yitongl/harness_distillation (без License/описаний)
 ## Motif-Technologies/agenttracer — на последующий анализ (28.11)
 **[29.11 приёмка: ПРИГОДЕН — см. ~/work/lora-intake-2911/lora-intake-report-v1.md:
 1023/1023 конвертированы в форму fc-sft v1, 0 дублей, 999 correct, 24 swe вынуты
-в eval-кандидаты, смоук LoRA ждёт захода GPU. ПЕРЕНЕСЕНО В РЕЕСТР:
+в eval-кандидаты. СМОУК LoRA ПРОЙДЕН 29.11 12:28-12:41 (свой код, карта rtx5000:
+val 0.752→0.070 за 60 шагов, 8k-окна без спилла, peak 68.4GiB —
+~/work/lora-smoke-2911/lora-smoke-report-v1.md). ПЕРЕНЕСЕНО В РЕЕСТР:
 ~/need2lora/raw-data/motif-agenttracer-v1/ (со README+MANIFEST); Hermes-3 слой-0 —
 ~/need2lora/raw-data/hermes3-layer0-v1/.]**
 
