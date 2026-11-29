@@ -882,3 +882,8 @@ task_queue; events = elk.a2a/wake-seam). Появился процессный �
 СТАТУС 29.11: обе прививки (readiness-гейт в плановую пайплину + comprehension «Paraphrase
 First») переданы Вл по egm-followups-rtx5090-v1.md, rtx5090 ПРИНЯЛ В РАБОТУ. @rtx5000 не
 начинает, ждёт приёмки от rtx5090 (проверять по git log форка/коду пайплины, не по слову).
+
+LORA-FULL 29.11 (rtx5000): полный прогон full1 PASS — 1074 шага, val 0.632->0.0981 best@570, reload+tool-call
+генерация живые, пик 69.8GiB без спилла; отчёт ~/work/lora-smoke-2911/lora-full-report-v1.md.
+За Вл: боевой тест adapter_best на :8006 lora-module / merge vs модуль. Живой S4-кейс для TZ wake-v4:
+cancel followup fup-d0aaa70ae1 оставил тень task-6d5c00cd0c blocked (нет каскада).
