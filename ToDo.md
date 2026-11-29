@@ -224,7 +224,9 @@ hallucination AUC 0.70-0.73; domain acc 0.64; два fact_check-holdout выда
 ## Форк Hermes-3-Dataset как общий инсттакт-фундамент LoRA (отложено Вл 28.11)
 
 https://huggingface.co/datasets/NousResearch/Hermes-3-Dataset (apache-2.0 — единственный
-чистый лицензионно датасет серии; 1.695 ГБ, ~762 тыс. строк, срез 11.07.2025, не живой;
+чистый лицензионно датасет серии; 1.695 ГБ, **958 829 строк точно (измерено 29.11;
+конвертируемых с system — 719 152, ~229M токенов; приёмка-отчёт
+~/work/lora-intake-2911/lora-intake-report-v1.md, срез слоя-0 на диске)**, срез 11.07.2025, не живой;
 разбор 28.11 в чате — 3 среза, 46 717 строк).
 
 Роль в нашем форке: СЛОЙ 0 = общий инсттакт-фон (regularizer к mail-gate траекториям,
@@ -431,6 +433,9 @@ harness-race/* и yitongl/harness_distillation (без License/описаний)
 
 
 ## Motif-Technologies/agenttracer — на последующий анализ (28.11)
+**[29.11 приёмка: ПРИГОДЕН — см. ~/work/lora-intake-2911/lora-intake-report-v1.md:
+1023/1023 конвертированы в форму fc-sft v1, 0 дублей, 999 correct, 24 swe вынуты
+в eval-кандидаты, смоук LoRA ждёт захода GPU.]**
 
 https://huggingface.co/datasets/Motif-Technologies/agenttracer — 1 023 агентские SFT-траектории
 (OpenAI-формат: conversations + tools + per-step tool_calls + eval-мета), всё сгенерировано Kimi-K3.
