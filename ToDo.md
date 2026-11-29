@@ -674,8 +674,11 @@ promises»). Формат = наш, портируется копировани�
   72GB — c1 104 ток/с, c4 290-330, prefill 54k 6k tok/s, quality-гейт панели PASS
   (top1 0.9913 / KL 0.00098), tool-call чистый. Финальный конфиг и вердикт:
   `~/work/gpu-opt-2911/rtx5000-flashnext-exl3-v3.md`. Веса (80G) на месте, контейнер
-  убран, serve поднят 03:14. За Вл: вариант разворота (стенд по требованию / вытеснение
-  27B / не надо) + возможный PR рецепта rtx-pro-5000-72gb в local-ai-registry.
+  убран, serve поднят 03:14. **[29.11, день] ВНЕДРЕНО В GPU.SH:** лэйбл `serve-fn`
+  (юнит qwen-flashnext.service, ручной пуск; docker-контейнер c final-конфигом, trap-
+  зачистка, lease, warmup-цикл). `gpu.sh stop serve && gpu.sh serve-fn` ↔ обратно —
+  оба переключения прогнаны живьём, SERVE-FN READY / SERVE READY получены.
+  Порт 30000 (своё имя модели в /v1/models), boot-дефолт карты — по-прежнему 27B-serve.
 
 https://github.com/sybil-solutions/local-ai-recipe-kit — MIT, intake-конвейер local-ai-registry
 (баунти $50 за рецепт на непокрытую карту). Первый таргет — Qwen3.8-Flash-Next (180B MoE, 6B
