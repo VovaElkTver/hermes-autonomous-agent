@@ -11,7 +11,9 @@ import os
 import queue
 import threading
 import time
+import uuid
 from agent.i18n import t
+from gateway import inbound_dedupe
 from agent.turn_failure_copy import (
     FAILED_TURN_DISPLAY_KIND, FAILED_TURN_NOTICE, OPEN_TURN_TAIL_ROLES, PARTIAL_FAILED_TURN_NOTICE,
 )
@@ -349,6 +351,59 @@ class GatewayTurnPersistenceMixin:
             return PARTIAL_FAILED_TURN_NOTICE
         return FAILED_TURN_NOTICE
 
+    def _hmwa_schedule_autoretry(self, event, session_entry, agent_result) -> None:
+        """Д3 (fleet 29.11): a retryable failed HUMAN turn gets exactly one machine /retry
+        after the ledger's backoff, instead of the bare "send it again" form. Rate-limit
+        failures never auto-resend; a second failure closes with the usual notice.
+        Fire-and-forget and fail-quiet in scheduling — the failure the user already sees
+        must not be followed by a scheduler crash."""
+        try:
+            from gateway import turn_autoretry
+            if getattr(event, "internal", False) or not getattr(event, "message_id", None):
+                return  # automations and synthetic retries are not auto-retried (one-shot rule)
+            ledger = getattr(self, "_autoretry_ledger", None)
+            if ledger is None:
+                ledger = self._autoretry_ledger = turn_autoretry.AutoretryLedger()
+            failure_key = f"{session_entry.session_id}:{event.message_id}"
+            reason = str(agent_result.get("failure_reason") or "unknown")
+            generation = int(getattr(event, "_autoretry_generation", 0) or 0)
+            allowed, why = ledger.decide(
+                session_id=session_entry.session_id, failure_key=failure_key,
+                failure_reason=reason,
+                retryable=bool(agent_result.get("failure_retryable")),
+                generation=generation)
+            diag = uuid.uuid4().hex[:8]
+            if not allowed:
+                logger.info("[autoretry] diag=%s session=%s reason=%s not scheduled: %s",
+                            diag, session_entry.session_id, reason, why)
+                return
+            ledger.record(session_entry.session_id, failure_key)
+            logger.info("[autoretry] diag=%s session=%s reason=%s: one retry scheduled in %.0fs",
+                        diag, session_entry.session_id, reason, turn_autoretry.BACKOFF_SECONDS)
+            tasks = getattr(self, "_autoretry_tasks", None)
+            if tasks is None:
+                tasks = self._autoretry_tasks = set()
+
+            async def _run():
+                try:
+                    await asyncio.sleep(turn_autoretry.BACKOFF_SECONDS)
+                    if getattr(self, "_external_drain_active", False):
+                        logger.info("[autoretry] diag=%s dropped: gateway draining", diag)
+                        return
+                    event._autoretry_generation = generation + 1
+                    reply = await self._handle_retry_command(event)
+                    logger.info("[autoretry] diag=%s session=%s executed; reply=%r",
+                                diag, session_entry.session_id, (reply or "")[:120])
+                except Exception:
+                    logger.exception("[autoretry] diag=%s session=%s failed",
+                                     diag, session_entry.session_id)
+
+            task = asyncio.get_event_loop().create_task(_run())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        except Exception:
+            logger.debug("[autoretry] scheduling failed", exc_info=True)
+
     async def _hmwa_close_failed_turn(self, session_id, notice):
         """Append the gateway-owned assistant boundary iff the durable tail is open (a user row, or the
         tool row of a call that ran before the failure).
@@ -569,18 +624,31 @@ class GatewayTurnPersistenceMixin:
                 })
             if agent_failed_early or hidden_reasoning_incomplete:
                 # Transient failure / hidden-reasoning incomplete: persist only the user message (the
-                # assistant error text is a gateway hint, not model output). Dedupe on platform
-                # message_id (Telegram retries after transient failures).
-                if event.message_id and await store.has_platform_message_id(sid, str(event.message_id)):
-                    logger.info(
-                        "Skipping duplicate user turn (message_id=%s) in session %s",
-                        event.message_id, sid,
-                    )
+                # assistant error text is a gateway hint, not model output). Windowed dedupe on platform
+                # message_id + content digest (fleet Д4): Telegram retries and reconnect redelivery land
+                # the same id with the same bytes, while an id REUSED days apart with different content
+                # is a fresh ask and must persist (the old bare probe dropped it silently).
+                if event.message_id:
+                    existing_row = await store.find_platform_message_row(sid, str(event.message_id))
+                    verdict = inbound_dedupe.classify_existing(
+                        existing_row, now=time.time(),
+                        digest=inbound_dedupe.content_digest(_user_row.get("content")))
+                    if verdict.diag_kind:
+                        logger.info("[dedupe] %s session=%s message_id=%s: %s",
+                                    verdict.diag_kind, sid, event.message_id, verdict.reason)
+                    if verdict.action == "skip_duplicate":
+                        logger.info(
+                            "Skipping duplicate user turn (message_id=%s) in session %s",
+                            event.message_id, sid,
+                        )
+                    else:
+                        await store.append_to_transcript(sid, _user_row, skip_db=agent_persisted)
                 else:
                     await store.append_to_transcript(sid, _user_row, skip_db=agent_persisted)
                 # Close the failed turn: a user-only tail lets alternation repair merge this request
                 # into an unrelated future message and replay stale side effects (#107070).
                 await self._hmwa_close_failed_turn(sid, self._hmwa_failed_turn_notice(agent_result))
+                self._hmwa_schedule_autoretry(event, session_entry, agent_result)
             else:
                 # Only the NEW messages: history_offset (what the agent saw), not len(history), which
                 # counts session_meta entries stripped before the agent saw them.

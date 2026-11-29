@@ -51,3 +51,27 @@
   в комбинации main-venv × worktree (ретаргет владеющей установки) — не регрессия
   (базовая проверка на detached worktree).
 - Откат: `git revert` этого коммита. Выкатка: после мержа — ноды `hermes update`'ом.
+## 29.11 — волна-1 приёмки флота: Д3 автоповтор + Д4 оконный дедуп (elk/fleet-receipt-wave1)
+
+- **Д3**: `gateway/turn_autoretry.py::AutoretryLedger` — ровно 1 машинный `/retry` на
+  упавший retryable-ход человека, бэкофф 30 с, бюджет 1/60 с на сессию, 429-класс
+  (`rate_limit`, `upstream_rate_limit`) повторять запрещено; вторая смерть = штатная
+  форма «send it again» (третьей попытки нет). Хук `run_turn_persistence.
+  _hmwa_schedule_autoretry` (после закрытия failed-turn), diag-id в gateway.log.
+- **Д4**: `gateway/inbound_dedupe.py::classify_existing` — дедуп по
+  (session, platform_message_id, digest контента) с окном 24 ч; ноль-gap дубли и
+  redelivery гасятся, **повторно использованный id (9,9 суток, другой текст) — больше
+  не тихая потеря**, а обычный персист + diag `id-reuse`/`late-dupe`. Прогул lookup'а
+  = fail-open (сообщение будет записано повторно, но не потеряно).
+- **Windows-среда (постановка В.А. 29.11)**: дедуп-запрос живёт в asyncio-обёртке
+  стора (не `to_thread`), приёмка модулей обязана проходить на managed-python Win
+  (vbs-гейт, без venv) — pytest-колёса для Win депонируются в `/AI-trening/`.
+  Пустые стримы `:8002` (Д8) — флотское обслуживание, у нас на нём сидят все;
+  терминальный ретрай клиента не отменяет серверного разбора (вторая волна).
+- Проверка: `tests/gateway/test_inbound_dedupe.py` + `test_turn_autoretry.py` (16 новых)
+  и мигрированный `test_duplicate_user_message.py` — `21 passed`; база
+  `test_dedupe_user_turns.py`, `test_incomplete_gateway_turns.py`,
+  `test_restart_drain_recovery_dedup.py` — зелёные в составе прогона.
+- Откат: `git revert` этого коммита (хуки только добавляют ветки поведения; выключатель
+  — удалить вызов `_hmwa_schedule_autoretry`). Выкатка: мерж в main → ноды `hermes update`.
+

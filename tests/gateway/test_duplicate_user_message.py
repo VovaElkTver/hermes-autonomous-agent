@@ -188,7 +188,11 @@ async def test_boundary_keyed_on_durable_tail_when_user_row_is_deduped(
     own turn-start flush already persisted THIS turn's row (tail = user → boundary must still land),
     and a platform redelivery of an already-closed turn (tail = boundary → nothing may stack)."""
     runner = _bootstrap(monkeypatch, tmp_path)
-    runner.session_store.has_platform_message_id.return_value = True
+    # Д4 windowed dedupe: a same-id row that landed NOW with the same bytes is a redelivery
+    # (skip the re-persist); the boundary must still key on the durable tail.
+    runner.session_store.find_platform_message_row.return_value = {
+        "timestamp": datetime.now().timestamp(), "content": "hello world",
+    }
     runner.session_store.transcript_tail_role.return_value = tail_role
     runner._run_agent = AsyncMock(
         return_value={

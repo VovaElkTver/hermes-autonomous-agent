@@ -1971,6 +1971,17 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionTodoResultMixin, 
             "SELECT 1 FROM messages WHERE session_id = ? AND platform_message_id = ? LIMIT 1",
             (session_id, platform_message_id)) is not None
 
+    def find_platform_message_row(self, session_id: str, platform_message_id: str):
+        """Newest message row carrying *platform_message_id* (timestamp + content), or None.
+
+        Feeds the windowed dedupe verdict (``gateway.inbound_dedupe``): the boolean probe above
+        cannot tell a redelivery from an id reused days apart, because it never shows WHEN the
+        row landed or WHAT it carried."""
+        return self._read_one(
+            "SELECT id, timestamp, content FROM messages WHERE session_id = ? AND platform_message_id = ?"
+            " ORDER BY id DESC LIMIT 1",
+            (session_id, platform_message_id))
+
     def _is_explicit_fork_child_row(self, session: dict[str, Any], *, include_reset: bool = False) -> bool:
         """True when *session* is a branch, delegate, or tool child of its parent (``include_reset``: also a
         reset fork). Markers only count when they point at ``parent_session_id``: compression copies

@@ -524,6 +524,20 @@ class SessionTranscriptMixin:
             logger.debug("has_platform_message_id lookup failed", exc_info=True)
             return False
 
+    def find_platform_message_row(self, session_id: str, platform_message_id: str):
+        """Newest stored row carrying *platform_message_id* ({timestamp, content}) or None.
+
+        Windowed dedupe feed (fleet Д4). Fails OPEN to None (persist) when there is no DB or the
+        read breaks: losing the dedupe probe must never cost the user their message."""
+        db = self._db_for_session_id(session_id)
+        if not db:
+            return None
+        try:
+            return db.find_platform_message_row(session_id, platform_message_id)
+        except Exception:
+            logger.debug("find_platform_message_row lookup failed", exc_info=True)
+            return None
+
     def transcript_tail_role(self, session_id: str) -> Optional[str]:
         """Role of the newest live conversation row on the route ``load_transcript`` reads (``None``
         when empty, no DB, or the read fails — the boundary write would fail the same way)."""
