@@ -17,11 +17,14 @@ Env vars (config.yaml ``matrix:`` keys alias several — env wins):
 
 Note: any room with <=2 joined members is auto-classified as a DM (see
 ``_resolve_room_identity``), regardless of ``m.direct`` account data or an explicit room name —
-clients auto-name DMs like "Alice & Bot", so name alone can't be trusted. A DM-classified room
+clients auto-name DMs like "Alice & Bot", so name alone can't be trusted. Д13 exception: rooms
+listed in ``extra.room_rooms`` / ``MATRIX_ROOM_ROOMS`` (comma-separated room ids) are never
+DM-classified — use this for admin/observer rooms where the bot must keep honoring
+MATRIX_REQUIRE_MENTION even with two joined members. A DM-classified room
 therefore bypasses MATRIX_ALLOWED_ROOMS, MATRIX_FREE_RESPONSE_ROOMS, and MATRIX_REQUIRE_MENTION,
 and follows MATRIX_DM_AUTO_THREAD / MATRIX_DM_MENTION_THREADS instead of MATRIX_AUTO_THREAD /
 MATRIX_SESSION_SCOPE. To make a deliberately-created 2-person room behave like a regular room,
-add a third member so it has >2 joined members.
+list it in room_rooms (adding a third member still works too).
 """
 
 from __future__ import annotations
@@ -733,6 +736,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self._free_rooms: set[str] = _extra_csv_set(config, "free_response_rooms", "MATRIX_FREE_RESPONSE_ROOMS")
         # If non-empty, bot ONLY responds in these rooms (whitelist); DMs exempt.
         self._allowed_rooms: set[str] = _extra_csv_set(config, "allowed_rooms", "MATRIX_ALLOWED_ROOMS")
+        # Д13: rooms that must never be DM-classified (observer/admin rooms with <=2 joined
+        # members where the mention gate still applies — #admin-sos, 30.11).
+        self._forced_room_rooms: set[str] = _extra_csv_set(config, "room_rooms", "MATRIX_ROOM_ROOMS")
         self._allow_room_mentions: bool = _env_truthy("MATRIX_ALLOW_ROOM_MENTIONS", "false")
         # Extra-first: the YAML bridge seeds these into extra and skips the env write under a
         # multiplexed secondary scope, where os.environ holds the DEFAULT profile's flags.
@@ -3143,7 +3149,11 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         is_direct = bool(self._dm_rooms.get(room_id, False))
         # <=2 members is necessarily a DM regardless of m.direct/name (clients auto-name DMs
         # like "Alice & Bot"); fall back to m.direct + unnamed only when the count is unknown.
-        is_likely_dm = (member_count is not None and member_count <= 2) or (is_direct and not has_explicit_name)
+        # Д13: an explicitly configured room-room is never DM — observer/admin rooms with two
+        # joined members must not silently bypass MATRIX_REQUIRE_MENTION (#admin-sos, 30.11).
+        is_likely_dm = room_id not in self._forced_room_rooms and (
+            (member_count is not None and member_count <= 2) or (is_direct and not has_explicit_name)
+        )
         identity = MatrixRoomIdentity(
             room_id=room_id, room_name=room_name, room_topic=room_topic, canonical_alias=canonical_alias,
             server_name=(room_id.rsplit(":", 1)[-1].strip() or None) if ":" in room_id else None,
@@ -3704,6 +3714,7 @@ _YAML_BRIDGE = (  # (yaml key, env var, kind) for apply_yaml_bridge
     ("session_scope", "MATRIX_SESSION_SCOPE", "lower"), ("auto_thread", "MATRIX_AUTO_THREAD", "lower"),
     ("dm_mention_threads", "MATRIX_DM_MENTION_THREADS", "lower"),
     ("allowed_users", "MATRIX_ALLOWED_USERS", "csv"), ("free_response_rooms", "MATRIX_FREE_RESPONSE_ROOMS", "csv"),
+    ("room_rooms", "MATRIX_ROOM_ROOMS", "csv"),
     ("allowed_rooms", "MATRIX_ALLOWED_ROOMS", "csv"), ("ignore_user_patterns", "MATRIX_IGNORE_USER_PATTERNS", "csv"),
     ("max_message_length", "MATRIX_MAX_MESSAGE_LENGTH", "str"),
 )
