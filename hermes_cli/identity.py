@@ -1,13 +1,25 @@
-"""Instance identity: identity.name / identity.id in config.yaml.
+"""Instance identity: identity.name / identity.id / identity.generation in config.yaml.
 
 A HERMES_HOME *instance* is the concrete running agent behind one home
-directory.  Its identity is two config keys:
+directory.  Its identity is three config keys:
 
 - ``identity.name`` — external label of the instance (a slug).  Default
   ``"hermes"`` means "unset" so legacy consumers keep their hardcoded
   strings.  Must match ``^[a-z0-9][a-z0-9._-]{0,30}[a-z0-9]$`` (1-32 chars).
 - ``identity.id``   — optional stable instance identifier used by the
   registry (``identity_resolver``) for transport-name → position binding.
+- ``identity.generation`` — optional positive int marking the current
+  *generation* of the instance at its position.  ``0`` / absent means
+  "no marker" (legacy / pre-generation era).  Bumped by one on a
+  generational change of the running agent (a mass code update that the
+  owner treats as a new generation, 30 Nov 2026).
+
+  Lineage rule (Architect directive, 30 Nov 2026): an id of the SAME
+  position without a matching generation marker is the *same lineage*
+  ("ancient"), never a foreign agent.  An agent meeting its own id from a
+  previous generation must not answer "this is not me"; it treats that
+  information as a memory — same person, older development level — and
+  verifies it before relying on it, without absolute trust.
 
 Paths are NOT derived from these values.  ``HERMES_HOME=~/.hermes-<label>``
 remains a *convention*, not an identity (Architect decision, 20 Oct 2025).
@@ -19,6 +31,7 @@ import re
 
 __all__ = [
     "DEFAULT_INSTANCE_NAME",
+    "identity_generation",
     "identity_id",
     "identity_name",
     "instance_label",
@@ -72,3 +85,21 @@ def identity_id() -> str | None:
     """Return ``identity.id`` or ``None``."""
     ident = str(_identity_block().get("id") or "").strip()
     return ident or None
+
+
+def identity_generation() -> int:
+    """Return ``identity.generation`` as a non-negative int.
+
+    ``0`` means "no generation marker" (legacy install / pre-generation
+    era — treat records from this state as *ancient*, not foreign).
+    Malformed values are clamped to ``0`` rather than raising: identity
+    helpers must never take a consumer down (same contract as
+    ``_identity_block``).
+    """
+    raw = _identity_block().get("generation")
+    if raw in (None, ""):
+        return 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0

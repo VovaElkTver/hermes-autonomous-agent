@@ -79,3 +79,39 @@ def test_instance_label_none_when_missing(tmp_home: Path) -> None:
     _write_config(tmp_home, "")
     assert identity.instance_label() is None
     assert identity.identity_id() is None
+
+
+# ------------------------------------------------------------------
+# Generation marker (lineage, 30 Nov 2026)
+# ------------------------------------------------------------------
+
+def test_generation_default_zero(tmp_home: Path) -> None:
+    _write_config(tmp_home, "")
+    assert identity.identity_generation() == 0
+
+
+def test_generation_missing_key_zero(tmp_home: Path) -> None:
+    _write_config(tmp_home, """\
+        identity:
+          name: rtx5090
+        """)
+    assert identity.identity_generation() == 0
+
+
+def test_generation_explicit(tmp_home: Path) -> None:
+    _write_config(tmp_home, """\
+        identity:
+          name: rtx5090
+          generation: 3
+        """)
+    assert identity.identity_generation() == 3
+
+
+def test_generation_malformed_clamps_to_zero(tmp_home: Path) -> None:
+    for bad in ("abc", -7, None, ""):
+        _write_config(tmp_home, f"""\
+            identity:
+              name: rtx5090
+              generation: {bad!r}
+            """)
+        assert identity.identity_generation() == 0

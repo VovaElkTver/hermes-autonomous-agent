@@ -50,7 +50,34 @@ config writers).
 identity:
   name: hermes          # slug; default "hermes" = unset
   id: ""               # optional stable instance ID for registry binding
+  generation: 0        # generation marker; 0 = unmarked (legacy)
 ```
+
+## Part 3: generation / lineage marker (added 30 Nov 2026, Architect directive)
+
+- **Rule:** a position is occupied over time by successive *generations*
+  of the running agent (a mass code update counts as a generational
+  change). An id of the same position without a matching generation
+  marker is the **same lineage, "ancient"** — never a foreign agent.
+  An agent meeting its own id from a previous generation must not answer
+  "this is not me"; it treats the record as a memory (same person, older
+  development level) and verifies it without absolute trust.
+- **Marker sources:**
+  - `identity.generation` in `config.yaml` (instance's current marker,
+    `0`/absent = unmarked legacy; bump by one on a generational change).
+  - registry rows: optional `generation` per binding
+    (`IdentityResolver.from_registry` / `register` / `resolve_generation`).
+  - envelope lines: optional 8th field `gen=<N|->`
+    (`format_envelope(generation=...)`, `parse_envelope`).
+- **Classification:** `lineage_status(seen_pos, seen_gen, self_pos,
+  self_gen)` → `current` | `ancient` | `foreign` | `unregistered`;
+  model-visible wording via `lineage_note(status)` (consumers project
+  these notes into agent context: log projection, sidecar notes).
+- **Semantics matrix (same position):** `0×0` → current (no marker to
+  compare); equal ≥1 → current; seen 0 × self ≥1 → **ancient** (the
+  "id without a marker" case); seen ≥1 × self 0 → ancient; differing
+  markers → ancient. Different position → foreign; unbound id →
+  unregistered.
 
 ## New module
 
@@ -61,6 +88,7 @@ identity:
 | `identity_name()` | `str` — `identity.name` or `"hermes"` |
 | `instance_label()` | `str \| None` — `None` when default/unset (use for override-when-set pattern) |
 | `identity_id()` | `str \| None` |
+| `identity_generation()` | `int` — `identity.generation` or `0` (no marker / legacy) |
 | `validate_instance_slug(s)` | `bool` |
 
 `hermes_cli/identity_resolver.py` — Part 2 (envelope) helpers:
@@ -68,8 +96,12 @@ identity:
 | Function / class | Returns |
 |---|---|
 | `IdentityResolver.resolve(transport)` | `position_id` or the explicit literal `"unregistered"` (never a silent `"hermes"` fallback) |
-| `IdentityResolver.from_registry(path)` | resolver from a JSON bindings file |
-| `format_envelope(...)` | one pipe-delimited event line, see `docs/envelope-spec.md` |
+| `IdentityResolver.resolve_generation(transport)` | `int` — the binding's generation marker, `0` when absent/unregistered |
+| `IdentityResolver.from_registry(path)` | resolver from a JSON bindings file (optional `generation` per row) |
+| `format_envelope(...)` | one pipe-delimited event line, see `docs/envelope-spec.md`; optional `generation=` param emits the 8th `gen` field |
+| `parse_envelope(line)` | dict of all fields, incl. `generation` (`0` when the marker is absent) |
+| `lineage_status(seen_pos, seen_gen, self_pos, self_gen)` | `current` \| `ancient` \| `foreign` \| `unregistered` (lineage rule, 30 Nov 2026) |
+| `lineage_note(status)` | model-visible guidance text for the status |
 | `append_event(path, line)` | appends one event line to a log file |
 
 ## Part 2: inter-agent envelope (added 2026-10-20, Architect directive)

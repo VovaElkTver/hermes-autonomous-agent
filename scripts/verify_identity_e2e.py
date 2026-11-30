@@ -60,5 +60,54 @@ with patch("hermes_cli.identity.instance_label", return_value=None):
     assert _dev_name == "Hermes Agent", f"Default Matrix: expected 'Hermes Agent', got {_dev_name}"
     print(f"PASS: Default (no identity) Matrix device_name = {_dev_name}")
 
+# 5. Generation marker (lineage rule, 30 Nov 2026)
+from hermes_cli.identity_resolver import (
+    format_envelope,
+    parse_envelope,
+    lineage_status,
+    lineage_note,
+    LINEAGE_ANCIENT,
+    LINEAGE_CURRENT,
+)
+
+results["identity_generation"] = identity.identity_generation()
+assert results["identity_generation"] == 0, f"Default generation: expected 0, got {results['identity_generation']}"
+print(f"PASS: identity.generation default = {results['identity_generation']}")
+
+# 5a. Legacy 7-field line parses with generation=0 (no marker = ancient signal)
+legacy_line = ("2026-11-30T22:40:00Z | rtx5090-worker -> hermes-worker"
+               " | about=TZ-14 | kind=просьба | m-1 | a2a | -")
+parsed = parse_envelope(legacy_line)
+assert parsed["generation"] == 0, f"Legacy line generation: expected 0, got {parsed['generation']}"
+print("PASS: legacy 7-field line -> generation=0 (no marker)")
+
+# 5b. Marked line round-trips
+marked_line = format_envelope(
+    ts="2026-11-30T22:40:00Z",
+    from_id="rtx5090-worker",
+    to_id="hermes-worker",
+    about="TZ-14",
+    kind="просьба",
+    transport="a2a",
+    generation=2,
+)
+assert parse_envelope(marked_line)["generation"] == 2
+print(f"PASS: marked line round-trip -> {marked_line.split(' | ')[-1]}")
+
+# 5c. The directive case: self is generation 2 (post mass update),
+# the record carries the SAME position id with no marker -> ANCIENT,
+# never foreign; the agent verifies, it does not say "this is not me".
+status = lineage_status("rtx5090-worker", parsed["generation"],
+                       "rtx5090-worker", 2)
+assert status == LINEAGE_ANCIENT, f"Expected ancient, got {status}"
+note = lineage_note(status)
+assert "not me" in note and "verify" in note.lower()
+print(f"PASS: own id without marker vs self gen 2 -> {status}")
+print(f"      note: {note[:80]}...")
+
+# 5d. Matching marker -> current
+assert lineage_status("rtx5090-worker", 2, "rtx5090-worker", 2) == LINEAGE_CURRENT
+print("PASS: matching markers -> current")
+
 print("\n=== All E2E checks passed ===")
 print(f"HERMES_HOME: {tmp}")

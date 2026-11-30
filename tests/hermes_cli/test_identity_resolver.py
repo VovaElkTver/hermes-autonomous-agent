@@ -14,8 +14,15 @@ from hermes_cli.identity_resolver import (
     IdentityResolver,
     UNREGISTERED,
     VALID_KINDS,
+    LINEAGE_CURRENT,
+    LINEAGE_ANCIENT,
+    LINEAGE_FOREIGN,
+    LINEAGE_UNREGISTERED,
     append_event,
     format_envelope,
+    lineage_note,
+    lineage_status,
+    parse_envelope,
 )
 
 
@@ -225,3 +232,168 @@ def test_append_event_appends(tmp_path: Path) -> None:
     append_event(target, l2)
     lines = target.read_text(encoding="utf-8").strip().split("\n")
     assert len(lines) == 2
+
+
+# ------------------------------------------------------------------
+# Generation marker: envelope field + registry (30 Nov 2026)
+# ------------------------------------------------------------------
+
+class TestEnvelopeGeneration:
+    def test_none_omits_gen_field(self) -> None:
+        line = format_envelope(
+            ts="T0", from_id="a", to_id="b", about="s", kind="просьба"
+        )
+        # 7 fields, legacy layout, byte-compatible with pre-generation writers
+        assert line.count(" | ") == 6
+        assert "gen=" not in line
+
+    def test_generation_emits_eighth_field(self) -> None:
+        line = format_envelope(
+            ts="T0", from_id="a", to_id="b", about="s", kind="просьба",
+            generation=2,
+        )
+        assert line.endswith("| gen=2")
+        assert line.count(" | ") == 7
+
+    def test_generation_zero_renders_dash(self) -> None:
+        line = format_envelope(
+            ts="T0", from_id="a", to_id="b", about="s", kind="просьба",
+            generation=0,
+        )
+        assert line.endswith("| gen=-")
+
+    def test_parse_legacy_seven_fields_generation_zero(self) -> None:
+        fields = parse_envelope(
+            "T0 | me -> you | about=s | kind=просьба | m1 | a2a | -"
+        )
+        assert fields["generation"] == 0
+        assert fields["from_id"] == "me"
+        assert fields["to_id"] == "you"
+        assert fields["correlation_id"] == "-"
+
+    def test_parse_eight_fields_with_marker(self) -> None:
+        line = format_envelope(
+            ts="T0", from_id="me", to_id="you", about="s", kind="просьба",
+            generation=3,
+        )
+        assert parse_envelope(line)["generation"] == 3
+
+    def test_parse_gen_dash_is_zero(self) -> None:
+        line = "T0 | me -> you | about=s | kind=просьба | m1 | a2a | - | gen=-"
+        assert parse_envelope(line)["generation"] == 0
+
+    def test_parse_roundtrip(self) -> None:
+        line = format_envelope(
+            ts="T0",
+            from_id="me",
+            to_id="you",
+            about="суб",
+            kind="согласование",
+            msg_id="m-42",
+            transport="matrix",
+            correlation_id="c-9",
+            generation=1,
+        )
+        assert parse_envelope(line) == {
+            "ts": "T0",
+            "from_id": "me",
+            "to_id": "you",
+            "about": "суб",
+            "kind": "согласование",
+            "msg_id": "m-42",
+            "transport": "matrix",
+            "correlation_id": "c-9",
+            "generation": 1,
+        }
+
+    def test_parse_bad_field_count_raises(self) -> None:
+        with pytest.raises(ValueError):
+            parse_envelope("a | b | c")
+
+    def test_parse_bad_gen_tail_raises(self) -> None:
+        with pytest.raises(ValueError):
+            parse_envelope(
+                "T0 | me -> you | about=s | kind=просьба | m1 | a2a | - | xx=1"
+            )
+
+
+class TestRegistryGeneration:
+    def test_binding_default_generation_zero(self) -> None:
+        resolver = IdentityResolver()
+        resolver.register("t", "p")
+        binding = resolver.binding("t")
+        assert binding is not None
+        assert binding.generation == 0
+        assert resolver.resolve_generation("t") == 0
+        assert resolver.resolve_generation("unknown") == 0
+
+    def test_register_with_generation(self) -> None:
+        resolver = IdentityResolver()
+        resolver.register("t", "p", generation=2)
+        assert resolver.resolve_generation("t") == 2
+
+    def test_register_malformed_generation_clamps(self) -> None:
+        resolver = IdentityResolver()
+        resolver.register("t", "p", generation=-4)
+        assert resolver.resolve_generation("t") == 0
+
+    def test_from_registry_reads_generation(self, tmp_path: Path) -> None:
+        (tmp_path / "identities.json").write_text(
+            json.dumps(
+                {
+                    "bindings": [
+                        {"transport": "t1", "position_id": "p1", "generation": 2},
+                        {"transport": "t2", "position_id": "p2"},
+                        {"transport": "t3", "position_id": "p3", "generation": "x"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        resolver = IdentityResolver.from_registry(tmp_path / "identities.json")
+        assert resolver.resolve_generation("t1") == 2
+        assert resolver.resolve_generation("t2") == 0
+        assert resolver.resolve_generation("t3") == 0
+
+
+class TestLineageStatus:
+    """The 30 Nov 2026 directive: an own id without a matching generation
+    marker is the same lineage ("ancient"), never foreign — the agent
+    verifies it without absolute trust, it does not answer "this is not me"."""
+
+    def test_same_position_matching_markers_current(self) -> None:
+        assert lineage_status("pos", 2, "pos", 2) == LINEAGE_CURRENT
+
+    def test_both_unmarked_current(self) -> None:
+        # No marker to compare: absence of evidence of age, not "ancient".
+        assert lineage_status("pos", 0, "pos", 0) == LINEAGE_CURRENT
+
+    def test_own_id_without_marker_is_ancient_not_foreign(self) -> None:
+        # The exact case from the directive: a mass update bumped self to
+        # generation 2; a record carries the same position id with no
+        # marker (0).  It is the same lineage — ancient — never foreign.
+        assert lineage_status("pos", 0, "pos", 2) == LINEAGE_ANCIENT
+
+    def test_previous_generation_ancient(self) -> None:
+        assert lineage_status("pos", 1, "pos", 2) == LINEAGE_ANCIENT
+
+    def test_newer_marker_than_self_ancient(self) -> None:
+        # Self is legacy/unmarked; a marked record cannot be verified
+        # against it — reduced trust, same lineage.
+        assert lineage_status("pos", 1, "pos", 0) == LINEAGE_ANCIENT
+
+    def test_different_position_foreign(self) -> None:
+        assert lineage_status("pos-a", 2, "pos-b", 2) == LINEAGE_FOREIGN
+
+    def test_unregistered_either_side(self) -> None:
+        assert lineage_status(UNREGISTERED, 0, "pos", 2) == LINEAGE_UNREGISTERED
+        assert lineage_status("pos", 0, UNREGISTERED, 0) == LINEAGE_UNREGISTERED
+
+    def test_note_ancient_gives_memory_rule(self) -> None:
+        note = lineage_note(LINEAGE_ANCIENT)
+        assert "not me" in note      # explicitly forbids "this is not me"
+        assert "verify" in note      # and demands verification
+        assert "ancestral" in note.lower()
+
+    def test_note_unknown_falls_back_to_unregistered(self) -> None:
+        assert lineage_note("bogus") == lineage_note(LINEAGE_UNREGISTERED)

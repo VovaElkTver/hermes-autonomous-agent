@@ -123,11 +123,17 @@ DEFAULT_CONFIG = {
     # a remote (ssh) workspace keeps the profile home dir either way.
     # Instance identity: external label (slug) + optional stable instance ID.
     # "name" default "hermes" = unset → consumers keep legacy strings.
-    # Path is NOT derived from this value (HERMES_HOME=~/.hermes-<label> is a
+    # "generation" default 0 = no marker (legacy / pre-generation era);
+    # bump by one on a generational change (mass code update treated as a
+    # new generation).  An id of the same position without a matching
+    # generation marker is the SAME lineage ("ancient"), never foreign —
+    # the agent verifies it without absolute trust, it does not reject it.
+    # Path is NOT derived from these values (HERMES_HOME=~/.hermes-<label> is a
     # convention, not an identity — Architect decision 20 Oct 2026).
     "identity": {
         "name": "hermes",
         "id": "",
+        "generation": 0,
     },
     "attachments": {
         "storage": "hermes-home",
