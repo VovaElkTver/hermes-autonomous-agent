@@ -1,14 +1,14 @@
-"""Д12.2: /reset and /reset-safe receipt in-flight turns BEFORE quitting force.
+"""Д12.1/Д12.2 (wave-2b): /reset and /reset-safe never quit-force a live gateway.
 
 Incident 29.11 (Win): ``/reset`` during a busy turn killed two already-admitted messages
-with no trace — boot recovery could not tell the kill from a crash, the FIFO paused and
-every later message bounced. The fix stamps the update-interrupt receipt (the same
-mechanism the graceful restart path uses) before ``_hard_reboot``; boot then settles the
-``unknown`` rows as a KNOWN interruption with a person-facing notice.
+with no trace. Wave-2 patched that by receipting before the kill; wave-2b removes the
+kill itself: ``/reset`` on the ordinary identity is a pure state rotation (same funnel
+as /new), and an identity change (``/reset-safe``, or ``/reset`` while SAFE runs) goes
+through the drain-first ``request_restart`` path, whose own Д1b machinery receipts
+anything still in flight when the drain is forced. ``_hard_reboot``/``_receipt_hard_reset``
+stay for flows that genuinely need an outside executor — these handlers must not touch them.
 """
 import asyncio
-
-import pytest
 
 from gateway.run_busy import GatewayBusySessionMixin
 
@@ -16,80 +16,98 @@ from gateway.run_busy import GatewayBusySessionMixin
 class _Stub(GatewayBusySessionMixin):
     def __init__(self):
         self.rebooted = []
+        self.restart_calls = []
+        self.state_op_calls = 0
 
     def _hard_reboot(self, mode):
         self.rebooted.append(mode)
 
+    def request_restart(self, *, detached: bool = False, via_service: bool = False) -> bool:
+        self.restart_calls.append((detached, via_service))
+        return True
 
-@pytest.fixture()
-def env(monkeypatch, tmp_path):
-    calls = {"receipted": None, "home": None}
+    async def _handle_reset_command(self, event):
+        self.state_op_calls += 1
+        return "session rotated"
 
+
+FLAG = "NEXT_BOOT_SAFE"
+
+
+def _setup(monkeypatch, tmp_path, safe: bool):
     import agent.safe_mode as sm
-    import gateway.update_interrupt_receipt as uir
-    import hermes_constants
-
     monkeypatch.setattr(sm, "home_dir", lambda: tmp_path)
-    monkeypatch.setattr(hermes_constants, "get_hermes_home", lambda: tmp_path)
-    monkeypatch.setattr(uir, "active_turn_sessions", lambda db: ["conv-a", "conv-b"])
-
-    def fake_write(home, session_ids, *, now=None):
-        calls["receipted"] = list(session_ids)
-        calls["home"] = home
-        return {"sessions": {s: {"written_at": now or 0.0} for s in session_ids}}
-
-    monkeypatch.setattr(uir, "write_receipt", fake_write)
-    return calls
+    monkeypatch.setattr(sm, "_state", safe)
+    monkeypatch.delenv("HERMES_SAFE_MODE", raising=False)
+    return tmp_path
 
 
-def _stub():
+def test_reset_full_identity_is_state_op_only(monkeypatch, tmp_path):
+    """/reset on the ordinary identity: session rotates in-process, no kill, no restart."""
+    env = _setup(monkeypatch, tmp_path, safe=False)
     stub = _Stub()
-    stub.session_authority = type("A", (), {"db": object()})()
-    return stub
+    out = asyncio.run(stub._handle_hard_reset_full_command(object()))
+    assert stub.state_op_calls == 1
+    assert stub.rebooted == [] and stub.restart_calls == []
+    assert out == "session rotated"
+    assert not (env / FLAG).exists()
 
 
-def test_full_reset_receipts_before_reboot(env):
-    stub = _stub()
-    text = asyncio.run(stub._handle_hard_reset_full_command(None))
-    assert env["receipted"] == ["conv-a", "conv-b"]
-    assert stub.rebooted == ["full"]
-    assert "in-flight 2" in text
+def test_reset_disarms_pending_safe_flag_without_process(monkeypatch, tmp_path):
+    """A never-consumed NEXT_BOOT_SAFE is removed by /reset even on the pure state path."""
+    env = _setup(monkeypatch, tmp_path, safe=False)
+    (env / FLAG).write_text("stale\n")
+    stub = _Stub()
+    asyncio.run(stub._handle_hard_reset_full_command(object()))
+    assert not (env / FLAG).exists()
+    assert stub.state_op_calls == 1 and stub.restart_calls == []
 
 
-def test_safe_reset_receipts_before_reboot(env):
-    stub = _stub()
-    text = asyncio.run(stub._handle_reset_safe_command(None))
-    assert env["receipted"] == ["conv-a", "conv-b"]
-    assert stub.rebooted == ["safe"]
-    assert "in-flight 2" in text
+def test_reset_from_safe_identity_restarts_gracefully(monkeypatch, tmp_path):
+    """Running SAFE, /reset cannot conjure the autonomous subsystems in-process: it must
+    drain-first restart and must NOT quit-force."""
+    _setup(monkeypatch, tmp_path, safe=True)
+    stub = _Stub()
+    out = asyncio.run(stub._handle_hard_reset_full_command(object()))
+    assert stub.rebooted == []
+    assert stub.restart_calls == [(False, True)]
+    assert stub.state_op_calls == 0
+    assert "рестарт" in out
 
 
-def test_receipt_failure_never_blocks_the_reset(monkeypatch, tmp_path):
-    import agent.safe_mode as sm
-    import gateway.update_interrupt_receipt as uir
-    import hermes_constants
+def test_reset_safe_arms_flag_before_drain(monkeypatch, tmp_path):
+    """full → SAFE: the boot flag is armed BEFORE the restart is requested (boot consumes
+    it after the drain), via the graceful path, never quit-force."""
+    env = _setup(monkeypatch, tmp_path, safe=False)
+    order = []
+    stub = _Stub()
 
-    monkeypatch.setattr(sm, "home_dir", lambda: tmp_path)
-    monkeypatch.setattr(hermes_constants, "get_hermes_home", lambda: tmp_path)
-    monkeypatch.setattr(uir, "active_turn_sessions", lambda db: (_ for _ in ()).throw(RuntimeError("db gone")))
-    stub = _stub()
-    text = asyncio.run(stub._handle_hard_reset_full_command(None))
-    assert stub.rebooted == ["full"]  # the reset still happens
-    assert "in-flight" not in text
+    def fake_restart(**kw):
+        order.append((env / FLAG).exists())
+        return True
+
+    stub.request_restart = fake_restart
+    asyncio.run(stub._handle_reset_safe_command(object()))
+    assert order == [True]  # flag already on disk when the drain started
+    assert stub.rebooted == []
 
 
-def test_no_in_flight_sessions_writes_no_receipt(env):
-    import gateway.update_interrupt_receipt as uir
-    monkeypatch_result = []
-    def empty(db):
-        monkeypatch_result.append(True)
-        return []
-    uir.active_turn_sessions = empty
-    try:
-        stub = _stub()
-        text = asyncio.run(stub._handle_hard_reset_full_command(None))
-    finally:
-        pass
-    assert env["receipted"] is None
-    assert stub.rebooted == ["full"]
-    assert "in-flight" not in text
+def test_reset_safe_when_already_safe_is_pure_flag(monkeypatch, tmp_path):
+    """Already SAFE: re-arm the flag, leave the process alone — no restart, no rotation."""
+    env = _setup(monkeypatch, tmp_path, safe=True)
+    stub = _Stub()
+    out = asyncio.run(stub._handle_reset_safe_command(object()))
+    assert (env / FLAG).exists()
+    assert stub.restart_calls == [] and stub.rebooted == []
+    assert "не тронут" in out
+
+
+def test_restart_already_in_flight_is_reported_truthfully(monkeypatch, tmp_path):
+    """request_restart()==False (another restart owns the exit) is a truthful reply, not
+    a double restart and not a hang."""
+    env = _setup(monkeypatch, tmp_path, safe=False)
+    stub = _Stub()
+    stub.request_restart = lambda **kw: False
+    out = asyncio.run(stub._handle_reset_safe_command(object()))
+    assert (env / FLAG).exists()
+    assert "уже идёт" in out

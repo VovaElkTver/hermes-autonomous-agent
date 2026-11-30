@@ -1293,24 +1293,53 @@ class GatewayBusySessionMixin:
                 return len(sessions)
         return 0
 
+    @staticmethod
+    def _set_safe_boot_flag(arm: bool) -> None:
+        """The ``NEXT_BOOT_SAFE`` one-shot that ``hard_reboot.sh`` used to touch between
+        kill and start. With the quit-force path gone (Д12.1) the graceful flows arm/disarm
+        it themselves; boot consumption stays in ``safe_mode.consume_boot_flag``."""
+        from contextlib import suppress
+        from agent.safe_mode import BOOT_FLAG_NAME, home_dir
+        flag = home_dir() / BOOT_FLAG_NAME
+        if arm:
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.write_text("armed by /reset-safe\n")
+        else:
+            with suppress(OSError):
+                flag.unlink()
+
     async def _handle_reset_safe_command(self, event: MessageEvent):
-        """/reset-safe — quit force (no drain, no save) and boot the SAFE identity:
-        owner transport only; scheduled, controller pump and MCP discovery stay off."""
+        """/reset-safe — Д12.1: never quit-force a live process. The SAFE subsystem set
+        (scheduled, controller pump, MCP discovery, watchers) is decided at BOOT, so a
+        full→safe identity change still restarts — but through the drain-first
+        ``request_restart`` path (Д1b/Д12.2): live turns finish, and the restart's own
+        receipt machinery names anything still in flight if the drain times out. Already
+        safe: the flag is re-armed for the next boot and nothing else happens."""
         from agent import safe_mode
-        receipted = self._receipt_hard_reset()
-        self._hard_reboot("safe")
-        was = "already safe" if safe_mode.is_safe() else "from full"
-        extra = f"; in-flight {receipted} — boot оформит как прерванные" if receipted else ""
-        return f"quit force ({was}) → boot SAFE: транспорт + слэш, автономия выключена{extra}."
+        self._set_safe_boot_flag(True)
+        if safe_mode.is_safe():
+            return "SAFE уже активен; флаг выставлен и на следующий boot. Процесс не тронут."
+        started = self.request_restart(via_service=True)
+        if not started:
+            return "Флаг SAFE выставлен; рестарт уже идёт — boot будет SAFE."
+        return "Флаг SAFE выставлен → graceful рестарт: активные ходы доработают, boot поднимет SAFE (транспорт + слэш, автономия выключена)."
 
     async def _handle_hard_reset_full_command(self, event: MessageEvent):
-        """/reset — quit force and boot the main autonomous identity (safe flag disarmed)."""
+        """/reset — Д12.1: a pure state operation on the ordinary identity. The session
+        rotates in-process through the same funnel as /new; the 29.11 Win incident
+        (quit-force killed two already-admitted turns mid-flight) is structurally
+        impossible when the process is not killed: «was full» is resolved at state.
+        Running SAFE, the autonomous subsystem set cannot be started in-process — that
+        one case restarts, drain-first (Д12.2), never quit-force; the boot flag is
+        disarmed either way."""
         from agent import safe_mode
-        receipted = self._receipt_hard_reset()
-        self._hard_reboot("full")
-        was = "was safe" if safe_mode.is_safe() else "was full"
-        extra = f"; in-flight {receipted} — boot оформит как прерванные" if receipted else ""
-        return f"quit force ({was}) → boot основной автономный режим{extra}."
+        self._set_safe_boot_flag(False)
+        if not safe_mode.is_safe():
+            return await self._handle_reset_command(event)
+        started = self.request_restart(via_service=True)
+        if not started:
+            return "Флаг safe снят; рестарт уже идёт — boot поднимет автономный режим."
+        return "Был SAFE: флаг снят → graceful рестарт, активные ходы доработают, boot поднимет основной автономный режим."
 
     async def _busy_start_command(self, event: MessageEvent, quick_key: str, source):
         # Telegram's /start is a platform ping (bot launch/deep-link), not a user command.
