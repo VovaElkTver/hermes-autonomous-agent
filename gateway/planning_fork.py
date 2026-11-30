@@ -126,7 +126,47 @@ class GatewayPlanningForkMixin:  # composed into GatewayRunner (session plumbing
         self._journal_fork(parent_session_id, {
             "event": "planning.fork.joined", "branch_id": branch_id,
             "ok": bool(result.get("response")), "error": result.get("error", "")[:200]})
+        # Reaction duty (Вл 01.12: «если б я не спросил, ты бы до утра не
+        # реагировал»). A work-note alone only joins the transcript — an idle
+        # parent carries it until the next inbound ping, so the completion
+        # itself must start the parent's reaction turn. Deliver through the
+        # standard internal-wake admission (same session-FIFO rules as
+        # kanban/watch wakes: queues behind a live turn, never interrupts it).
+        # Transient refusals retry with backoff; permanent refusals degrade to
+        # the old join-only behavior — the note stands, the miss is logged.
+        await self._wake_parent_join_reaction(source, name)
         return branch_id
+
+    async def _wake_parent_join_reaction(self, source: Any, name: str) -> None:
+        """Wake the parent session after a planning-fork work-note join.
+
+        Fail-open by contract: the join already happened durably; losing the
+        wake loses only the immediate reaction, never the data."""
+        from gateway.wake import WakeNotAccepted, deliver_wake
+
+        adapter = self._delivery_adapter_for(source)
+        if adapter is None:
+            logger.warning("planning-fork join wake: no adapter for chat %s",
+                           getattr(source, "chat_id", "?"))
+            return
+        text = (f"[branch-joined {name}] the work-note from this branch just joined your "
+                "transcript — resolve its age (reltime), act on what it opens; the join, "
+                "not a user ping, is your cue to react.")
+        for attempt, delay in ((1, 0.0), (2, 5.0), (3, 15.0)):
+            try:
+                await deliver_wake(adapter, text=text, source=source)
+                return
+            except WakeNotAccepted as e:
+                if e.permanent:
+                    logger.warning("planning-fork join wake dropped (permanent, reason=%s): %s",
+                                   e.reason, e)
+                    return
+                logger.info("planning-fork join wake refused (reason=%s), attempt %d", e.reason, attempt)
+            except Exception:
+                logger.exception("planning-fork join wake failed for branch %s", name)
+                return
+            if delay:
+                await asyncio.sleep(delay)
 
     async def _run_planning_fork_child(self, session_id: str, source: Any, prompt: str) -> dict:
         """One full agent turn on the fork child: heavy model, full toolsets."""
