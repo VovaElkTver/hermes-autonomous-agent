@@ -34,6 +34,7 @@ from typing import Optional
 
 _DEFAULT_REPO_ROOT_ENV = "HERMES_DONE_CERT_REPO"
 _GIT_HASH_RE = re.compile(r"\b[0-9a-f]{10,40}\b")
+_DECIMAL_RUN_RE = re.compile(r"^\d+$")
 _PATH_RE = re.compile(r"(?<![\w/])(/(?:[\w.~-]+/){2,}[\w.~-]+)")
 _TEST_COUNT_RE = re.compile(r"\b(\d+)\s*/\s*(\d+)\b")
 
@@ -75,6 +76,11 @@ def check_artifacts(response: str) -> dict:
         if key in seen:
             continue
         seen.add(key)
+        if _DECIMAL_RUN_RE.match(h):
+            # Pure-decimal 10-40 digit runs (epoch seconds, ids) read as hashes
+            # but fail cat-file as noise — never assert a false claim on them.
+            artifacts.append({"kind": "git", "value": h, "status": "unknown"})
+            continue
         root_ok = None if not root else _git_commit_exists(root, h)
         # In a configured repo a hash that fails ``cat-file`` is a FALSE claim,
         # not an unknown — fabricated hashes are the 03.11 incident shape.

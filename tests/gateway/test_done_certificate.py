@@ -96,6 +96,19 @@ def test_fake_git_hash_in_configured_repo_is_not_trusted(tmp_path, monkeypatch):
     assert cert["verdict"] == "not_trusted"
 
 
+def test_decimal_epoch_is_not_read_as_failed_hash(tmp_path, monkeypatch):
+    # baseline noise 01.12: "epoch 1796154505" cited in a time-check reply
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setenv("HERMES_DONE_CERTIFICATE", "1")
+    monkeypatch.setenv("HERMES_DONE_CERT_REPO", str(repo))
+    cert = dc.check_artifacts("Сейчас epoch 1796154505 — время сверено.")
+    git_arts = [a for a in cert["artifacts"] if a["kind"] == "git"]
+    assert git_arts and git_arts[0]["status"] == "unknown"
+    assert cert["verdict"] == "unknown"
+
+
 def test_test_count_cited_not_rerun(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_DONE_CERTIFICATE", "1")
     f = tmp_path / "d" / "e" / "ok.txt"
