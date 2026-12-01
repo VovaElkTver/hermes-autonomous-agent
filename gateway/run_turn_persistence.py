@@ -201,6 +201,10 @@ class GatewayTurnPersistenceMixin:
             # explicit marker — see gateway/declaration_gate.py.
             from gateway.declaration_gate import annotate_unverified_declaration
             response = annotate_unverified_declaration(response)
+            # 2026-11-24 contract: cited artifacts are re-read by the machine before
+            # "done" stands — see gateway/done_certificate.py (flag-off by default).
+            from gateway.done_certificate import annotate as _annotate_done_certificate
+            response = _annotate_done_certificate(response)
 
         # The agent thread already updated the contextvar; propagate to SessionEntry + _save() only
         # if the binding still points at the session this run was launched against.
