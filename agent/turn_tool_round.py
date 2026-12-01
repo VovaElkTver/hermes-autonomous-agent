@@ -77,6 +77,19 @@ def run_tool_round(
             args_preview = raw_args[:200] if isinstance(raw_args, str) else repr(raw_args)[:200]
             logging.debug("Tool call: %s with args: %s...", tc.function.name, args_preview)
 
+    # Loop interlock (flag-off by default; donor agent47 LoopGuard/BudgetGuard over
+    # our turn_shadow scores): a stuck loop or an exhausted per-turn tool-call budget
+    # ends the turn BEFORE this round executes — mirror of the guardrail-halt exit below.
+    from agent.loop_interlock import check as _loop_interlock_check
+    _li = _loop_interlock_check(agent, assistant_message, api_call_count, messages)
+    if _li is not None:
+        _turn_exit_reason = _li["reason"]
+        final_response = _li["message"]
+        failed = False
+        agent._emit_diagnostic_status(f"⚠️ {_li['message']}")
+        append_message(messages, {"role": "assistant", "content": final_response})
+        return _verdict("break")
+
     _tvv = validate_tool_calls(
         agent, assistant_message, finish_reason, messages=messages,
         conversation_history=conversation_history, api_call_count=api_call_count,
