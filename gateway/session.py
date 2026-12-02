@@ -1046,6 +1046,19 @@ class SessionStore(
         finally:
             if create_kwargs:
                 self._row_settled(create_kwargs["session_id"])
+        # Terminal-branch route heal: a join that ran on a path without a routing
+        # switch (agent ``session_join`` tool, headless planning conveyors) leaves
+        # this key pointed at a joined/abandoned branch child — re-point it at the
+        # topmost live ancestor so the next post lands on the live session, not
+        # the terminal branch (Вл 30.11: no posts after join).
+        if decision.entry is not None:
+            healed_sid = self._terminal_branch_parent_for_session_id(decision.entry.session_id)
+            if healed_sid:
+                repointed = self.switch_session(
+                    session_key, healed_sid, expected_session_id=decision.entry.session_id,
+                )
+                if repointed is not None:
+                    decision.entry = repointed
         if observed is None or decision.entry.session_id != observed.session_id:
             self._announce_route(session_key, decision.entry)
         return decision.entry

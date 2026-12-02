@@ -123,6 +123,16 @@ class GatewayPlanningForkMixin:  # composed into GatewayRunner (session plumbing
                      content=f"[work-note from branch {name}] {note}"[:4800])])
         with contextlib.suppress(Exception):
             await self._session_db.set_branch_status(branch_id, "joined", join_strategy="note")
+        # Terminality: release the joined branch's session state (fork-guardrails
+        # leases). The child shares the parent's routing key (see create_session
+        # above), so the store's terminal-branch route heal re-points the key to
+        # the parent on next use — no posts land on the terminal child.
+        with contextlib.suppress(Exception):
+            from tools.session_fork_tool import finalize_branch_terminal
+
+            finalize_branch_terminal(
+                None, {"branch_id": branch_id, "child_session_id": new_session_id},
+                reason="join:note", session_key=parent_entry.session_key)
         self._journal_fork(parent_session_id, {
             "event": "planning.fork.joined", "branch_id": branch_id,
             "ok": bool(result.get("response")), "error": result.get("error", "")[:200]})
@@ -287,6 +297,11 @@ class GatewayPlanningForkMixin:  # composed into GatewayRunner (session plumbing
             with _ctxlib.suppress(Exception):
                 await self._db_call("set_branch_status", row["branch_id"], "joined",
                                     join_strategy="note")
+                # Terminality: release the swept branch's session state (leases).
+                from tools.session_fork_tool import finalize_branch_terminal
+                finalize_branch_terminal(
+                    None, {"branch_id": row["branch_id"], "child_session_id": child_id},
+                    reason="join:note")
                 self._journal_fork(row.get("parent_session_id", ""),
                                    {"event": "planning.fork.joined",
                                     "branch_id": row["branch_id"],

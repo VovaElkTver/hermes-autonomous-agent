@@ -151,6 +151,35 @@ def _investigation(agent, args: dict, ctx: InlineToolContext) -> Any:
                          current_session_id=str(getattr(agent, "session_id", "") or ""))
 
 
+def _session_fork(agent, args: dict, ctx: InlineToolContext) -> Any:
+    """Fork/join branch tools: inline path so they get the agent's live session DB
+    (the registry path passes no ``db`` — session_fork carried the same shape for
+    years and every call answered ``session database unavailable``)."""
+    session_db = agent._get_session_db_for_recall()
+    if not session_db:
+        from hermes_state import format_session_db_unavailable
+
+        return json.dumps({"ok": False, "error": format_session_db_unavailable()})
+    return _call_tool(
+        "tools.session_fork_tool", "session_fork", args,
+        (("name", "name", ""), ("probe_id", "probe_id", "")),
+        db=session_db, current_session_id=agent.session_id,
+    )
+
+
+def _session_join(agent, args: dict, ctx: InlineToolContext) -> Any:
+    session_db = agent._get_session_db_for_recall()
+    if not session_db:
+        from hermes_state import format_session_db_unavailable
+
+        return json.dumps({"ok": False, "error": format_session_db_unavailable()})
+    return _call_tool(
+        "tools.session_fork_tool", "session_join", args,
+        (("branch_id", "branch_id", ""), ("strategy", "strategy", "note")),
+        db=session_db, current_session_id=agent.session_id,
+    )
+
+
 def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
     result = _call_tool(
         "tools.memory_tool", "memory_tool", args,
@@ -312,6 +341,8 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
         task_id=lambda agent, ctx: ctx.effective_task_id, agent=lambda agent, ctx: agent,
     ),
     "session_search": _session_search,
+    "session_fork": _session_fork,
+    "session_join": _session_join,
     "investigation": _investigation,
     "memory": _memory,
     "clarify": _tool(

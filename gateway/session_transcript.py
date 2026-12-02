@@ -119,6 +119,45 @@ class SessionTranscriptMixin:
             logger.debug("Compression-tip lookup failed for session %s", session_id, exc_info=True)
             return session_id
 
+    def _terminal_branch_parent_for_session_id(self, session_id: Optional[str]) -> Optional[str]:
+        """If *session_id* is the child of a TERMINAL fork branch (joined/abandoned), the
+        topmost live ancestor session the route should re-point at; None when routing is
+        healthy (live branch child, or a session that is not a branch child). Fail-open:
+        any lookup error means "no heal".
+
+        Routing-side terminality for forks: joins that run on a path without a routing
+        switch (agent ``session_join`` tool, headless planning conveyors) leave the routing
+        key pointed at the terminal child; without this heal the next user line posts
+        into the joined branch (Вл 30.11: no posts after join).
+        """
+        if not session_id:
+            return None
+        db = self._db_for_session_id(session_id)
+        if db is None:
+            return None
+        from hermes_state_branches import BRANCH_STATUSES
+
+        terminal = tuple(s for s in BRANCH_STATUSES if s != "active")
+        try:
+            cur, seen = session_id, set()
+            while cur and cur not in seen:
+                seen.add(cur)
+                row = db.get_branch_for_child(cur)
+                if row is None:
+                    # topmost live session of the chain (or not a branch child at all)
+                    return cur if cur != session_id else None
+                if str(row.get("status")) not in terminal:
+                    return None  # live branch child: routing is healthy
+                parent = row.get("parent_session_id")
+                if not parent:
+                    return None
+                cur = parent
+            return None
+        except Exception:
+            logger.debug("terminal-branch route lookup failed for session %s",
+                         session_id, exc_info=True)
+            return None
+
     def _heal_compression_tip_locked(
         self, entry: SessionEntry, original_session_id: Optional[str],
         canonical_session_id: Optional[str]) -> bool:
