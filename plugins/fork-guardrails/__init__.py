@@ -15,6 +15,12 @@ killed together with the culprit. The settings subtree fixes that:
       delegation_gate    delegate_task only after an explicit user ask
       force_push_block   force-push to main/master is forbidden
       outbound_approve   git-push / gh-publish / registry-push / rm-recursive need approval
+      approval_window    owner «approve до HH:MM» mints a durable code-side
+                         grant (approval_windows.json next to audit.jsonl);
+                         while active, outbound escalations short-circuit in
+                         code (audit kind=window-approve) with no human card.
+                         Owner messages mint/revoke; agent text cannot.
+                         mandate_gate stays turn-scoped (23.11 ruling).
       date_context       pre_llm_call "Current date" context injection
 
 Zero settings (or a ctx without get_config) → all features ON, enforcing,
@@ -126,6 +132,32 @@ DELEGATION_NEG = re.compile(r"\b(?:don'?t|do not|no|never|without)\s+(?:\w+\s+){
                             r"|\b(?:без|никаких|не)\s+(?:\w+\s+){0,2}(?:субагент\w*|сабагент\w*|делег\w*|фан-?аут\w*)",
                             re.IGNORECASE)
 
+# ── v0.6.0 approval window ─────────────────────────────────────────────────
+# Owner "approve до HH:MM" as a CODE-side durable grant: parsed from the
+# owner message at the pre_llm_call seam, stored next to audit.jsonl, and
+# consulted IN _decide — the verdict never routes through the LLM, and agent
+# tool text can never mint a window (only owner messages reach the parser).
+# A grant expires by wall clock and survives gateway restarts. Class words in
+# the grant narrow it to those OUTBOUND classes; no class words = all.
+# mandate_gate is deliberately NOT covered (23.11 owner ruling keeps remote
+# grants turn-scoped). Revoke: owner "отзови окно" / "cancel the approval
+# window". Transparency note rides the turn context; the note is cosmetic.
+_WINDOWS_FILE = "approval_windows.json"
+APPROVAL_WINDOW_GRANT = re.compile(
+    r"(?:approve|approval|апрув|одобр[а-яё]*)\b.{0,60}?\bдо\s+(\d{1,2})(?::(\d{2}))?\s*"
+    r"(утра|дня|вечера|ночи)?", re.IGNORECASE)
+APPROVAL_WINDOW_REVOKE = re.compile(
+    r"(?:отзов[а-яё]*|отмен[а-яё]*|сним[а-яё]*|закрой|cancel)\s+(?:мо[ёе]\s+)?окно\b"
+    r"|\bокно\b\s*(?:\w+\s+){0,2}?(?:отзов[а-яё]*|отмен[а-яё]*|сним[а-яё]*|закрой)"
+    r"|\bокно\b.{0,20}(?:отзован|отменен|отменена|снят|закрыт)"
+    r"|\bcancel\s+(?:the\s+)?approval\s+window\b", re.IGNORECASE)
+APPROVAL_WINDOW_CLASSES = {
+    "git-push": re.compile(r"\b(?:push|пуш\w*)\b", re.IGNORECASE),
+    "gh-publish": re.compile(r"\b(?:gh|pull[\s-]?request|pr)\b", re.IGNORECASE),
+    "registry-push": re.compile(r"\b(?:docker|podman|registry|twine|npm|образ\w*)\b", re.IGNORECASE),
+    "rm-recursive": re.compile(r"\brm\b|удал[а-яё]*|чист[а-яё]*", re.IGNORECASE),
+}
+
 _lock = threading.Lock()                     # tool batches run on a thread pool
 _failures: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
 _delegation_ok: set[str] = set()
@@ -135,7 +167,7 @@ _ctx = None
 _FEATURES = ("retry_guard", "delegation_gate", "force_push_block",
              "outbound_approve", "date_context",
              "write_ledger", "auth_epoch", "mandate_gate", "checkout_lease",
-             "session_names", "service_lease")
+             "session_names", "service_lease", "approval_window")
 DEFAULT_AUDIT_LOG = "~/.hermes/fork-guardrails/audit.jsonl"
 DEFAULT_STATE_DB = "~/.hermes/state.db"
 _TURN_STATE_FILE = "auth_state.json"
@@ -272,6 +304,129 @@ _mandate_events: dict[tuple[str, str], list[str]] = defaultdict(list)
 
 def _plugin_dir(s: dict) -> str:
     return os.path.dirname(os.path.expanduser(str(s.get("audit_log") or DEFAULT_AUDIT_LOG)))
+
+
+# ── v0.6.0 approval window: store + verdict helpers (pure code, no LLM) ────
+def _aw_file(s: dict) -> str:
+    return os.path.join(_plugin_dir(s), _WINDOWS_FILE)
+
+
+def _aw_save(s: dict, rows: list[dict]) -> None:
+    path = _aw_file(s)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(rows, fh)
+    os.replace(tmp, path)
+
+
+def _aw_load(s: dict) -> list[dict]:
+    """Active (unexpired) windows; lazy-GC rewrites the file when any died."""
+    try:
+        with open(_aw_file(s), encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except Exception:
+        # Fail-degrade like every other feature here (audit/turn-state do the
+        # same): unreadable or test-guard-refused store = no windows, i.e.
+        # legacy card behavior, never a block and never a silent allow.
+        return []
+    if not isinstance(rows, list):
+        return []
+    now = time.time()
+    alive = [r for r in rows if isinstance(r, dict) and float(r.get("expires_at", 0)) > now]
+    if len(alive) != len(rows):
+        try:
+            _aw_save(s, alive)
+        except OSError:
+            log.debug("approval-window GC rewrite failed", exc_info=True)
+    return alive
+
+
+def _aw_fmt(ts: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def _aw_expiry(hour_s: str, minute_s: str | None, marker: str | None,
+               now: float | None = None) -> float:
+    """Resolve 'до HH[:MM] [утра|дня|вечера|ночи]' to an epoch deadline.
+    'вечера'/'ночи' on a small hour shifts +12; 'утра 12' means midnight-noon
+    edge 12->0 is NOT shifted (12 утра = noon); a deadline already past today
+    rolls to tomorrow (owner says 'до 8 утра' at 23:53 -> tomorrow 08:00)."""
+    ref = now if now is not None else time.time()
+    n = datetime.datetime.fromtimestamp(ref)
+    hour, minute = int(hour_s), int(minute_s or 0)
+    if marker in ("вечера", "ночи") and hour < 12:
+        hour += 12
+    if marker == "утра" and hour == 12:
+        hour = 0
+    hour, minute = min(hour, 23), min(minute, 59)
+    dt = n.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if dt.timestamp() <= ref:
+        dt += datetime.timedelta(days=1)
+    return dt.timestamp()
+
+
+def _aw_parse(msg: str, now: float | None = None) -> dict | None:
+    m = APPROVAL_WINDOW_GRANT.search(msg or "")
+    if not m:
+        return None
+    classes = sorted(k for k, pat in APPROVAL_WINDOW_CLASSES.items() if pat.search(msg or ""))
+    return {"id": uuid.uuid4().hex[:8],
+            "expires_at": _aw_expiry(m.group(1), m.group(2), m.group(3), now),
+            "classes": classes,                      # [] = all outbound classes
+            "granted_by": "owner-message",
+            "message_head": (msg or "").strip()[:160]}
+
+
+def _aw_pre_message(s: dict, msg: str) -> str | None:
+    """pre_llm_call seam: OWNER messages mint/revoke windows. Returns the
+    cosmetic active-window note for the turn context; the verdict itself is
+    made by _aw_cover() in code. Idempotent on event replay (same head +
+    same deadline is not double-minted)."""
+    msg = (msg or "").strip()
+    if not msg:
+        return None
+    if APPROVAL_WINDOW_REVOKE.search(msg):
+        with _lock:
+            rows = _aw_load(s)
+            if rows:
+                _aw_save(s, [])
+                _audit("window-revoke",
+                       {"action": "approve", "rule_key": "fork-guardrails:approval-window",
+                        "message": f"{len(rows)} window(s) revoked by owner message"},
+                       "message", {"user_message": msg[:300]}, {"session_id": ""}, s)
+        return None
+    win = _aw_parse(msg)
+    with _lock:
+        rows = _aw_load(s)
+        if win is not None and not any(
+                r.get("message_head") == win["message_head"]
+                and r.get("expires_at") == win["expires_at"] for r in rows):
+            rows = rows + [win]
+            _aw_save(s, rows)
+            _audit("window-grant",
+                   {"action": "approve", "rule_key": "fork-guardrails:approval-window",
+                    "message": f"window {win['id']} until {_aw_fmt(win['expires_at'])} "
+                               f"classes={win['classes'] or ['*all-outbound*']}"},
+                   "message", {"user_message": msg[:300]}, {"session_id": ""}, s)
+        elif win is not None:
+            rows = [r for r in rows if r.get("message_head") == win["message_head"]
+                    and r.get("expires_at") == win["expires_at"]]
+    if rows:
+        return "[approval-window] code-side owner grant active: " + "; ".join(
+            f"until {_aw_fmt(r['expires_at'])} "
+            f"({', '.join(r['classes']) if r.get('classes') else 'all outbound classes'})"
+            for r in rows[:3])
+    return None
+
+
+def _aw_cover(s: dict, class_key: str) -> dict | None:
+    now = time.time()
+    for r in _aw_load(s):
+        if float(r.get("expires_at", 0)) > now and (
+                not r.get("classes") or class_key in r["classes"]):
+            return r
+    return None
 
 
 def _remote_write_hosts(text: str) -> set[str]:
@@ -537,12 +692,22 @@ def pre_llm_call(**kw):
                 _delegation_ok.discard(sid)
             elif DELEGATION_ASK.search(msg):
                 _delegation_ok.add(sid)          # consumed by the next successful delegation (post_tool_call)
+    window_note = None
+    if s["features"].get("approval_window", True):
+        # Owner-message grant/revoke is CODE here; the note below is only
+        # transparency — disarming the note never disarms the window.
+        try:
+            window_note = _aw_pre_message(s, msg)
+        except Exception:
+            log.exception("approval-window: message handling failed; features degrade to none")
     turn = None
     if s["features"]["auth_epoch"]:
         turn = _bump_on_new_message(s, sid, kw)   # None when the message is a repeat of the current one
     if not s["features"]["date_context"]:
-        return {}
+        return {"context": window_note} if window_note else {}
     context = f"Current date: {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}. Verify post-cutoff facts with tools."
+    if window_note:
+        context = window_note + "\n" + context
     mand: list[str] = []
     if s["features"]["mandate_gate"]:
         with _lock:
@@ -603,8 +768,19 @@ def _decide(tool_name: str, args: dict, kw: dict):
         if s["features"]["outbound_approve"]:
             for key, pat in OUTBOUND.items():
                 if pat.search(text):
+                    rule_key = f"fork-guardrails:{key}"
+                    win = _aw_cover(s, key) if s["features"].get("approval_window", True) else None
+                    if win is not None:
+                        # Code-side owner grant covers this class: no human
+                        # card is minted, the call flows, the audit line says why.
+                        _audit("window-approve",
+                               {"action": "approve", "rule_key": rule_key,
+                                "message": f"approval window {win['id']} active until "
+                                           f"{_aw_fmt(win['expires_at'])}"},
+                               tool_name, args, kw, s)
+                        return None
                     return _verdict({"action": "approve", "message": f"{tool_name}: {text[:300]}",
-                                     "rule_key": f"fork-guardrails:{key}"})
+                                     "rule_key": rule_key})
         if s["features"]["mandate_gate"]:
             needed = [(h, c) for h, cs in _remote_write_classes(text).items() for c in cs]
             needed += [(h, "export") for h in _remote_export_hosts(text)]
