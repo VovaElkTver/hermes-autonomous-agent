@@ -536,8 +536,8 @@ class Ticker:
             return ok
         deliver = live_ports.default_deliver(self.alert_target,
                                              deliver_fn=self.deliver_fn)
-        fired = followups.scan(conn, _agent_deliver, deliver=deliver,
-                               now=self._now(), beat_s=self.tick_s)
+        fired = followups.scan(conn, deliver, now=self._now(), beat_s=self.tick_s,
+                               agent_deliver=_agent_deliver)
         if fired:
             self._heartbeat(conn, "followups", {"fired": fired})
 
