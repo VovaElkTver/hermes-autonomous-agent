@@ -276,8 +276,25 @@ def _await_gateway_decision(session_key: str, notify_cb, approval_data: dict, *,
             human.outcome = "notify_failed"
             return {"resolved": False, "choice": None, "notify_failed": True}
 
-        state = _poll_event(entry.event, session_key, timeout_s=timeout_s,
-                            interrupt_log="Approval wait interrupted — returning deny for session %s")
+        # 60s without a delivery receipt → one plain-text re-signal to the chat («жду подтверждения»):
+        # a prompt dropped by a transient platform failure (429 blackout, rtx5090 01.12) must not be
+        # silent for the whole approval timeout. Cancelled the moment the wait ends; clients that ack
+        # (``acknowledged``) suppress it, and it never stacks a second card — text lane only.
+        def _nudge() -> None:
+            try:
+                if not entry.acknowledged:
+                    notify_cb({**entry.data, "nudge": True})
+            except Exception:
+                logger.debug("approval nudge send failed (best-effort)", exc_info=True)
+
+        nudge_timer = threading.Timer(60.0, _nudge)
+        nudge_timer.daemon = True
+        nudge_timer.start()
+        try:
+            state = _poll_event(entry.event, session_key, timeout_s=timeout_s,
+                                interrupt_log="Approval wait interrupted — returning deny for session %s")
+        finally:
+            nudge_timer.cancel()
         cancelled = _cancel_cause(state, entry)
         if state == "interrupted":
             # Coalesced followers wake with the cause instead of a deny nobody issued.
