@@ -33,7 +33,11 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
     ("queued-next-turn", re.compile(
         r"[⏳❌⚠️]\s*(?:Queued for the next turn|Response not delivered)[^\n]*")),
     ("stale-attempts", re.compile(
-        r"[❌⚠️]\s*[^:\n]{0,60}?\s+rejected the request:\s*['\"«]?.*stale attempts[^'\"»\n]*['\"»]?$")),
+        r"[❌⚠️]\s*[^:\n]{0,60}?\s+rejected the request(?:\s+and retrying won't help)?:\s*['\"«]?.*stale attempts[^'\"»\n]*['\"»]?$")),
+    # 03.12 live variant (still minting %unresponsive% sessions after the restart):
+    # the abort copy without "stale attempts", with or without the status emoji.
+    ("retry-another-model", re.compile(
+        r"[❌⚠️]?\s*[^:\n]{0,60}?\s*rejected the request and retrying won't help\.\s*Pick another model[^\n]*$")),
     ("partial-failed-turn", re.compile(
         r"This turn did not complete\.[^\n]*")),
     ("owner-conflict", re.compile(
@@ -51,20 +55,31 @@ def _bare_body(text: str) -> str:
 
 
 def notice_template_id(text: object) -> str | None:
-    """Template id when the bare body IS exactly one gateway service form.
+    """Template id when the bare body IS exactly gateway service form(s).
 
     Extra words (``⏳ Queued for the next turn — but also look at X``) mean a human
-    reused our wording: that is a turn, not an echo.
+    reused our wording: that is a turn, not an echo. A body made of several
+    service lines (queue rail + abort copy concatenated by the transport) is
+    still an echo: every non-empty line must be a bare template, no remainder.
+    The episode-dedup key uses the first line's template.
     """
     if not isinstance(text, str) or not text:
         return None
     body = _bare_body(text)
     if not body:
         return None
-    for template_id, pattern in _NOTICE_FAMILIES:
-        if pattern.fullmatch(body):
-            return template_id
-    return None
+    first: str | None = None
+    for line in (ln.strip() for ln in body.splitlines()):
+        if not line:
+            continue
+        for template_id, pattern in _NOTICE_FAMILIES:
+            if pattern.fullmatch(line):
+                if first is None:
+                    first = template_id
+                break
+        else:
+            return None
+    return first
 
 
 def is_service_echo(text: object) -> bool:
