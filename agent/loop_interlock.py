@@ -8,16 +8,19 @@ the two things the shadow deliberately lacks: a hard stop (phase 2 of the
 shadow only injects a text wrap-up, which a stuck run may ignore) and a
 per-turn tool-call budget.
 
-Flags (all default OFF; with them off ``check`` returns None on the first
-branch — no state writes, no I/O, byte-identical behavior):
+Flags (env > config key > default; with all of them off/unset-and-shadow-off
+``check`` returns None on the first branch — no state writes, no I/O,
+byte-identical behavior):
 
-- ``HERMES_LOOP_INTERLOCK=1`` / ``turn_shadow.hard_stop_enabled`` — when the
-  shadow score is >= FIRE for HARD_STOP_CONSECUTIVE consecutive tool rounds,
-  the current round ends the turn (``loop_hard_stop``) instead of starting
-  the next one. Requires ``turn_shadow.enabled`` (the shadow is the scorer).
-- ``HERMES_TURN_BUDGET=1`` / ``turn_shadow.budget_enabled`` (+ optional
-  ``turn_shadow.budget_max_calls``, default 400) — cumulative tool calls in
-  the turn trip the budget (``turn_budget_exhausted``) before execution.
+- ``HERMES_LOOP_INTERLOCK`` / ``turn_shadow.hard_stop_enabled`` — default
+  follows ``turn_shadow.enabled`` (02.12: hard stop arrives with the update
+  on shadow-on nodes). When armed and the shadow score is >= FIRE for
+  HARD_STOP_CONSECUTIVE consecutive tool rounds, the current round ends the
+  turn (``loop_hard_stop``) instead of starting the next one.
+- ``HERMES_TURN_BUDGET`` / ``turn_shadow.budget_enabled`` (+ optional
+  ``turn_shadow.budget_max_calls``, default 400) — same defaulting;
+  cumulative tool calls in the turn trip the budget
+  (``turn_budget_exhausted``) before execution.
 
 Provenance: agent47 LoopGuard (max_repeats/window, no-progress streaks) and
 stream budget guards; turn_shadow (TZ-memdoor-5090-v2) as the local scoring
@@ -61,18 +64,25 @@ def _env_flag(name: str) -> Optional[bool]:
 
 
 def hard_stop_enabled() -> bool:
-    """True when the loop hard-stop interlock is armed (and the shadow scores)."""
+    """True when the loop hard-stop interlock is armed (and the shadow scores).
+
+    Default (no env, no explicit key) follows ``turn_shadow.enabled``: nodes
+    with the shadow scorer on get the hard stop right after update (Вл 02.12
+    decision: the hard mechanisms must not stay dead by default).
+    """
     flag = _env_flag("HERMES_LOOP_INTERLOCK")
     if flag is not None:
         return flag
-    return bool(_cfg().get("turn_shadow", {}).get("hard_stop_enabled"))
+    ts = _cfg().get("turn_shadow", {})
+    return bool(ts.get("hard_stop_enabled", ts.get("enabled", False)))
 
 
 def budget_enabled() -> bool:
     flag = _env_flag("HERMES_TURN_BUDGET")
     if flag is not None:
         return flag
-    return bool(_cfg().get("turn_shadow", {}).get("budget_enabled"))
+    ts = _cfg().get("turn_shadow", {})
+    return bool(ts.get("budget_enabled", ts.get("enabled", False)))
 
 
 def budget_max_calls() -> int:
