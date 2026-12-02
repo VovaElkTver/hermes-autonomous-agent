@@ -31,6 +31,20 @@ QUEUE_FULL = ("⏳ Too many messages are already waiting in this conversation; "
     QUEUE_FULL,
     STALE_COPY,
     STALE_COPY_LONG,
+    # 03.12 live variants that kept minting %unresponsive% sessions:
+    # the "and retrying won't help" insertions the canonical regex missed.
+    "❌ custom rejected the request and retrying won't help: Provider has been "
+    "unresponsive (no response received) for 5 consecutive stale attempts — "
+    "aborting the turn",
+    "custom rejected the request and retrying won't help. Pick another model "
+    "with /model, or check the details in `~/.hermes/logs/agent.log`.",
+    "❌ custom rejected the request and retrying won't help. Pick another model "
+    "with /model, or check the details in `~/.hermes/logs/agent.log`.",
+    # transport concatenates the queue rail and the abort copy into one body:
+    # every line is a bare template -> still an echo
+    QUEUE_FULL + "\n"
+    "custom rejected the request and retrying won't help. Pick another model "
+    "with /model, or check the details in `~/.hermes/logs/agent.log`.",
     "This turn did not complete. Some actions may already have run; verify their "
     "effects before resending.",
     "❌ Another gateway already owns this host: pid=42",
@@ -48,6 +62,8 @@ def test_bare_service_form_is_echo(text):
     "> <@rtx5090:mx.elk.mobi> ❌ custom rejected the request\n> …\n\nпочини уже",
     STALE_COPY + " — и что мне с этим делать?",  # bare copy + appended human words
     "stale attempts это что вообще",
+    # a service line + one human line: the human remainder keeps it a turn
+    QUEUE_FULL + "\nпочини уже, не могу ждать",
     "", None, 42,
 ])
 def test_human_text_is_not_echo(text):
