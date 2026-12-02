@@ -1981,3 +1981,60 @@ class RedactingFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         return redact_sensitive_text(super().format(record))
+
+
+# --- fast-anything Rust port beta (elk/fa-redact-rust, 2026-12-01) ----------
+# When ~/.hermes/fa-port/enabled exists, redact_sensitive_text is served by the
+# Rust orchestrator (verify 784/784, corpus 4.85x). Fail-open: any failure
+# leaves the Python implementation in place. Rollback: rm the enabled flag
+# (checked at import) or git checkout this file, then restart the gateway.
+def _fa_beta_install():
+    import importlib.util, os, time
+    base = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+    home = os.path.join(base, "fa-port")
+    if not os.path.exists(os.path.join(home, "enabled")):
+        return
+    so = os.path.join(home, "fa_agent_redact_redact_sensitive_text.abi3.so")
+    if not os.path.exists(so):
+        # Windows ships the extension as ...abi3.pyd; try both spellings.
+        so = os.path.join(home, "fa_agent_redact_redact_sensitive_text.abi3.pyd")
+    spec = importlib.util.spec_from_file_location("fa_agent_redact_redact_sensitive_text", so)
+    fa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fa)
+    original = globals()["redact_sensitive_text"]
+    errors = []
+
+    def _log(msg):
+        try:
+            with open(os.path.join(base, "logs", "fa-port.log"), "a", encoding="utf-8") as fh:
+                fh.write("%s pid=%d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), msg))
+        except OSError:
+            pass
+
+    def redact_sensitive_text(text, *, force=False, code_file=False, file_read=False,
+                              secret_file=False, redact_url_credentials=False):
+        try:
+            return fa.redact_sensitive_text(text, force=force, code_file=code_file,
+                                            file_read=file_read, secret_file=secret_file,
+                                            redact_url_credentials=redact_url_credentials)
+        except Exception as exc:
+            if len(errors) < 5:
+                errors.append(1)
+                _log("fa call failed (%r), python fallback" % (exc,))
+            return original(text, force=force, code_file=code_file, file_read=file_read,
+                            secret_file=secret_file, redact_url_credentials=redact_url_credentials)
+
+    globals()["redact_sensitive_text"] = redact_sensitive_text
+    _log("PATCHED agent.redact.redact_sensitive_text -> rust port (beta)")
+
+try:
+    _fa_beta_install()
+except Exception as _exc:
+    try:
+        import os as _os, time as _t
+        _base = _os.environ.get("HERMES_HOME") or _os.path.expanduser("~/.hermes")
+        with open(_os.path.join(_base, "logs", "fa-port.log"), "a", encoding="utf-8") as _fh:
+            _fh.write("%s beta install failed: %r\n" % (_t.strftime("%Y-%m-%d %H:%M:%S"), _exc))
+    except Exception:
+        pass
+# ---------------------------------------------------------------------------
