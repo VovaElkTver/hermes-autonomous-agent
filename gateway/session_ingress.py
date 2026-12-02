@@ -52,6 +52,14 @@ async def admit_message(authority, event):
         logger.info("admission: unaddressed peer-bot message %s dropped (Д7)",
                     getattr(event, 'message_id', '?'))
         return None
+    # TZ-echo (02.12): a bare gateway service form is never a human request, whoever
+    # carried it back — self-transport or a peer gateway re-ingesting the notice (the
+    # 773-echo-session storm). Dropped before admit_native: no turn, no session, no lease.
+    from gateway.service_echo_guard import is_service_echo
+    if is_service_echo(getattr(event, 'text', '') or ''):
+        logger.info("admission: service-echo %s dropped (TZ-echo: service form is not a turn)",
+                    getattr(event, 'message_id', '?'))
+        return None
     from gateway.session_authority import messaging_admission
     accepted, committed = busy_acceptance.get(), busy_commit.get()
     busy_acceptance.set(None)  # the drain task this schedules must not inherit the busy caller's future
@@ -501,6 +509,16 @@ async def deliver_response(adapter, event, session_key, response):
     text, ttl = adapter._unwrap_ephemeral(response)
     if not text:
         return True
+    # TZ-echo (02.12) req 2: a service notice fires once per episode, not once per
+    # attempt — repeats while the episode is open are dropped here (the transcript
+    # boundary in the ledger still records the failure); the first normal reply to
+    # the same chat (provider recovered) closes every open episode.
+    from gateway.service_echo_guard import notice_episode_close, notice_episode_gate
+    chat = getattr(event, 'chat_id', None) or session_key
+    if not notice_episode_gate(chat, text):
+        logger.info("deliver: duplicate service notice to %s suppressed (one per episode)", chat)
+        return True
+    notice_episode_close(chat, text)
     extracted = await adapter._extract_response_content(text, event, session_key, is_ephemeral_response=ttl > 0)
     metadata = _mark_notify_metadata(_thread_metadata_for_event(event))
     results = []

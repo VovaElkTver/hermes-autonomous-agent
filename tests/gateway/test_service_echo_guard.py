@@ -1,0 +1,78 @@
+"""TZ-echo (02.12): gateway service forms are not turns, whoever carries them.
+
+Storm under reproduction: two gateways of this fork in one DM room re-ingested
+each other's notices (``⏳ Queued for the next turn``, stale-attempt abort copies)
+as human messages — 773 error-echo sessions in four hours, each minting catalog
+leases, the room pinned at HTTP 429. The guard must drop the bare form, keep any
+human remainder around a quote, and fire a notice once per episode (VL's TZ reqs 1-2).
+"""
+from __future__ import annotations
+
+import pytest
+
+from gateway.service_echo_guard import (
+    is_service_echo,
+    notice_episode_close,
+    notice_episode_gate,
+    notice_template_id,
+)
+
+STALE_COPY = ("❌ custom rejected the request: 'Provider has been unresponsive "
+              "(no response received) for 5 consecutive stale attempts (aborting the turn)'")
+STALE_COPY_LONG = ("❌ custom rejected the request: \"Provider has been unresponsive ... "
+                   "13 consecutive stale attempts — aborting this call to avoid an indefinite "
+                   "stall. Switch models or start a new session, then retry.\"")
+QUEUE_FULL = ("⏳ Too many messages are already waiting in this conversation; "
+              "send this again after the current reply.")
+
+
+@pytest.mark.parametrize("text", [
+    "⏳ Queued for the next turn (iteration 1)",
+    QUEUE_FULL,
+    STALE_COPY,
+    STALE_COPY_LONG,
+    "This turn did not complete. Some actions may already have run; verify their "
+    "effects before resending.",
+    "❌ Another gateway already owns this host: pid=42",
+    "«⏳ Queued for the next turn (iteration 2)»",  # peer-side quote wrap
+])
+def test_bare_service_form_is_echo(text):
+    assert is_service_echo(text) is True
+    assert notice_template_id(text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    # quoted anger (VL, 02.12): our copy quoted, human words added — stays a turn
+    f'[Replying to your previous message: "{STALE_COPY}"]\n\n'
+    'теперь тикер добавляется в твои сообщения, может флаг какой-то надо включить?',
+    "> <@rtx5090:mx.elk.mobi> ❌ custom rejected the request\n> …\n\nпочини уже",
+    STALE_COPY + " — и что мне с этим делать?",  # bare copy + appended human words
+    "stale attempts это что вообще",
+    "", None, 42,
+])
+def test_human_text_is_not_echo(text):
+    assert is_service_echo(text) is False
+
+
+def test_tap_reply_without_body_stays_a_turn():
+    # A reply-tap on our message with no text: decoration strips to empty, but a
+    # human addressed us — only exact templates drop.
+    assert is_service_echo('[Replying to your previous message: "x"]\n') is False
+
+
+def test_notice_fires_once_per_episode_and_recovers():
+    t = "⏳ Queued for the next turn (iteration 1)"
+    assert notice_episode_gate("chat-A", t, now=0.0) is True     # first notice out
+    assert notice_episode_gate("chat-A", "⏳ Queued for the next turn (iteration 9)",
+                               now=60.0) is False                # repeat suppressed
+    assert notice_episode_gate("chat-B", t, now=61.0) is True    # other chat independent
+    notice_episode_close("chat-A", "готово, провайдер ожил")     # recovery reply closes
+    assert notice_episode_gate("chat-A", t, now=120.0) is True   # a new episode can open
+    assert notice_episode_gate("chat-C", t, now=0.0) is True
+    assert notice_episode_gate("chat-C", t, now=899.0) is False
+    assert notice_episode_gate("chat-C", t, now=1000.0) is True  # TTL lapsed
+
+
+def test_human_replies_never_take_part_in_dedup():
+    assert notice_episode_gate("chat-D", "привет", now=0.0) is True
+    notice_episode_close("chat-D", "привет")  # no-op, nothing open
