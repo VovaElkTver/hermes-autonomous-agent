@@ -134,6 +134,7 @@ def test_text_fallback_send_leaves_a_record(tmp_path, monkeypatch, caplog, text_
             return SendResult(success=True, message_id="t1") if text_ok else SendResult(success=False, error="Not connected")
 
     monkeypatch.setattr("gateway.platforms.base_exec_approval.approval_timeout_seconds", lambda: 300)
+    monkeypatch.setattr("time.sleep", lambda _s: None)  # retry backoff must not slow the test
     runner = object.__new__(TurnRunner)
     runner._ctx = SimpleNamespace(
         _status_adapter=_FailingCardAdapter(), _status_chat_id="C1", _status_thread_metadata=None, session_key=SESSION)
@@ -141,9 +142,18 @@ def test_text_fallback_send_leaves_a_record(tmp_path, monkeypatch, caplog, text_
     runner._close_native_stream_boundary = lambda _why: None
 
     with caplog.at_level(logging.INFO, logger="gateway.run"):
-        runner._approval_notify_sync(dict(APPROVAL, request_id="req-1"))
+        if text_ok:
+            runner._approval_notify_sync(dict(APPROVAL, request_id="req-1"))
+        else:
+            # A definitively-failed text fallback must now ESCAPE to the wait side (notify_failed)
+            # instead of leaving the tool blocked on a prompt that was never delivered (01.12).
+            import pytest as _pytest
+            with _pytest.raises(RuntimeError, match="undeliverable"):
+                runner._approval_notify_sync(dict(APPROVAL, request_id="req-1"))
 
     text = [r for r in caplog.records if r.message.startswith("Exec approval text prompt send")]
-    assert len(text) == 1 and text[0].levelno == level
-    assert f"success={text_ok}" in text[0].message and "request_id=req-1" in text[0].message
-    assert "rm -rf" not in text[0].message
+    # Failed sends are retried once (flood-control window); each attempt leaves its own record.
+    expected = 1 if text_ok else 2
+    assert len(text) == expected and all(r.levelno == level for r in text)
+    assert all(f"success={text_ok}" in r.message and "request_id=req-1" in r.message for r in text)
+    assert all("rm -rf" not in r.message for r in text)
