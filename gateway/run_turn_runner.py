@@ -760,6 +760,21 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         cmd = _redact_approval_command(approval_data.get("command", ""))
         desc = _redact_approval_command(approval_data.get("description")) or ea_default_reason_text()
         flags = {k: approval_data.get(k, d) for k, d in (("allow_permanent", True), ("allow_session", True), ("smart_denied", False))}
+        if approval_data.get("nudge"):
+            # 60s re-signal from the wait loop: the original prompt may never have reached the
+            # user's client. One plain-text line, best-effort — never a second card, never a
+            # re-registration with the approval authority.
+            msg = approval_text_prompt(adapter, ctx._status_chat_id, ctx.session_key or "", approval_data.get("request_id"),
+                                       cmd, desc, getattr(adapter, "typed_command_prefix", "/"), **flags)
+            try:
+                fut = self._schedule(adapter.send(ctx._status_chat_id, msg,
+                                                  metadata=_interim_metadata(ctx._status_thread_metadata or {})),
+                                     "Approval nudge scheduling error")
+                if fut is not None:
+                    fut.result(timeout=15)
+            except Exception as e:
+                logger.debug("Approval nudge send failed (best-effort): %s", e)
+            return
         # Check the *class*, not the instance — MagicMock auto-creates attributes in tests.
         if _renders_exec_approval_buttons(type(adapter)):
             try:
@@ -841,19 +856,45 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             # Mark as approval prompt: WeCom routes it through the control lane and Telegram pushes it
             # in "important" mode (#132516). Never ``notify`` — A2A reads that as the turn-final reply.
             metadata = {**(ctx._status_thread_metadata or {}), "is_approval_prompt": True}
-            fut = self._schedule(
-                adapter.send(ctx._status_chat_id, msg, metadata=_interim_metadata(metadata)), "Approval text-send scheduling error",
-            )
-            if fut is not None:
-                res = fut.result(timeout=15)
-                # Text-lane receipt (#138133): a card failure lands here, and a failed fallback was silent too.
-                logger.log(logging.INFO if getattr(res, "success", False) else logging.WARNING,
-                           "Exec approval text prompt send (success=%s, message_id=%s, error=%s, request_id=%s, session=%s)",
-                           getattr(res, "success", None), getattr(res, "message_id", None), getattr(res, "error", None),
-                           approval_data.get("request_id"), ctx.session_key)
-                # No card to edit on the text path: the prompt has no buttons to drop and carries
-                # the /approve instructions, so the timeout notice is posted as a new message.
-                register_timeout_notice(self, approval_data, command=cmd, card_message_id=None)
+            # Definitive send failure must reach the wait side: a swallowed failure left the tool
+            # blocked on a prompt that was never delivered (22-min blackout, rtx5090 01.12). One
+            # retry covers a short flood-control window; a second definitive failure raises into
+            # _await_gateway_decision's notify_failed path, which unblocks the tool immediately.
+            # An ambiguous failure (no ack inside 15s) is NOT a failure — re-sending could double
+            # the prompt, so the wait stays armed for a late delivery.
+            delivered = False
+            for attempt in (1, 2):
+                try:
+                    fut = self._schedule(
+                        adapter.send(ctx._status_chat_id, msg, metadata=_interim_metadata(metadata)),
+                        "Approval text-send scheduling error",
+                    )
+                    if fut is None:
+                        raise RuntimeError("approval text-send: loop unavailable")
+                    res = fut.result(timeout=15)
+                    logger.log(logging.INFO if getattr(res, "success", False) else logging.WARNING,
+                               "Exec approval text prompt send (success=%s, message_id=%s, error=%s, request_id=%s, session=%s)",
+                               getattr(res, "success", None), getattr(res, "message_id", None),
+                               getattr(res, "error", None), approval_data.get("request_id"), ctx.session_key)
+                    if not getattr(res, "success", False):
+                        raise RuntimeError(f"approval text-send refused: {getattr(res, 'error', None)}")
+                    delivered = True
+                    # No card to edit on the text path: the prompt has no buttons to drop and carries
+                    # the /approve instructions, so the timeout notice is posted as a new message.
+                    register_timeout_notice(self, approval_data, command=cmd, card_message_id=None)
+                    break
+                except TimeoutError:
+                    logger.warning("Approval text-send unacked after 15s — treating as possibly-delivered "
+                                   "(request_id=%s)", approval_data.get("request_id"))
+                    break
+                except Exception as e:
+                    logger.warning("Approval text-send attempt %d failed: %s", attempt, e)
+                    if attempt == 1:
+                        time.sleep(3.0)
+            if not delivered:
+                raise RuntimeError("approval prompt undeliverable (both text sends failed)")
+        except RuntimeError:
+            raise
         except Exception as e:
             logger.error("Failed to send approval request: %s", e)
 

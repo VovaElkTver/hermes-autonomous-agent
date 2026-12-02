@@ -275,6 +275,12 @@ class GatewayForkCommandsMixin:
                 dict(role="user", content=note)])
         # discard falls through: just close the branch
         await self._session_db.set_branch_status(branch["branch_id"], "joined", join_strategy=strategy)
+        # Terminality: release the joined branch's session state (fork-guardrails
+        # leases) so nothing dangles off the child. Fail-open inside the helper.
+        from tools.session_fork_tool import finalize_branch_terminal
+
+        child_key = await self._session_db.get_session_key(child_id)
+        finalize_branch_terminal(None, branch, reason=f"join:{strategy}", session_key=child_key)
         # INVESTIGATION-HOOK: H3 capture (docs/design/investigation-mechanism.md §3 H3) —
         # a joined branch's result lands as evidence in the investigation its probe
         # forked from (structural meta_json, never embedding); whether it confirms or
@@ -283,7 +289,6 @@ class GatewayForkCommandsMixin:
             from agent import investigation_hooks
             await investigation_hooks.capture_branch_join(
                 self._session_db, branch, strategy, note)
-        child_key = await self._session_db.get_session_key(child_id)
         if child_key:
             self._evict_cached_agent(child_key)
         return t("gateway.join.joined", branch=name, strategy=strategy)
