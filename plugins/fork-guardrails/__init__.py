@@ -873,6 +873,14 @@ def post_tool_call(tool_name: str = "", args: dict | None = None, **kw):
 # с механической альтернативой (свой подкаталог/worktree или findings);
 # stale-lease на грязном git-дереве не угоняется; log-only полностью инертен.
 CHECKOUT_TTL_S = 1800.0
+# v0.6.2 source-reclaim: a lease minted OVER a prior holder records
+# took_over_from; that original owner may take the resource back once the
+# borrower has been silent for the grace window (a live borrower renews ts on
+# every write). Short-lived machine sessions (plan forks, subagents, headless
+# runs) used to park the parent behind a full 30-min TTL after joining —
+# 65 block events since 25.11, all the same shape. The dirty-tree gate still
+# applies: reclaim never mixes writers.
+LEASE_SOURCE_RECLAIM_GRACE_S = 300.0
 _GIT_MUTATING_RE = re.compile(
     r"\bgit\b[^\n;|&]*?\b(checkout|switch|commit|add|merge|rebase|reset|stash|clean|apply|cherry-pick|restore)\b")
 _FILE_WRITE_TOOLS = {"write_file", "patch"}
@@ -1009,14 +1017,21 @@ def _lease_decide(resource: str, sid: str, tool_name: str, args: dict, kw: dict,
             except Exception:
                 pass
         return None
-    if lease and (now - float(lease.get("ts") or 0)) < CHECKOUT_TTL_S:
+    lease_age = now - float((lease or {}).get("ts") or 0)
+    source_reclaim = bool(lease) and str(lease.get("took_over_from") or "") == sid \
+        and lease_age >= LEASE_SOURCE_RECLAIM_GRACE_S
+    if lease and lease_age < CHECKOUT_TTL_S and not source_reclaim:
+        hint = "" if not lease.get("took_over_from") else \
+            f"(took over from {lease['took_over_from']!r} — that owner reclaims after " \
+            f"{int(LEASE_SOURCE_RECLAIM_GRACE_S)}s of silence) "
         return _verdict({"action": "block", "rule_key": "fork-guardrails:resource-lease",
                          "message": f"{resource} is leased to {holder_name!r} "
                                     f"(branch {lease.get('branch')!r}, active "
-                                    f"{int(now - float(lease['ts']))}s ago). Do not write from two "
+                                    f"{int(lease_age)}s ago). {hint}Do not write from two "
                                     "sessions into one directory: take your own worktree/subdir or "
                                     "return findings; mixed writers on one index is what broke 23.11/24.11."})
-    if lease:  # stale lease — steal only off a clean git tree
+    if lease and (lease_age >= CHECKOUT_TTL_S or source_reclaim):
+        # stale lease (or source reclaim) — steal only off a clean git tree
         top = _git_out(resource, "rev-parse", "--show-toplevel").strip()
         if top == os.path.realpath(resource):
             dirty = [l[3:] for l in _git_out(resource, "status", "--porcelain=v1").splitlines() if l.strip()][:20]
@@ -1038,8 +1053,9 @@ def _lease_decide(resource: str, sid: str, tool_name: str, args: dict, kw: dict,
             json.dump(rec, fh)
     except Exception:
         return None
-    _audit("lease_acquire", {"action": "allow", "rule_key": "fork-guardrails:resource-lease",
-                             "message": f"{sid} -> {resource}@{rec['branch']}"}, tool_name, args, kw, s)
+    _audit("lease_reclaim" if source_reclaim else "lease_acquire",
+           {"action": "allow", "rule_key": "fork-guardrails:resource-lease",
+            "message": f"{sid} -> {resource}@{rec['branch']}"}, tool_name, args, kw, s)
     return None
 
 
