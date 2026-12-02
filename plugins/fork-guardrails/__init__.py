@@ -231,6 +231,39 @@ def _session_name(s: dict, sid: str) -> str:
     return name
 
 
+# TZ-echo (02.12): sessions born from a gateway service notice (provider-stall echo
+# storm) are nobody's work — read-only by default, they must never mint a resource
+# lease. Once any human-carrying user message exists the verdict flips for good.
+_echo_cache: dict[str, tuple[float, bool]] = {}
+_ECHO_TTL_S = 15.0
+
+
+def _session_is_service_echo(s: dict, sid: str) -> bool:
+    if not sid:
+        return False
+    now = time.time()
+    hit = _echo_cache.get(sid)
+    if hit is not None and now - hit[0] < _ECHO_TTL_S:
+        return hit[1]
+    out = False
+    try:
+        import sqlite3
+        db = os.path.expanduser(str(s.get("state_db") or DEFAULT_STATE_DB))
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.0)
+        try:
+            rows = con.execute(
+                "SELECT content FROM messages WHERE session_id = ? AND role = 'user' "
+                "AND active = 1 ORDER BY id LIMIT 8", (sid,)).fetchall()
+        finally:
+            con.close()
+        from gateway.service_echo_guard import is_service_echo
+        out = bool(rows) and all(is_service_echo(str(r[0] or "")) for r in rows)
+    except Exception:
+        pass  # unreadable DB or missing guard = the old discipline, never block on it
+    _echo_cache[sid] = (now, out)
+    return out
+
+
 def _sig(tool: str, args: dict) -> str:
     return hashlib.sha1(f"{tool}:{json.dumps(args, sort_keys=True, default=str)}".encode()).hexdigest()
 
@@ -852,6 +885,16 @@ def _lease_decide(resource: str, sid: str, tool_name: str, args: dict, kw: dict,
                                             "histories got mixed 23.11/24.11."})
     if s["log_only"]:
         return None
+    if _session_is_service_echo(s, sid):
+        # TZ-echo (02.12) req 3: an echo/error session mints no catalog lease —
+        # the 22:13:46 case, where stall-echo sessions held the lease that blocked
+        # the real worker's ff+push. Read-only by default; a human message lifts it.
+        return _verdict({"action": "block", "rule_key": "fork-guardrails:echo-readonly",
+                         "message": f"{resource}: session {_session_name(s, sid)!r} was born from a "
+                                    "gateway service notice (stall echo, TZ-echo 02.12) and is "
+                                    "read-only by default — it mints no lease here. A real message "
+                                    "to that session, or the real owner working on {resource}, "
+                                    "lifts this.".replace("{resource}", resource)})
     os.makedirs(os.path.dirname(lf), exist_ok=True)
     rec = {"session_id": sid, "name": _session_name(s, sid),
            "resource": resource, "tool": tool_name,

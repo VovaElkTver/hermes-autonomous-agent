@@ -1,0 +1,107 @@
+"""Service-echo guard (TZ-echo self-notice loop, 2026-12-02).
+
+Gateway service lines — queue rails, stale-attempt abort copies, undelivered-reply
+notes — return inbound as ordinary human text: from the transport itself or, the
+dominant case, from a *peer* gateway of this fork sitting in the same room that
+re-ingests the form and answers it (02.12: 773 error-echo sessions in one DM room
+while two gateways alternately trained on each other's notices; the echo turns
+also minted catalog leases and starved the real workers, and the room drowned in
+429s). A service form contains no human request, so on admission it must create
+neither a turn nor a session nor a lease, and on delivery a repeated stale notice
+must fire once per episode, not once per attempt.
+
+Humans who quote these forms add their own words around the quote — delivery
+decoration is stripped before matching and only a pure template is dropped, so
+"quoted anger" stays a turn.
+"""
+from __future__ import annotations
+
+import re
+import time
+
+# Reply decoration a body can arrive wrapped in: the persisted "[Replying to your
+# previous message: ...]" block and the Matrix/TG reply-fallback quote lines.
+_QUOTE_BLOCK_RE = re.compile(r"\[Replying to your previous message:.*?\]\s*", re.DOTALL)
+_REPLY_FALLBACK_LINE_RE = re.compile(
+    r"^(?:<@[^:>\n]+:[^\n>]+>|>)[ \t][^\n]*\n(?:[ \t]*\n)*", re.MULTILINE)
+
+# Gateway service forms (with their status emojis), matched against the whole body.
+# Each family is named by a stable template id shared with the outbound dedup.
+_NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
+    ("queue-full", re.compile(
+        r"[⏳]\s*Too many messages are already waiting[^\n]*")),
+    ("queued-next-turn", re.compile(
+        r"[⏳❌⚠️]\s*(?:Queued for the next turn|Response not delivered)[^\n]*")),
+    ("stale-attempts", re.compile(
+        r"[❌⚠️]\s*[^:\n]{0,60}?\s+rejected the request:\s*['\"«]?.*stale attempts[^'\"»\n]*['\"»]?$")),
+    ("partial-failed-turn", re.compile(
+        r"This turn did not complete\.[^\n]*")),
+    ("owner-conflict", re.compile(
+        r"❌\s*Another gateway already owns this host[^\n]*")),
+]
+
+_TEMPLATE_ONLY_RE = re.compile(r"^[\s\"'«»“”]+|[\s\"'«»“”]+$")
+
+
+def _bare_body(text: str) -> str:
+    """Strip reply decoration and surrounding quotes, keep the human remainder."""
+    body = _QUOTE_BLOCK_RE.sub("", text)
+    body = _REPLY_FALLBACK_LINE_RE.sub("", body)
+    return _TEMPLATE_ONLY_RE.sub("", body)
+
+
+def notice_template_id(text: object) -> str | None:
+    """Template id when the bare body IS exactly one gateway service form.
+
+    Extra words (``⏳ Queued for the next turn — but also look at X``) mean a human
+    reused our wording: that is a turn, not an echo.
+    """
+    if not isinstance(text, str) or not text:
+        return None
+    body = _bare_body(text)
+    if not body:
+        return None
+    for template_id, pattern in _NOTICE_FAMILIES:
+        if pattern.fullmatch(body):
+            return template_id
+    return None
+
+
+def is_service_echo(text: object) -> bool:
+    """True when an inbound message is nothing but a gateway service form."""
+    return notice_template_id(text) is not None
+
+
+# ── outbound episode dedup (TZ-echo req 2: one stale notice per episode) ──────
+# Keyed per (chat, template): the first send opens the episode, repeats are
+# suppressed until a normal reply to the same chat closes it (the provider
+# recovered — that is the episode close the TZ asks for) or the TTL lapses.
+_EPISODE_TTL_S = 900.0
+_open_episodes: dict[tuple[str, str], float] = {}
+
+
+def notice_episode_gate(chat: str, text: object, *, now: float | None = None) -> bool:
+    """False = suppress this send (episode already open); True = send it.
+
+    Side effect: a first send of a template opens its episode.
+    """
+    template_id = notice_template_id(text)
+    if template_id is None:
+        return True
+    moment = time.time() if now is None else now
+    key = (str(chat), template_id)
+    opened = _open_episodes.get(key)
+    if opened is not None and moment - opened < _EPISODE_TTL_S:
+        return False
+    _open_episodes[key] = moment
+    return True
+
+
+def notice_episode_close(chat: str, text: object) -> None:
+    """A normal (non-notice) reply proves the conversation moved on: every open
+    notice episode for that chat is closed."""
+    if notice_template_id(text) is not None:
+        return
+    chat_key = str(chat)
+    for key in [k for k in _open_episodes if k[0] == chat_key]:
+        del _open_episodes[key]
