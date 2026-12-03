@@ -67,6 +67,16 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
     ("not-processed", re.compile(
         r"Your request was not processed\. Send it again if you still want me to "
         r"carry it out\.")),
+    # 03.12 v4 post-activation tail: recall receipts and the standing consent
+    # footer ride in as standalone bodies (or batched with the rails above).
+    ("holographic-recall", re.compile(
+        r"[🧠\s]*(?:Holographic|sqlite)\s*[—-]\s*recalled \d+ memor(?:y|ies)")),
+    ("approval-window-footer", re.compile(
+        r"\[approval-window\] code-side owner grant active:\s*until[^\n]*"
+        r"(?:(?<=\n)|$)")),
+    ("date-footer", re.compile(
+        r"Current date: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \w+\."
+        r" Verify post-cutoff facts with tools\.")),
 ]
 
 _TEMPLATE_ONLY_RE = re.compile(r"^[\s\"'«»“”]+|[\s\"'«»“”]+$")
