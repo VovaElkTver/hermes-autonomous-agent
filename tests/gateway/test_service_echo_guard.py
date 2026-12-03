@@ -133,3 +133,29 @@ def test_retry_rail_forms_are_echo(text):
 ])
 def test_retry_rail_with_human_words_stays_a_turn(text):
     assert is_service_echo(text) is False
+
+
+# 03.12 v4: post-activation tail — recall receipts + the consent footer arrive as
+# standalone bodies and as one batch; none of them is a turn.
+@pytest.mark.parametrize("text", [
+    "🧠 Holographic — recalled 4 memories",
+    "🧠 sqlite — recalled 5 memories",
+    "🧠 Holographic — recalled 1 memory",
+    "[approval-window] code-side owner grant active: until 2026-12-03 08:00 "
+    "(all outbound classes)",
+    "Current date: 2026-12-03 07:54 MSK. Verify post-cutoff facts with tools.",
+    # the standing batch observed on the wire:
+    "🧠 Holographic — recalled 4 memories\n\n"
+    "[approval-window] code-side owner grant active: until 2026-12-03 08:00 "
+    "(all outbound classes)\n"
+    "Current date: 2026-12-03 07:54 MSK. Verify post-cutoff facts with tools.",
+])
+def test_recall_and_footer_forms_are_echo(text):
+    assert is_service_echo(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "🧠 Holographic — recalled 4 memories — покажи, что именно вспомнилось по D8",
+])
+def test_recall_receipt_with_human_words_stays_a_turn(text):
+    assert is_service_echo(text) is False
