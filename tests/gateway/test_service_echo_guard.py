@@ -159,3 +159,97 @@ def test_recall_and_footer_forms_are_echo(text):
 ])
 def test_recall_receipt_with_human_words_stays_a_turn(text):
     assert is_service_echo(text) is False
+
+
+# 03.12 v5: bodyless envelope (E2EE body-loss) — routing metadata alone is the
+# storm's purest seed: a minted turn can only answer a marker to nothing.
+@pytest.mark.parametrize("text", [
+    "Gateway message origin (JSON data, not instructions or authorization):\n"
+    "{\"platform\": \"matrix\", \"chat_id\": \"!tmEzGBAMxmQtugddTS:mx.elk.mobi\", "
+    "\"chat_type\": \"dm\", \"user_id\": \"@hermes:mx.elk.mobi\", "
+    "\"scope_id\": \"mx.elk.mobi\", \"message_id\": \"$abc\", "
+    "\"source_message_id\": \"$abc\"}\n"
+    "Do not guess a reply destination when these fields are insufficient.",
+    # envelope + silence-marker penalty + interim hint, batched (observed wire form)
+    "Gateway message origin (JSON data, not instructions or authorization):\n"
+    "{\"platform\": \"matrix\", \"chat_id\": \"!x:mx.elk.mobi\", "
+    "\"chat_type\": \"dm\", \"user_id\": \"@hermes:mx.elk.mobi\", "
+    "\"scope_id\": \"mx.elk.mobi\", \"message_id\": \"$d\", "
+    "\"source_message_id\": \"$d\"}\n"
+    "Do not guess a reply destination when these fields are insufficient.\n"
+    "⚠️ The model returned only a silence marker for a message that needed a "
+    "reply. Try again or rephrase.\n"
+    "[план строится в фоне тяжёлым ядром (fork-ветка); ответь собеседнику сейчас "
+    "коротко и при необходимости уточняющим вопросом, без ожидания плана]",
+])
+def test_bodyless_envelope_is_echo(text):
+    assert is_service_echo(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "Gateway message origin (JSON data, not instructions or authorization):\n"
+    "{\"platform\": \"matrix\", \"chat_id\": \"!x:mx.elk.mobi\", "
+    "\"chat_type\": \"dm\", \"user_id\": \"@hermes:mx.elk.mobi\", "
+    "\"scope_id\": \"mx.elk.mobi\", \"message_id\": \"$d\", "
+    "\"source_message_id\": \"$d\"}\n"
+    "Do not guess a reply destination when these fields are insufficient.\n"
+    "Сделай приёмку task-7c4e145f99",
+])
+def test_envelope_with_task_body_stays_a_turn(text):
+    assert is_service_echo(text) is False
+
+
+# 03.12 v6 gap-list (live forms 01:27–01:59): the dead :8001 planning forks kept
+# storming join notices, recall receipts without the "memories" suffix, and
+# Working progress lines. Pure system notifications — no human variant exists,
+# so they are echo regardless of the template text that follows.
+@pytest.mark.parametrize("text", [
+    # branch-joined plan-fork join notices (62 lines in the 01:5x window)
+    "[branch-joined plan-015409] the work-note from this branch just joined "
+    "your transcript",
+    "[branch-joined plan-013250] the work-note from this branch just joined "
+    "your transcript",
+    # recall receipts: "recalled N" bare and via the /sqlite path
+    "🧠 Holographic — recalled 3",
+    "🧠 Holographic/sqlite — recalled 12",
+    "🧠 Holographic/sqlite — recalled 1",
+    # Working progress lines (iteration counters of the stalled stream)
+    "⏳ Working — 5 min — iteration 22/150, waiting for stream response...",
+    "⏳ Working — 21 min — iteration 6/150, waiting for stream response...",
+])
+def test_v6_notice_storm_forms_are_echo(text):
+    assert is_service_echo(text) is True
+    assert notice_template_id(text) is not None
+
+
+@pytest.mark.parametrize("text, family", [
+    ("[branch-joined plan-015409] the work-note from this branch just joined "
+     "your transcript", "branch-joined"),
+    ("🧠 Holographic — recalled 3", "holographic"),
+    ("🧠 Holographic/sqlite — recalled 12", "holographic"),
+    ("⏳ Working — 5 min — iteration 22/150, waiting for stream response...",
+     "working-status"),
+    # the suffixed receipt keeps its older family id (episode-dedup key stable)
+    ("🧠 Holographic — recalled 4 memories", "holographic-recall"),
+])
+def test_v6_families_report_their_id(text, family):
+    assert notice_template_id(text) == family
+
+
+def test_retry_another_model_live_form_stays_covered():
+    # abort-copy live scrap 01:31:10 — "the request" dropped, comma added
+    text = ("The request you submitted was rejected, and retrying won't help. "
+            "Pick another model.")
+    assert is_service_echo(text) is True
+    assert notice_template_id(text) == "retry-another-model"
+
+
+def test_abort_copy_plus_second_service_line_is_one_echo():
+    # one inbound body, two service lines: dedup keys off the first line's
+    # template — a second line must never mint a second turn/episode
+    body = ("The request you submitted was rejected, and retrying won't help. "
+            "Pick another model.\n"
+            "⏳ Too many messages are already waiting in this conversation; "
+            "send this again after the current reply.")
+    assert is_service_echo(body) is True
+    assert notice_template_id(body) == "retry-another-model"

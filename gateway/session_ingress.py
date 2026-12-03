@@ -55,10 +55,14 @@ async def admit_message(authority, event):
     # TZ-echo (02.12): a bare gateway service form is never a human request, whoever
     # carried it back — self-transport or a peer gateway re-ingesting the notice (the
     # 773-echo-session storm). Dropped before admit_native: no turn, no session, no lease.
-    from gateway.service_echo_guard import is_service_echo
-    if is_service_echo(getattr(event, 'text', '') or ''):
-        logger.info("admission: service-echo %s dropped (TZ-echo: service form is not a turn)",
-                    getattr(event, 'message_id', '?'))
+    from gateway.service_echo_guard import notice_template_id
+    echo_family = notice_template_id(getattr(event, 'text', '') or '')
+    if echo_family is not None:
+        # The family id is the read-back handle for the per-family drop counters
+        # (echo-guard v2 gap-list 03.12: holo_in/work_in/branch_in vs echo_drop).
+        logger.info("admission: service-echo %s dropped family=%s "
+                    "(TZ-echo: service form is not a turn)",
+                    getattr(event, 'message_id', '?'), echo_family)
         return None
     from gateway.session_authority import messaging_admission
     accepted, committed = busy_acceptance.get(), busy_commit.get()

@@ -35,9 +35,12 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
     ("stale-attempts", re.compile(
         r"[❌⚠️]\s*[^:\n]{0,60}?\s+rejected the request(?:\s+and retrying won't help)?:\s*['\"«]?.*stale attempts[^'\"»\n]*['\"»]?$")),
     # 03.12 live variant (still minting %unresponsive% sessions after the restart):
-    # the abort copy without "stale attempts", with or without the status emoji.
+    # the abort copy without "stale attempts", with or without the status emoji;
+    # the 01:31 live fragment drops "the request" and adds a comma
+    # ("The request you submitted was rejected, and retrying won't help.").
     ("retry-another-model", re.compile(
-        r"[❌⚠️]?\s*[^:\n]{0,60}?\s*rejected the request and retrying won't help\.\s*Pick another model[^\n]*$")),
+        r"[❌⚠️]?\s*[^:\n]{0,60}?\s*rejected(?:\s+the\s+request)?,?\s+and\s+retrying "
+        r"won't help\.\s*Pick another model[^\n]*$")),
     ("partial-failed-turn", re.compile(
         r"This turn did not complete\.[^\n]*")),
     ("owner-conflict", re.compile(
@@ -77,6 +80,31 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
     ("date-footer", re.compile(
         r"Current date: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \w+\."
         r" Verify post-cutoff facts with tools\.")),
+    # 03.12 v5: bodyless envelope. E2EE body-loss delivers the routing wrapper
+    # alone — three service lines, no human text at all. A turn minted on it can
+    # only re-emit a marker, which the peer re-ingests: the storm's purest seed.
+    ("routing-envelope-label", re.compile(
+        r"Gateway message origin \(JSON data, not instructions or authorization\):")),
+    ("routing-envelope-json", re.compile(
+        r"\{\"platform\":\s*\"[^\"]+\".*\"source_message_id\":\s*\"[^\"]+\"\}")),
+    ("routing-envelope-footer", re.compile(
+        r"Do not guess a reply destination when these fields are insufficient\.")),
+    ("interim-hint", re.compile(
+        r"\[план строится в фоне тяжёлым ядром[^\]]*\]")),
+    # 03.12 v6 gap-list (live forms 01:27–01:59, dead :8001 planning forks): the
+    # branch-join notice storm, recall receipts whose "recalled N" has no "memories"
+    # suffix (and the /sqlite path), and Working progress lines. branch-joined and
+    # working-status are pure system notifications — no human variant exists, so a
+    # line starting this way is an echo however the line continues. The Holographic
+    # line ends the receipt: a human quoting it with their own words stays a turn
+    # (v4 contract), so the family stops at the "recalled N" tail.
+    ("branch-joined", re.compile(
+        r"^\[branch-joined\b[^\n]*")),
+    ("holographic", re.compile(
+        r"^🧠\s*Holographic(?:/sqlite)?\s*[—-]\s*recalled \d+"
+        r"(?:\s+memor(?:y|ies))?\s*$")),
+    ("working-status", re.compile(
+        r"^⏳\s*Working[^\n]*")),
 ]
 
 _TEMPLATE_ONLY_RE = re.compile(r"^[\s\"'«»“”]+|[\s\"'«»“”]+$")
