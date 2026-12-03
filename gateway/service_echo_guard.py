@@ -42,6 +42,31 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
         r"This turn did not complete\.[^\n]*")),
     ("owner-conflict", re.compile(
         r"❌\s*Another gateway already owns this host[^\n]*")),
+    # 03.12 retry-rail forms: the silence-marker penalty, correction-redirect,
+    # interrupt ack, compress rail, delivery-recovery note and not-processed
+    # boundary copy. After the stale-abort families were covered these kept the
+    # bot↔bot DM looping (~500 forced re-generations, zero task bodies).
+    ("silence-marker", re.compile(
+        r"[⚠️\s]*The model returned only a silence marker for a message that "
+        r"needed a reply\. Try again or rephrase\.")),
+    ("redirected-run", re.compile(
+        r"[↪\s]*Redirected current run\s*\((?:\d+ min elapsed,\s*)?iteration "
+        r"\d+/\d+\)\. I'll adjust using your correction\.")),
+    ("interrupt-task", re.compile(
+        r"[⚡\s]*Interrupting current task\s*\((?:iteration \d+/\d+|1 min elapsed, "
+        r"iteration \d+/\d+)\)\. I'll respond to your message shortly\.")),
+    ("compress-context", re.compile(
+        r"[⏳\s]*Compressing context\s*\(iteration \d+\S*\)\s*[—-]\s*your message is "
+        r"queued for when it finishes \(use /stop to cancel everything\)\.?")),
+    ("recovered-reply", re.compile(
+        r"[♻️\s]*Recovered reply\s*[—-]\s*the (?:gateway restarted during delivery"
+        r"|messaging platform reconnected after the original delivery failed|"
+        r"messaging platform's rate limit refused the original)[^\n]*")),
+    ("stopped-not-processed", re.compile(
+        r"Stopped before this turn started\. Your message was not processed\.")),
+    ("not-processed", re.compile(
+        r"Your request was not processed\. Send it again if you still want me to "
+        r"carry it out\.")),
 ]
 
 _TEMPLATE_ONLY_RE = re.compile(r"^[\s\"'«»“”]+|[\s\"'«»“”]+$")

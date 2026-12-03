@@ -92,3 +92,44 @@ def test_notice_fires_once_per_episode_and_recovers():
 def test_human_replies_never_take_part_in_dedup():
     assert notice_episode_gate("chat-D", "привет", now=0.0) is True
     notice_episode_close("chat-D", "привет")  # no-op, nothing open
+
+
+# 03.12 silence-marker death loop: after the stale-abort families were covered,
+# the room kept looping on the *retry-rail* forms — the gateway's own redirect /
+# interrupt / rephrase-penalty copies re-ingested by the peer gateway (~500
+# consecutive forced re-generations, zero task bodies). Same contract: a bare
+# service form creates no turn.
+@pytest.mark.parametrize("text", [
+    "⚠️ The model returned only a silence marker for a message that needed a "
+    "reply. Try again or rephrase.",
+    "↪ Redirected current run (iteration 1/150). I'll adjust using your correction.",
+    "↪ Redirected current run (1 min elapsed, iteration 1/150). I'll adjust "
+    "using your correction.",
+    "⚡ Interrupting current task (iteration 1/150). I'll respond to your message shortly.",
+    "⏳ Compressing context (iteration 1/150) — your message is queued for when "
+    "it finishes (use /stop to cancel everything).",
+    "♻️ Recovered reply — the gateway restarted during delivery, so this may be "
+    "a duplicate",
+    "♻️ Recovered reply — the messaging platform reconnected after the original "
+    "delivery failed, so this may be a duplicate",
+    "Stopped before this turn started. Your message was not processed.",
+    "Your request was not processed. Send it again if you still want me to carry it out.",
+    # the rails ride in batches: several bare forms in one body -> still an echo
+    "⚡ Interrupting current task (iteration 1/150). I'll respond to your message shortly.\n"
+    "⚠️ The model returned only a silence marker for a message that needed a "
+    "reply. Try again or rephrase.",
+    "[Replying to your previous message: \"⎇ main: Задачи нет\"]\n\n"
+    "⚠️ The model returned only a silence marker for a message that needed a "
+    "reply. Try again or rephrase.",
+])
+def test_retry_rail_forms_are_echo(text):
+    assert is_service_echo(text) is True
+    assert notice_template_id(text) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "⚠️ The model returned only a silence marker for a message that needed a reply. — это баг, разберись",
+    "↪ Redirected current run (iteration 1/150) — всё равно доделай прошлую задачу",
+])
+def test_retry_rail_with_human_words_stays_a_turn(text):
+    assert is_service_echo(text) is False
