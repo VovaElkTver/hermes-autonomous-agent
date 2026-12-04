@@ -138,3 +138,25 @@
 - Раскатка: ветка elk/approval-window-20261202 → main (ff) → узлы через hermes update; активация на этом узле — рестарт гейтвея (по команде Вл). Откат: git revert одного коммита.
 - 02.12 v0.6.2 lease source-reclaim (VL «не первая блокировка форком»): took_over_from даёт прежнему владельцу право забрать ресурс после 300 с тишины заёмщика; грязное git-дерево по-прежнему не угоняется; блок-сообщение стало самоместным ( hint о праве реклайма). Тесты: tests/plugins/test_fork_guardrails_lease_reclaim.py (4), вся lease-сюита 47/47.
 
+
+## 04.12 — rust-редактор + echo v5/v6 в несущей линии; деплой-ритуал нод (Д8)
+
+- Правка: merge эхо-линии 03.12 (v4 + L1/L2 donor sweeps) с надстройкой v5/v6
+  (superset доказан diff'ами конфликтов); `agent/redact.py` несёт оба механизма:
+  флаг-хук fa-port (путь + `enabled`) и env-переключатель
+  `HERMES_REDACT_BACKEND` (дефолт python). Инструкция для нод — linux/win,
+  с Rust+PyO3 и без: `vendor/fa_agent_redact/README.md` — прилетает на узел с
+  каждым `hermes update`.
+- Д8 (инцидент 04.12, rtx5090, P1→закрыт): `hermes update` из живой сессии
+  обновил maintenance-дерево wrapper'а, а исполнявшееся дерево гейтвея
+  оставалось на detached-pin 01.12 (reflog молчал); лог "✓ Up to date" этого
+  не выдал. Компенсировано: pin снят, exec-дерево main@e4dc2ce299b,
+  MainPID 2925587, PATCHED в fa-port.log со pid гейтвея.
+- Приёмка апдейта на ноде — триада (ref исполняемого чекаута == sha; время
+  старта MainPID > момента выкатки; PATCHED-строка со pid гейтвея), а не
+  «галочка» в логе. Роллбэк редактора: `rm $HERMES_HOME/fa-port/enabled` +
+  рестарт, код не трогать.
+- Проверка: pytest 130 passed (echo/redact/guardrails/ticker/L1-L2). 2 красных
+  sabot-харнесc — pre-existing его линии против живой state.db (вход побайтово
+  == origin/main), к правке не относятся.
+- Выкатка: rtx5090 ✓ (04.12 21:35 MSK). Win/zoo — по следующему update-циклу.
