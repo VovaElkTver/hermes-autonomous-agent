@@ -26,7 +26,10 @@ def test_backend_flag_exists():
 
 
 def test_rust_backend_matches_python_on_corpus():
-    RR = __import__("fa_agent_redact_redact_sensitive_text")
+    RR = pytest.importorskip(
+        "fa_agent_redact_redact_sensitive_text",
+        reason="Rust redaction backend not installed in this venv (maturin build)",
+    )
     recs = _load_records()
     assert len(recs) >= 400, f"corpus too small: {len(recs)}"
     mismatches = []
@@ -43,7 +46,10 @@ def test_rust_backend_matches_python_on_corpus():
 
 
 def test_rust_backend_smoke_prefix_token():
-    RR = __import__("fa_agent_redact_redact_sensitive_text")
+    RR = pytest.importorskip(
+        "fa_agent_redact_redact_sensitive_text",
+        reason="Rust redaction backend not installed in this venv (maturin build)",
+    )
     R._RUST_REDACT = RR
     out = R.redact_sensitive_text("key ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh1")
     # the raw GitHub prefix token must not survive
