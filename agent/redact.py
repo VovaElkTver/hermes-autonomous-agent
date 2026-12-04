@@ -1471,6 +1471,22 @@ def _redact_phone(m):
     return phone[:keep] + "****" + phone[-keep:]
 
 
+# Controllable redaction backend. Default 'python' = current behavior (the Rust
+# module is not even imported, so zero overhead and zero behavior change).
+# 'rust' = fast-anything port fa_agent_redact_redact_sensitive_text: the cheap
+# substring gates run in Rust while the regex passes still call agent.redact's
+# own objects (so redact_registered_vault_values / _redact_enabled stay
+# authoritative). Parity 400/400 on vendor/fa_agent_redact/recordings.jsonl.
+# Opt-in via HERMES_REDACT_BACKEND=rust; unset/other = python.
+_REDACT_BACKEND = os.getenv("HERMES_REDACT_BACKEND", "python").strip().lower()
+_RUST_REDACT = None
+if _REDACT_BACKEND == "rust":
+    try:
+        import fa_agent_redact_redact_sensitive_text as _RUST_REDACT
+    except Exception:  # module not built/installed in this venv -> python fallback
+        _RUST_REDACT = None
+
+
 def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = False,
                           file_read: bool = False, secret_file: bool = False,
                           redact_url_credentials: bool = False) -> str:
@@ -1516,6 +1532,14 @@ def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = F
     text = text if isinstance(text, str) else str(text)
     if not text:
         return text
+    # Controllable backend: when HERMES_REDACT_BACKEND=rust and the port is
+    # importable, hand off to the Rust-orchestrated pass (same agent.redact
+    # objects, faster gates). The shared guards above (None / non-str / empty)
+    # run in Python first so the &str port never sees None.
+    if _RUST_REDACT is not None:
+        return _RUST_REDACT.redact_sensitive_text(
+            text, force=force, code_file=code_file, file_read=file_read,
+            secret_file=secret_file, redact_url_credentials=redact_url_credentials)
     # Vault secrets are a hard model-egress boundary: scrubbed regardless of the redact_secrets preference.
     text = redact_registered_vault_values(text)
     if not (force or _redact_enabled()):

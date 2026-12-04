@@ -342,3 +342,6 @@ infografico/
 
 apps/desktop/.dist-build*
 ToDo.md
+
+# fast-anything redactor crate: track source, not build cache
+vendor/fa_agent_redact/target/
