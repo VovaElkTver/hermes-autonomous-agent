@@ -129,3 +129,12 @@
   идемпотентность, честный ответ при уже идущем рестарте); Win-тесты `_hard_reboot`
   не затронуты (5 passed).
 
+
+
+## approval_window (v0.6.0) — Д12-окно: «approve до HH:MM» как механизм кода (Вл 02.12 «делаем окно», «механизм кода, а не llm»)
+- ТЗ: ночной инцидент 01.12→02.12 — устная выдача окна одобрения не имела persistent-носителя; карточки-одобрения вставали на спящего владельца и останавливали автономную работу (аудит ~/zoo/oa-int/audit-overnight-20261202.md, R1–R3; там же поправлено: двойного гейта нет — kind=approve в audit.jsonl есть эскалация к человеку, а не согласие).
+- Механизм: plugins/fork-guardrails v0.6.0 — OWNER-сообщение вида «approve|апрув|одобр* до HH[:MM] [утра|дня|вечера|ночи]» на seam pre_llm_call рождает durable грант approval_windows.json (рядом с audit.jsonl, atomic write); дедлайн = ближайшее будущее от utterance (сутки вперёд, если час прошёл). Слова-классы (push/gh/docker/rm/…) сужают грант до OUTBOUND-классов, без слов — все четыре. Пока окно активно, эскалация outbound_approve гасится В КОДЕ (_aw_cover в _decide, audit kind=window-approve) — человек и LLM в вердикте не участвуют; текст агента грант родить не может (parser только на seam владельца). Отзыв — OWNER-сообщение «отзови окно». mandat_gate не затронут (рuling 23.11 об turn-scoped). feature-тумблер approval_window default-ON; деградация хранилища = legacy-карточка (fail-safe).
+- Тесты: tests/plugins/test_fork_guardrails_window.py (11: replay 23:53→08:00, deadline revival, класс-скоуп, отзыв, перезапуск-персистентность, агентный текст не грантит, идемпотентность реплея, mandate не покрыт, тумблер off, арифметика дедлайнов). Весь guardrails-набор 69/69 зелёный (общий namespace модуля). Найденный pitfall: default-home путь окна ловился home-IO guard (AssertionError !== OSError) → fail-degrade broadened, как audit/turn-state.
+- Раскатка: ветка elk/approval-window-20261202 → main (ff) → узлы через hermes update; активация на этом узле — рестарт гейтвея (по команде Вл). Откат: git revert одного коммита.
+- 02.12 v0.6.2 lease source-reclaim (VL «не первая блокировка форком»): took_over_from даёт прежнему владельцу право забрать ресурс после 300 с тишины заёмщика; грязное git-дерево по-прежнему не угоняется; блок-сообщение стало самоместным ( hint о праве реклайма). Тесты: tests/plugins/test_fork_guardrails_lease_reclaim.py (4), вся lease-сюита 47/47.
+
