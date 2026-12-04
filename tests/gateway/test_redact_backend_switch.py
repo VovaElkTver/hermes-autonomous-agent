@@ -9,6 +9,8 @@ pin that parity through the WIRED path (not the raw module) and add a smoke.
 import json
 import pathlib
 
+import pytest
+
 import agent.redact as R
 
 RECORDINGS = pathlib.Path(__file__).resolve().parents[2] / "vendor" / "fa_agent_redact" / "recordings.jsonl"
