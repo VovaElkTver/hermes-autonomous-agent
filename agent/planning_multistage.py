@@ -195,7 +195,9 @@ CONTRACT_PROMPT = (
 RESEARCH_PROMPT = (
     "Ты исследователь перед составлением плана. Read-only: не реализуй решение и не изменяй проект.\n"
     "Каждый факт ссылайся на источник path:line. Факт без источника = предположение.\n"
-    "Не создавай требований — они уже зафиксированы в контракте.\n\n" + SCHEMA_RULE
+    "Не создавай требований — они уже зафиксированы в контракте.\n"
+    "Скромность: бюджет ходов стадии ограничен — исследуй выборочно, самое важное сначала; "
+    "недостающее помечай как assumption, а не раздувай исследование.\n\n" + SCHEMA_RULE
 )
 STRATEGY_PROMPT = (
     "Ты выбираешь подход. Если реально есть разные подходы — сравни их и зафиксируй, почему\n"
@@ -233,6 +235,11 @@ class PlannerConfig:
     # cap on dispatched subagent calls. 0 disables the respective check.
     budget_seconds: float = 900.0
     max_stage_calls: int = 8
+    # Per-stage modesty cap (Вл 05.12): turn budget for the stage's delegate child
+    # (``max_iterations``). A planning stage is one-shot research, not a full agent
+    # session: without this it inherits the generic ~150-iteration budget and a
+    # researcher stage burns 30+ tool calls inside a single dispatch. 0 disables.
+    max_stage_tool_calls: int = 12
 
 
 _PLANNING_RUNS_DIRNAME = "planning-runs"
@@ -262,6 +269,7 @@ def build_planner(parent_agent: Any, planning_cfg: dict) -> MultiStagePlanner:
         stage_timeout=float(planning_cfg.get("stage_timeout", 600.0)),
         budget_seconds=float(planning_cfg.get("budget_seconds", 900.0)),
         max_stage_calls=int(planning_cfg.get("max_stage_calls", 8)),
+        max_stage_tool_calls=int(planning_cfg.get("max_stage_tool_calls", 12)),
     )
     base = str(planning_cfg.get("runs_dir") or os.path.join(os.path.expanduser("~"), ".hermes", _PLANNING_RUNS_DIRNAME))
     return MultiStagePlanner(
@@ -269,7 +277,7 @@ def build_planner(parent_agent: Any, planning_cfg: dict) -> MultiStagePlanner:
         run_stage=HermesSubagentRunner(parent_agent=parent_agent, aliases={
             "contract": config.contract_alias, "researcher": config.researcher_alias,
             "planner": config.planner_alias, "reviewer": config.reviewer_alias,
-        }, timeout=config.stage_timeout),
+        }, timeout=config.stage_timeout, max_tool_calls=config.max_stage_tool_calls),
         store=FileArtifactStore(base),
         # EAA/v1 Д1: the per-stage deadline lives HERE — without it wait_for(None) means
         # a hung stage blocks the user's turn forever; wall-clock budget alone cannot
@@ -300,10 +308,12 @@ class HermesSubagentRunner:
     MultiStagePlanner's asyncio.wait_for(asyncio_timeout) around the to_thread call.
     """
 
-    def __init__(self, *, parent_agent: Any, aliases: dict[str, str], timeout: float = 600.0):
+    def __init__(self, *, parent_agent: Any, aliases: dict[str, str], timeout: float = 600.0,
+                 max_tool_calls: int = 12):
         self.parent_agent = parent_agent
         self.aliases = dict(aliases)
         self.timeout = timeout
+        self.max_tool_calls = int(max_tool_calls or 0)
 
     def _credentials_for(self, model_alias: str) -> dict | None:
         if not model_alias or not model_alias.strip():
@@ -338,6 +348,10 @@ class HermesSubagentRunner:
         from tools.delegate_tool import delegate_task
 
         goal = f"Planning stage '{role}': return exactly one JSON object per output_schema, no prose around it."
+        if self.max_tool_calls > 0:
+            goal += (f" Turn budget: {self.max_tool_calls} iterations. Spend them on the few "
+                     f"highest-value checks; on exhaustion emit the final JSON with what you have, "
+                     f"marking gaps as assumptions.")
         context = f"{system_prompt}\n\n=== REQUEST ===\n{user_prompt}"
         creds = self._credentials_for(model_alias)
         pinned = self._planning_credentials(role)
@@ -348,6 +362,7 @@ class HermesSubagentRunner:
             context=context,
             parent_agent=self.parent_agent,
             credentials_cfg=creds,
+            max_iterations=self.max_tool_calls or None,
         )
         parsed = _json.loads(raw)
         if not isinstance(parsed, dict):
