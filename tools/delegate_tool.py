@@ -664,14 +664,27 @@ def delegate_task(
         )
 
     cfg = _load_config()
-    default_max_iter = cfg.get("max_iterations", DEFAULT_MAX_ITERATIONS)
-    # Caller-supplied max_iterations is ignored: the config value is authoritative
-    # so budgets stay predictable (kwarg kept for internal callers/tests).
-    if max_iterations is not None and max_iterations != default_max_iter:
-        logger.debug(
-            "delegate_task: ignoring caller-supplied max_iterations=%s; using delegation.max_iterations=%s from config",
-            max_iterations, default_max_iter,
-        )
+    ceiling: int = cfg.get("max_iterations", DEFAULT_MAX_ITERATIONS)
+    # Config value is the CEILING: a caller may tighten it, never loosen it.
+    # Tightening is honoured so per-pipeline caps (e.g. planning stage modesty,
+    # planning.max_stage_tool_calls) actually reach the child — the old
+    # always-ignore rule made such caps silent no-ops (w-0053: researcher ran
+    # the full 250-iteration default and burned the whole plan budget).
+    # Loosening stays ignored so budgets remain predictable (kwarg kept for
+    # internal callers/tests).
+    effective_max_iter: int = ceiling
+    if max_iterations is not None and max_iterations >= 1:
+        if max_iterations > ceiling:
+            logger.debug(
+                "delegate_task: clamping caller max_iterations=%s to the delegation.max_iterations=%s ceiling",
+                max_iterations, ceiling,
+            )
+        elif max_iterations != ceiling:
+            logger.debug(
+                "delegate_task: honouring caller max_iterations=%s (tighter than the config ceiling %s)",
+                max_iterations, ceiling,
+            )
+        effective_max_iter = min(max_iterations, ceiling)
     max_children = _get_max_concurrent_children()
     task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, max_children)
     if not err:
@@ -732,7 +745,7 @@ def delegate_task(
     origin = _capture_origin()
 
     children, err = _build_children(
-        task_list, task_schemas, routes, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
+        task_list, task_schemas, routes, top_role=top_role, max_iterations=effective_max_iter, parent_agent=parent_agent,
         live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images, task_workdirs=task_workdirs,
     )
     if err:
