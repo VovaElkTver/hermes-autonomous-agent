@@ -1714,6 +1714,17 @@ def _resolve_context_length(agent, _agent_cfg, base_url):
     agent._custom_providers = _custom_providers
     _merge_custom_provider_extra_body(agent, _custom_providers)
 
+    # Model «костыль» (request-side gate A): the per-model request extra_body (e.g. sglang's
+    # chat_template_kwargs.enable_thinking=false for a thinking model) rides on the same
+    # request_overrides['extra_body'] the provider merge just built. Resolved by model name;
+    # a model without an entry is a no-op. Wrapped in try/except so a workaround-config error
+    # never breaks agent construction (fail-open, like the custom-provider merge above).
+    try:
+        from agent.model_workarounds import merge_model_workaround_extra_body
+        merge_model_workaround_extra_body(agent, _agent_cfg)
+    except Exception:
+        pass
+
     if _config_context_length is None and _custom_providers:
         with suppress(Exception):
             from hermes_cli.config import get_custom_provider_context_length

@@ -1115,7 +1115,11 @@ _ASSISTANT_REPLAY_FIELDS: tuple[str, ...] = (
 
 
 def _build_replay_entry(
-    role: str, content: Any, msg: dict[str, Any], preserve_timestamp: bool = False
+    role: str,
+    content: Any,
+    msg: dict[str, Any],
+    preserve_timestamp: bool = False,
+    reasoning_replay: bool = True,
 ) -> dict[str, Any]:
     """Build a replay entry for a non-tool-calling message, preserving ``_ASSISTANT_REPLAY_FIELDS``.
 
@@ -1129,6 +1133,14 @@ def _build_replay_entry(
     send no ``reasoning_content`` at all on the next turn, which can cause HTTP 400 from strict thinking
     providers.
     """
+    # Костыль C (replay gate): when the active model opts out of resending thinking text
+    # (``reasoning_replay`` False), drop the thinking fields at the view edge so they never
+    # reach the next request. This is the only seam that must stay on: state.db keeps the
+    # rows (the audit trail is intact); only the next API request goes lean. Default True —
+    # a no-op unless a caller resolves the gate off.
+    if not reasoning_replay and role == "assistant":
+        from agent.model_workarounds import REASONING_REPLAY_KEYS
+        msg = {k: v for k, v in msg.items() if k not in REASONING_REPLAY_KEYS}
     entry: dict[str, Any] = {"role": role, "content": content}
     # api_content sidecar keeps the request prefix byte-stable — ONLY if this pipeline did not rewrite
     # content. The caller renders timestamps AFTER this check so a stamp alone never drops the sidecar.
@@ -1252,6 +1264,14 @@ def _build_gateway_agent_history(
         strip_leading_message_timestamps as _strip_msg_ts,
     )
 
+    # Костыль B/C (state.db protection): resolve the gate for the active model ONCE per rebuild.
+    # _rreplay is threaded into _build_replay_entry below so a model that opts out of resending
+    # thinking (reasoning_replay False) does not feed thinking back into the next request; the
+    # rows still sit in state.db (the audit trail is intact). _rpersist is unused on this seam
+    # (the live writer owns persistence); kept for the single resolver call.
+    from agent.model_workarounds import effective_reasoning_flags
+    _rpersist, _rreplay = effective_reasoning_flags()
+
     _msg_tz = _get_msg_tz()
     agent_history: list[dict[str, Any]] = []
     observed_group_context: list[str] = []
@@ -1273,6 +1293,12 @@ def _build_gateway_agent_history(
         # Rich tool_calls/tool-result rows pass through intact so the API sees valid assistant→tool sequences.
         if "tool_calls" in msg or "tool_call_id" in msg or role == "tool":
             clean_msg = {k: v for k, v in msg.items() if k not in {"timestamp", "observed"}}
+            # Костыль C (rich branch): the rich-tool path bypasses _build_replay_entry, so the
+            # replay gate must also strip thinking here. Only the thinking text is dropped; the
+            # tool_calls / tool_call_id / tool content that make the assistant→tool sequence
+            # valid for the API are preserved.
+            if not _rreplay and role == "assistant" and isinstance(clean_msg.get("reasoning_content"), str) and clean_msg["reasoning_content"].strip():
+                clean_msg.pop("reasoning_content", None)
             agent_history.append(clean_msg)
         elif content or _has_replayable_sidecar(role, content, msg):
             replay_timestamp = msg.get("timestamp")
@@ -1289,7 +1315,8 @@ def _build_gateway_agent_history(
                 if not content:
                     continue
             # Keep user timestamps for the stale-dangerous-confirmation stripper in agent/replay_cleanup.py.
-            entry = _build_replay_entry(role, content, msg, preserve_timestamp=(role == "user"))
+            entry = _build_replay_entry(role, content, msg, preserve_timestamp=(role == "user"),
+                                        reasoning_replay=_rreplay)
             if inject_timestamps and role == "user" and isinstance(content, str) and not is_compaction_scaffolding(msg):
                 rendered = _render_msg_ts(content, replay_timestamp, tz=_msg_tz)
                 # Preserve only a sidecar matching the complete rendered message,

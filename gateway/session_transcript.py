@@ -59,7 +59,13 @@ def _bindable_text(value: Any) -> Any:
         return str(value)
 
 
-def transcript_append_kwargs(session_id: str, message: dict[str, Any], *, fallback_ts: Any = None) -> dict[str, Any]:
+def transcript_append_kwargs(
+    session_id: str,
+    message: dict[str, Any],
+    *,
+    fallback_ts: Any = None,
+    reasoning_persist: bool | None = None,
+) -> dict[str, Any]:
     """``SessionDB.append_message`` kwargs for one transcript row. The live writer and the restart
     replay of the transcript spool (gateway/shutdown_flush.py) both build rows here, so a replayed
     message lands as the row the live drain would have written. Fields are listed rather than
@@ -69,6 +75,17 @@ def transcript_append_kwargs(session_id: str, message: dict[str, Any], *, fallba
     (:func:`_bindable_text`), so one malformed field cannot make the row unwritable."""
     is_assistant = message.get("role") == "assistant"
     timestamp = message.get("timestamp")
+    # Костыль B (persistence gate): when the active model opts out of storing thinking text
+    # (``reasoning_persist`` False), null the thinking values out of the assistant-only set so
+    # they bind as NULL and never accumulate in state.db. The keys stay present (``_BOUND_TEXT_KEYS``
+    # iterates them, and ``_bindable_text(None)`` is safe); only the value is dropped. ``None``
+    # (default) keeps current behaviour — the gate is a safe no-op unless a caller resolves it.
+    assistant_vals = {k: message.get(k) if is_assistant else None for k in _ASSISTANT_ONLY_KEYS}
+    if reasoning_persist is False:
+        from agent.model_workarounds import REASONING_PERSIST_KEYS
+        for k in REASONING_PERSIST_KEYS:
+            if k in assistant_vals:
+                assistant_vals[k] = None
     kwargs = {
         "session_id": session_id,
         "role": message.get("role", "unknown"),
@@ -76,7 +93,7 @@ def transcript_append_kwargs(session_id: str, message: dict[str, Any], *, fallba
         "tool_name": message.get("tool_name"),
         "tool_calls": message.get("tool_calls"),
         "tool_call_id": message.get("tool_call_id"),
-        **{k: message.get(k) if is_assistant else None for k in _ASSISTANT_ONLY_KEYS},
+        **assistant_vals,
         "platform_message_id": message.get("platform_message_id") or message.get("message_id"),
         "observed": bool(message.get("observed")),
         "timestamp": fallback_ts if timestamp is None else timestamp,
@@ -487,7 +504,12 @@ class SessionTranscriptMixin:
             # into the ambient store.
             raise RuntimeError(
                 f"no owning session store for {session_id}; deferring transcript write")
-        _db.append_message(**transcript_append_kwargs(session_id, message))
+        # Костыль B (state.db protection): the persist gate is keyed on the active model, not
+        # the row. A lazy import keeps session_transcript's module-level dependencies unchanged
+        # (the gateway imports this module early); unresolvable -> (True, True) = current behaviour.
+        from agent.model_workarounds import effective_reasoning_flags
+        _rpersist, _ = effective_reasoning_flags()
+        _db.append_message(**transcript_append_kwargs(session_id, message, reasoning_persist=_rpersist))
 
     @staticmethod
     def _is_fts_corruption_error(exc: Exception) -> bool:

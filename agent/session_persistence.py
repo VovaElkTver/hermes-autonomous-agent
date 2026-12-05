@@ -240,6 +240,21 @@ def _db_flush_row(agent, msg: dict, is_current_turn_user: bool) -> dict[str, Any
         and sanitize_context(content).strip() != content.strip()
     ):
         api_content = content
+    # Model «костыль» B (state.db protection): the agent path is the primary writer of the
+    # reasoning column. When the active model's reasoning_persist gate is off, keep thinking out
+    # of the durable row (the gateway transcript path is gated separately in
+    # session_transcript.transcript_append_kwargs). No-op for models without an entry.
+    _rw_persist = True
+    try:
+        from agent.model_workarounds import effective_reasoning_flags
+        _rw_persist, _ = effective_reasoning_flags(getattr(agent, "model", ""))
+    except Exception:
+        _rw_persist = True
+    _row_reasoning = (
+        {k: msg.get(k) for k in _ROW_REASONING_KEYS}
+        if _rw_persist
+        else {k: None for k in _ROW_REASONING_KEYS}
+    )
     # Key order is the divert-JSONL wire order (divert_session_transcript_jsonl).
     row = {
         "role": role, "content": _durable_content(content),
@@ -247,7 +262,7 @@ def _db_flush_row(agent, msg: dict, is_current_turn_user: bool) -> dict[str, Any
         "tool_calls": msg["tool_calls"] if isinstance(msg.get("tool_calls"), list) else None,
         "tool_call_id": msg.get("tool_call_id"), "effect_disposition": msg.get("effect_disposition"),
         "token_count": msg.get("token_count"), "finish_reason": msg.get("finish_reason"),
-        **{k: msg.get(k) for k in _ROW_REASONING_KEYS},
+        **_row_reasoning,
         "_compressed_summary": bool(msg.get(COMPRESSED_SUMMARY_METADATA_KEY)),
         "timestamp": timestamp, "api_content": api_content,
         "display_kind": _summary_display_kind(msg), "display_metadata": msg.get("display_metadata"),
