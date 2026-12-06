@@ -23,6 +23,11 @@ separate execution queue. Key semantics (contract agreed 26.10):
 """
 
 from hermes_events.clock import Clock, now
+from hermes_events.manifest import (
+    OvernightEvent, OvernightManifest, OvernightRunStatus, OvernightRunTracker,
+    default_manifest_dir, load_manifest, manifest_enabled, manifest_path,
+    read_events, recover_stale_manifests,
+)
 from hermes_events.registry import (
     EventKind, Registry, parse_when, persistable_ref, resolve_ref,
 )
@@ -30,6 +35,9 @@ from hermes_events.processor import EventProcessor
 from hermes_events.store import EventStore, default_db_path
 
 __all__ = [
-    "Clock", "EventKind", "EventProcessor", "EventStore", "Registry",
-    "default_db_path", "now", "parse_when", "persistable_ref", "resolve_ref",
+    "Clock", "EventKind", "EventProcessor", "EventStore", "OvernightEvent",
+    "OvernightManifest", "OvernightRunStatus", "OvernightRunTracker",
+    "Registry", "default_db_path", "default_manifest_dir", "load_manifest",
+    "manifest_enabled", "manifest_path", "now", "parse_when",
+    "persistable_ref", "read_events", "recover_stale_manifests", "resolve_ref",
 ]

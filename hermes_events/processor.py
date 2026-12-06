@@ -14,6 +14,7 @@ Per-tick contract (agreed 26.10, the anti-cron law):
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import threading
 from pathlib import Path
@@ -21,14 +22,22 @@ from typing import TextIO
 
 from hermes_events.registry import EventKind, Registry
 
+log = logging.getLogger("hermes_events.processor")
+
 
 class EventProcessor:
     def __init__(
         self, *, registry: Registry, clock, journal_path: Path | TextIO,
-        wake_handler=None,
+        wake_handler=None, manifest_tracker=None,
     ) -> None:
         """``wake_handler(event, fired_at)`` is the seam where a due event may
-        wake the LLM — the processor itself never talks to the agent."""
+        wake the LLM — the processor itself never talks to the agent.
+
+        ``manifest_tracker`` (``hermes_events.manifest.OvernightRunTracker``)
+        is the opt-in overnight-run seam: a non-None tracker gets a manifest
+        registered before a queued handler runs and a terminal status after —
+        ``Completed`` on success, ``Failed`` on exception. It never schedules:
+        the manifest only tracks runs the queue already started."""
         self._registry = registry
         self._clock = clock
         self._journal: TextIO | None = (
@@ -36,6 +45,7 @@ class EventProcessor:
             else open(Path(journal_path), "a", encoding="utf-8")  # type: ignore[call-overload,arg-type]
         )
         self._wake = wake_handler
+        self._manifest = manifest_tracker
         self._queue: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
@@ -76,16 +86,37 @@ class EventProcessor:
         return fired
 
     # -- execution ----------------------------------------------------------
+    def _manifest_run(self, ev_id: str, ok: bool, error: str = "") -> None:
+        """Terminal status for the run this event started (opt-in seam)."""
+        if self._manifest is None:
+            return
+        try:
+            if ok:
+                self._manifest.complete()
+            else:
+                self._manifest.fail(error or "handler failed")
+        except Exception:  # health: allow BLE001 -- a broken manifest write must not re-fail the run
+            self._log("manifest-failed", ev_id)
+            log.warning("manifest status write failed for %s", ev_id, exc_info=True)
+
     def _run_one(self, ev_id: str) -> None:
         ev = next((e for e in self._registry.all() if e.id == ev_id), None)
         if ev is None:
             return
         started = self._clock.now()
+        if self._manifest is not None:
+            try:
+                self._manifest.register(ev.meta.get("parent_session_id", "") or ev_id)
+            except Exception:  # health: allow BLE001 -- registration is best effort; the run still executes
+                self._log("manifest-register-failed", ev_id)
+                log.warning("manifest register failed for %s", ev_id, exc_info=True)
         try:
             ev.handler(started)
             self._log("executed", ev_id)
+            self._manifest_run(ev_id, ok=True)
         except Exception as exc:  # the tick must survive handlers
             self._log("failed", ev_id, error=repr(exc))
+            self._manifest_run(ev_id, ok=False, error=repr(exc))
         done_ts = self._clock.now()
         with self._lock:
             if ev.kind is EventKind.ONCE:

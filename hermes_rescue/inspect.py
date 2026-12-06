@@ -4,12 +4,15 @@ broken world."""
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import subprocess
 import time
 from pathlib import Path
 
 from .config import RescueConfig
+
+logger = logging.getLogger("hermes_rescue.inspect")
 
 
 def _sh(cmd: list[str], timeout: int = 10) -> str:
@@ -50,6 +53,42 @@ def _db_probe(path: Path) -> dict:
     return info
 
 
+def probe_overnight_manifests(cfg: RescueConfig) -> dict:
+    """Boot-scan of overnight run manifests (plan item 5).
+
+    Read-mostly by design: manifests still ``Running``/``CancelRequested``
+    whose owner pid is dead are reaped to ``Failed`` here — the rescue core
+    is the only survivor that can tell the world a run died with its owner.
+    Never raises: a broken manifest world degrades to an error string."""
+    from hermes_events.manifest import (
+        OVERNIGHT_DIR_NAME, load_manifest, recover_stale_manifests, report_text,
+    )
+
+    home = cfg.hermes_home
+    try:
+        directory = home / OVERNIGHT_DIR_NAME
+        reaped = recover_stale_manifests(home=home)
+        manifests = {}
+        for path in sorted(directory.glob("*.json")) if directory.exists() else []:
+            manifest = load_manifest(path)
+            if manifest is not None:
+                manifests[manifest.run_id] = {
+                    "status": manifest.status.value,
+                    "parent_session_id": manifest.parent_session_id,
+                    "process_pid": manifest.process_pid,
+                    "started_at": manifest.started_at,
+                }
+        return {
+            "dir": str(directory),
+            "stale_failed": [m.run_id for m in reaped],
+            "report": report_text(reaped),
+            "manifests": manifests,
+        }
+    except Exception as exc:  # health: allow BLE001 -- the dossier law: every probe degrades to an error string
+        logger.warning("overnight manifest probe failed", exc_info=True)
+        return {"error": str(exc)}
+
+
 def inspect_main(cfg: RescueConfig) -> dict:
     """Full dossier of the main node, JSON-serializable, read-only."""
     dossier: dict = {"ts": time.time()}
@@ -74,6 +113,7 @@ def inspect_main(cfg: RescueConfig) -> dict:
                                 "head": head, "dirty_worktree": dirty}
     dossier["watchdog_tail"] = _tail_file(cfg.hermes_home / "logs" / "gateway-gateway-watchdog.log", 15)
     dossier["journal_tail"] = _journal_tail(cfg)
+    dossier["overnight_manifests"] = probe_overnight_manifests(cfg)
     return dossier
 
 
