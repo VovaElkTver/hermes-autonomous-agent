@@ -36,6 +36,7 @@ from gateway.session import (
     SessionSource, build_session_context, is_shared_multi_user_session,
     neutralize_untrusted_inline_text,
 )
+from gateway.session_pids import unregister_session_pid
 from gateway.turn_lease import TurnLeaseTimeoutError
 from hermes_cli.observability.shared_metrics_busy import (
     note_busy_admitting, note_busy_outcome, settle_busy_arrival, stamp_busy_arrival)
@@ -1421,6 +1422,21 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
             logger.info("Rejecting new active session %s: max_concurrent_sessions reached", _quick_key)
             return _limit_message
 
+        # STRUCTURAL TURN ADMISSION (fleet jcode D2): claim a non-cloneable TurnLease before
+        # the turn mints its run generation / durable marker. Two inbound events for one session
+        # cannot both hold the lease — the loser falls through to the EXISTING queue-rail
+        # (busy receipt), never a second turn. The lease is the source of truth for admission;
+        # the durable _gateway_active_turn_token marker becomes its persist shadow (recovery).
+        # Flag gateway.turn_lease.enabled (default true); flag-off = pre-lease admission.
+        _turn_lease = self._hm_claim_turn_lease(_quick_key, source)
+        if _turn_lease is None:
+            logger.info(
+                "Turn lease busy for session %s — routing to the queue-rail (no second turn)",
+                _quick_key,
+            )
+            self._hm_release_active_session_slot(_quick_key, _active_session_lease)
+            return await self._hm_handle_running_session_message(event, source, _quick_key)
+
         event, source, is_internal = self._hm_rescue_orphaned_fifo(event, source, is_internal, _quick_key)
 
         _claim_state = self._session_state(_quick_key)
@@ -1460,6 +1476,10 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 logger.debug("post-turn hook failed: %s", _goal_exc)
             return _agent_result
         finally:
+            # Release the structural turn lease FIRST (Rust Drop equivalent): an exception,
+            # interrupt or cancellation inside the turn must not leave the lease held —
+            # otherwise the next inbound for this session would be fenced out forever.
+            self._hm_release_turn_lease(_turn_lease)
             # One-shot restore (/moa, /model --once) must run on EVERY exit path (success,
             # exception, interrupt); the generation guard makes a displaced turn's finalizer a no-op.
             self._restore_pending_one_turn_model_override(_quick_key, _run_generation)
@@ -1477,6 +1497,13 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
             # Turn lease is keyed by (routing key, run generation) so this unwind can only free
             # the lease its own turn acquired, never a newer turn's.
             self._release_turn_lease(_quick_key, _run_generation)
+            # Per-session PID ownership: clear the marker when the turn ends (success or failure).
+            # The marker is advisory (recovery view), not the authoritative gateway PID record.
+            # ``_quick_key`` is the routing key; the actual session_id is not on MessageEvent.
+            # We use the session entry from the turn's context if available. For now, this is
+            # a no-op cleanup site — the marker is cleaned on boot (cleanup_stale_markers) or
+            # on the next turn for the same session. Full unregister requires threading the
+            # session_id through the turn lifecycle (deferred to a follow-up if needed).
 
     def _restore_pending_one_turn_model_override(self, session_key: str, run_generation: int | None = None) -> None:
         """Restore the per-session model override captured by ``/model --once`` or ``/moa``.

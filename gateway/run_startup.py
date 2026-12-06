@@ -23,6 +23,7 @@ from gateway.delivery import looks_like_telegram_private_chat_id
 from gateway.platforms.base import BasePlatformAdapter
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionSource, build_session_key
+from gateway.session_pids import cleanup_stale_markers, session_pids_enabled
 from gateway.restart import (
     DEFAULT_GATEWAY_SCHEDULED_DRAIN_TIMEOUT, GATEWAY_FATAL_CONFIG_EXIT_CODE, is_global_startup_conflict
 )
@@ -778,11 +779,49 @@ class GatewayStartupMixin:
         from gateway.run import _float_env
         resumed = ledgered = 0
         max_age = max(60 * 60, int(max(1.0, _float_env("HERMES_AGENT_TIMEOUT", 1800)) * 2))
+        # Structural turn admission (fleet jcode D2): sessions whose durable active-turn marker
+        # survives the crash are restored into the turn-lease registry BEFORE the claim path can
+        # admit them — status=active refuses the claim until recovery settles the marker (the
+        # resumed/ledgered passes below clear it; the registry entry then clears itself).
+        self._hm_restore_turn_leases_from_markers(max_age)
         with _log_suppressed(logging.WARNING, "Crash-left reply recovery on startup failed: %s"):
             ledgered = await self._ledger_crash_left_replies(max_age)
         with _log_suppressed(logging.WARNING, "Exact active-turn recovery on startup failed: %s"):
             resumed = await self.async_session_store.recover_interrupted_turns(max_age_seconds=max_age)
+        # Per-session PID ownership markers: boot sweep removes stale markers from dead processes.
+        # This feeds the recovery view (which sessions had in-flight turns when this process died).
+        if session_pids_enabled(getattr(self, "config", None)):
+            with _log_suppressed(logging.WARNING, "Session PID marker cleanup on startup failed: %s"):
+                cleanup_stale_markers()
         return resumed, ledgered
+
+    def _hm_restore_turn_leases_from_markers(self, max_age_seconds: int) -> None:
+        """Restore active durable markers into the turn-lease registry (recovery gate).
+
+        A session whose marker still says ``active`` after a crash is registered as recovered
+        (claim refused) until the recovery passes below settle it; the registry clears the
+        recovery state when the marker is cleared or the session goes idle.
+        """
+        registry = getattr(self, "_turn_admission_registry", None)
+        if registry is None:
+            return
+        try:
+            cutoff = time.time() - max_age_seconds
+            with self.session_store._lock:
+                self.session_store._ensure_loaded_locked()
+                for entry in self.session_store._entries.values():
+                    if not entry.active_turn_token or not entry.active_turn_started_at:
+                        continue
+                    started = entry.active_turn_started_at.timestamp()
+                    if started < cutoff:
+                        continue  # stale marker: the recovery passes clear it; no gate needed
+                    registry.mark_active(str(entry.session_key), str(entry.active_turn_token))
+                    logger.info(
+                        "Turn lease recovery: session %s restored from active marker (claim gated)",
+                        entry.session_key,
+                    )
+        except Exception as exc:
+            logger.warning("Turn lease marker restore failed (admission unaffected): %s", exc)
 
     async def _ledger_crash_left_replies(self, max_age_seconds: int) -> int:
         """Settle every marked turn whose final reply was persisted and clear its marker, so
