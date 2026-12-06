@@ -53,7 +53,7 @@ jobs:
             curl --fail --location --retry 2 --proto '=https' \
               "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar" \
               --output ~/.cache/hermes-tlc/tla2tools-1.7.4.jar
-            echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  ~/.cache/hermes-tlc/tla2tools-1.7.4.jar" | sha256sum --check
+            echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $HOME/.cache/hermes-tlc/tla2tools-1.7.4.jar" | sha256sum --check
           fi
           # TurnAdmission: mutual exclusion per session
           java -Dfile.encoding=UTF-8 -cp ~/.cache/hermes-tlc/tla2tools-1.7.4.jar tlc2.TLC \
