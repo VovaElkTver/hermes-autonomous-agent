@@ -312,8 +312,13 @@ _LOOP_CAPS: dict[str, tuple[str, str, str]] = {
 class ToolCallGuardrailController:
     """Per-turn controller for repeated failed/non-progressing tool calls."""
 
-    def __init__(self, config: ToolCallGuardrailConfig | None = None):
+    def __init__(
+        self,
+        config: ToolCallGuardrailConfig | None = None,
+        ttsr_registry=None,  # TtsrRegistry instance (optional)
+    ):
         self.config = config or ToolCallGuardrailConfig()
+        self._ttsr_registry = ttsr_registry
         self.reset_for_turn()
 
     def reset_for_turn(self) -> None:
@@ -364,6 +369,12 @@ class ToolCallGuardrailController:
         signature = ToolCallSignature.from_call(tool_name, args)
         allow = ToolGuardrailDecision(tool_name=tool_name, signature=signature)
 
+        # TTSR rules check (tool-source)
+        if self._ttsr_registry:
+            ttsr_block = self._check_ttsr_rules(tool_name, args)
+            if ttsr_block is not None:
+                return ttsr_block
+
         # Loop caps apply regardless of hard_stop_enabled (which only governs the detector).
         cap_block = self._check_loop_cap(tool_name, args, signature)
         if cap_block is not None or not self.config.hard_stop_enabled:
@@ -376,6 +387,101 @@ class ToolCallGuardrailController:
         if record is not None and record[1] >= self.config.no_progress_block_after:
             return self._decide("block", "idempotent_no_progress_block", tool_name, record[1], signature)
         return allow
+
+    def _check_ttsr_rules(self, tool_name: str, args: Mapping[str, Any]) -> ToolGuardrailDecision | None:
+        """Check TTSR rules for tool call.
+
+        Args:
+            tool_name: Name of the tool being called.
+            args: Tool arguments.
+
+        Returns:
+            ToolGuardrailDecision if rule blocks, None otherwise.
+        """
+        from agent.ttsr_rules import TtsrRule
+        from agent.ttsr_engine import get_engine
+        import json
+
+        # Get canonical args as JSON for matching
+        canonical_json = canonical_tool_args(args)
+
+        # Check all enabled tool rules
+        for rule in self._ttsr_registry.enabled_rules():
+            # Check if rule applies to this tool
+            if not self._rule_applies_to_tool(rule, tool_name, args):
+                continue
+
+            # Check if rule can inject (repeat policy)
+            # Note: we don't have turn number here, use 0 as placeholder
+            # TODO: pass turn number from caller
+            if not self._ttsr_registry.can_inject(rule.name, current_turn=0):
+                continue
+
+            # Match rule condition against canonical JSON
+            engine = get_engine()
+            result = engine.safe_match(rule.condition, canonical_json, use_prefilter=True)
+
+            if result.matched:
+                # Rule matched - decide action based on interrupt_mode
+                if rule.interrupt_mode in ("always", "tool-only"):
+                    # Block tool call
+                    return ToolGuardrailDecision(
+                        action="block",
+                        code=f"ttsr_rule_violation_{rule.name}",
+                        message=f"TTSR rule '{rule.name}' violated: tool call blocked",
+                        tool_name=tool_name,
+                    )
+                # else: interrupt_mode="never" or "prose-only" - allow, but record for passive reminder
+                # (passive reminders handled by caller via append_toolguard_guidance)
+
+        return None
+
+    def _rule_applies_to_tool(self, rule, tool_name: str, args: Mapping[str, Any]) -> bool:
+        """Check if TTSR rule applies to this tool call.
+
+        Args:
+            rule: TtsrRule instance.
+            tool_name: Name of the tool.
+            args: Tool arguments.
+
+        Returns:
+            True if rule applies.
+        """
+        # Check sources
+        tool_sources = [s for s in rule.sources if s == "tool" or s.startswith("tool:")]
+        if not tool_sources:
+            return False
+
+        # Check if rule specifies tool name
+        for source in tool_sources:
+            if source.startswith("tool:"):
+                # Rule specifies exact tool name
+                if source.split(":", 1)[1] != tool_name:
+                    return False
+            elif source == "tool":
+                # Rule applies to all tools
+                pass
+
+        # Check path globs (if any)
+        if rule.globs:
+            # Extract path from args (common keys: path, file_path, paths)
+            path_value = None
+            for key in ("path", "file_path", "paths"):
+                if key in args:
+                    path_value = args[key]
+                    break
+
+            if path_value is None:
+                # No path in args, skip rule if it has globs
+                return False
+
+            # Check if path matches any glob
+            from fnmatch import fnmatch
+            paths = path_value if isinstance(path_value, list) else [path_value]
+            if not any(fnmatch(p, glob) for p in paths for glob in rule.globs):
+                return False
+
+        return True
 
     def after_call(
         self, tool_name: str, args: Mapping[str, Any] | None, result: str | None,
