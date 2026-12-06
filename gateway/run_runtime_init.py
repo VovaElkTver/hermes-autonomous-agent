@@ -231,6 +231,11 @@ class GatewayRuntimeInitMixin:
         # scale-to-zero: gateway-scoped "last inbound seen" clock, stamped in _handle_message (the single
         # inbound chokepoint) and seeded to "now" so a fresh gateway isn't idle from epoch.
         self._last_inbound_at: float = time.time()
+        # Structural turn admission (fleet jcode D2): one non-cloneable TurnLease per session
+        # claim at admission, so two inbound events for one session cannot both be admitted.
+        # Profile-scoped: multiplex profiles own independent TurnOwnership. See gateway/turn_admission.py.
+        from gateway.turn_admission import TurnLeaseRegistry
+        self._turn_admission_registry = TurnLeaseRegistry()
         # Re-arm cooldown after a wake so we don't go dormant again before the drained backlog updates
         # the clock; and a one-shot latch so the "platform owns the suspend" notice logs once.
         self._scale_to_zero_cooldown_until: float = 0.0

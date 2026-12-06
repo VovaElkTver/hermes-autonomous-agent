@@ -387,6 +387,64 @@ class GatewayBusySessionMixin:
             logger.warning("Failed to claim active session slot: %s", exc)
             return None, None
 
+    # -- structural turn admission (fleet jcode D2) ------------------------------
+
+    def _hm_claim_turn_lease(self, session_key: str, source: SessionSource) -> Optional[Any]:
+        """Claim the structural turn lease for admission (gateway.turn_lease.enabled, default on).
+
+        Returns the :class:`TurnLease` or ``None`` when the lease is busy — the caller routes
+        the message into the existing queue-rail (busy receipt), never a second turn. Flag-off
+        always admits (pre-lease behavior); recovery-refused sessions are refused here.
+        """
+        try:
+            from gateway.turn_admission import turn_lease_enabled
+            if not turn_lease_enabled(getattr(self, "config", None)):
+                return "flag-off"  # sentinel: admit without a lease
+            registry = getattr(self, "_turn_admission_registry", None)
+            if registry is None:
+                return "no-registry"  # defensive: runner without the registry (tests)
+            # Recovery gate: a durable 'active' marker with no live owner refuses the claim
+            # until recovery settles it (the next boot's _recover_unclean_sessions clears it).
+            if registry.is_recovered(session_key) and not registry.is_active(session_key):
+                logger.info(
+                    "Turn lease refused for %s: boot-recovery marker still active", session_key)
+                return None
+            profile_id = self._hm_profile_scope_for_source(source)
+            return registry.claim(
+                registry.next_identity(), session_key=session_key, profile_id=profile_id)
+        except Exception as exc:
+            logger.warning("Turn lease claim failed open for %s: %s", session_key, exc)
+            return "fail-open"  # never fence out on a bookkeeping failure
+
+    def _hm_release_turn_lease(self, lease: Any) -> None:
+        """Release a claimed structural turn lease (idempotent; Drop equivalent)."""
+        if lease is None or isinstance(lease, str):
+            return
+        try:
+            registry = getattr(self, "_turn_admission_registry", None)
+            if registry is not None:
+                registry.release(lease)
+        except Exception as exc:
+            logger.warning("Turn lease release failed: %s", exc)
+
+    def _hm_release_active_session_slot(self, session_key: str, lease: Any) -> None:
+        """Release a cross-process active-session slot claimed by this turn."""
+        if lease is None:
+            return
+        try:
+            from hermes_cli.active_sessions import release_active_session
+            release_active_session(lease)
+        except Exception as exc:
+            logger.debug("Failed to release active session slot for %s: %s", session_key, exc)
+
+    @staticmethod
+    def _hm_profile_scope_for_source(source: SessionSource) -> str:
+        """The serving profile name for a source (multiplex scope of the turn lease)."""
+        try:
+            return (getattr(source, "profile", "") or "").strip() or "default"
+        except Exception:
+            return "default"
+
     @staticmethod
     def _agent_has_active_subagents(running_agent: Any) -> bool:
         """True when *running_agent* is driving subagents (callers demote interrupt → queue;
