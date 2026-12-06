@@ -1143,6 +1143,30 @@ def _apply_display_config(agent, _agent_cfg, platform):
     except Exception as _tlg_err:
         _ra().logger.warning("Tool loop guardrail config ignored: %s", _tlg_err)
 
+    # TTSR integration (Phase 6+): load rules from config and integrate with guardrails
+    try:
+        from gateway.ttsr_integration import create_ttsr_integration
+
+        ttsr_integration = create_ttsr_integration(_agent_cfg)
+        agent._ttsr_integration = ttsr_integration
+
+        if ttsr_integration.is_enabled():
+            # Pass TTSR registry to guardrails for tool rule checking
+            registry = ttsr_integration.get_registry()
+            if registry and hasattr(agent._tool_guardrails, "_ttsr_registry"):
+                agent._tool_guardrails._ttsr_registry = registry
+                logger.info(
+                    "TTSR integration enabled: %d rules loaded",
+                    len(registry.all_rules()),
+                )
+            else:
+                logger.warning("TTSR enabled but registry not available for guardrails")
+        else:
+            agent._ttsr_integration = None
+    except Exception as _ttsr_err:
+        logger.warning("TTSR integration failed (non-fatal): %s", _ttsr_err)
+        agent._ttsr_integration = None
+
 
 def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
     # Persistent memory (MEMORY.md + USER.md) — loaded from disk
