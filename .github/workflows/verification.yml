@@ -1,0 +1,93 @@
+name: Verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'verification/**'
+      - 'agent/context_compressor.py'
+      - 'agent/agent_runtime_helpers.py'
+      - 'gateway/turn_lease.py'
+      - 'tests/verification/**'
+      - '.github/workflows/verification.yml'
+  push:
+    branches: [main, master]
+    paths:
+      - 'verification/**'
+      - 'agent/context_compressor.py'
+      - 'agent/agent_runtime_helpers.py'
+      - 'gateway/turn_lease.py'
+      - 'tests/verification/**'
+      - '.github/workflows/verification.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tla-models:
+    name: TLA+ model checking
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache checksum-pinned TLC
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hermes-tlc
+          key: tlc-v1.7.4-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+      - name: Run TLC model checker
+        env:
+          TLC_RESULTS_DIR: ${{ runner.temp }}/tlc-results
+        run: |
+          cd verification/tla
+          mkdir -p ~/.cache/hermes-tlc
+          if [ ! -f ~/.cache/hermes-tlc/tla2tools-1.7.4.jar ]; then
+            curl --fail --location --retry 2 --proto '=https' \
+              "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar" \
+              --output ~/.cache/hermes-tlc/tla2tools-1.7.4.jar
+            echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  ~/.cache/hermes-tlc/tla2tools-1.7.4.jar" | sha256sum --check
+          fi
+          # TurnAdmission: mutual exclusion per session
+          java -Dfile.encoding=UTF-8 -cp ~/.cache/hermes-tlc/tla2tools-1.7.4.jar tlc2.TLC \
+            -config fixed.cfg TurnAdmission.tla
+          java -Dfile.encoding=UTF-8 -cp ~/.cache/hermes-tlc/tla2tools-1.7.4.jar tlc2.TLC \
+            -config high-contention.cfg TurnAdmission.tla
+          java -Dfile.encoding=UTF-8 -cp ~/.cache/hermes-tlc/tla2tools-1.7.4.jar tlc2.TLC \
+            -config single-session.cfg TurnAdmission.tla
+      - name: Retain model-checking evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlc-turn-admission
+          path: ${{ runner.temp }}/tlc-results
+          if-no-files-found: warn
+
+  property-tests:
+    name: Hypothesis property tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run property tests
+        run: |
+          scripts/run_tests.sh tests/verification/ -v --tb=short
+      - name: Mutation check (TDD proof)
+        run: |
+          # Verify that tests catch broken logic (not tautology)
+          scripts/run_tests.sh tests/verification/test_cutoff_properties.py::test_mutation_check_catches_broken_cutoff -v
+          scripts/run_tests.sh tests/verification/test_turn_lease_properties.py::test_mutation_check_catches_broken_lease -v
