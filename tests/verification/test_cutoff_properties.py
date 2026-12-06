@@ -22,6 +22,11 @@ except ImportError:
     # Function not yet implemented by another agent — mark xfail with plan reference
     _classify_tool_call_orphans = None
 
+try:
+    from agent.context_compressor_safecut import safe_compaction_cutoff
+except ImportError:
+    safe_compaction_cutoff = None
+
 
 # --- Hypothesis strategies for generating random transcripts ---
 
@@ -100,19 +105,29 @@ def test_kept_suffix_has_no_orphan_results(messages, cutoff_idx):
     if _classify_tool_call_orphans is None:
         pytest.skip("Production function not yet available")
     
+    if safe_compaction_cutoff is None:
+        pytest.skip("safe_compaction_cutoff not available")
+
     # Ensure cutoff is within bounds
     cutoff_idx = min(cutoff_idx, len(messages))
-    
-    # Get the kept suffix
-    kept_suffix = messages[cutoff_idx:]
-    
+
+    # The safety property belongs to the PROPOSED cutoff (safe_compaction_cutoff),
+    # not to an arbitrary slice: either it refuses (None -> caller skips the
+    # compaction, nothing can be stranded) or the suffix it returns must be
+    # orphan-free. A random slice of random messages is orphan-bearing by
+    # construction and says nothing about production safety.
+    proposed = safe_compaction_cutoff(messages, cutoff_idx)
+    if proposed is None:
+        return
+
+    kept_suffix = messages[proposed:]
+
     # Use production function to classify orphans
     _, _result_call_ids, orphaned_results, _ = _classify_tool_call_orphans(kept_suffix)
-    
+
     # Invariant: no orphan results in the kept suffix
-    # (This is the safety property — if it fails, the cutoff is unsafe)
     assert len(orphaned_results) == 0, (
-        f"Kept suffix (from index {cutoff_idx}) has {len(orphaned_results)} orphan tool result(s): "
+        f"Proposed cutoff {proposed} strands {len(orphaned_results)} orphan tool result(s): "
         f"{[m.get('tool_call_id') for m in orphaned_results]}"
     )
 

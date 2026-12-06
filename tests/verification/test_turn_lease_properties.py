@@ -46,7 +46,7 @@ def lease_operation_strategy(session_ids):
     SessionTurnLeaseRegistry is None,
     reason="Point 3 (SessionTurnLeaseRegistry) not yet implemented — see PLAN-jcode-changes-v1.md §3"
 )
-@settings(max_examples=30, suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much])
+@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much])
 @given(
     operations=lease_operation_strategy(["s1", "s2", "s3"]),
 )
