@@ -25,6 +25,12 @@ from agent.memory_caller_scope import bound_scope, caller_scope, claim_instance,
 from agent.memory_context import StreamingContextScrubber, build_memory_context_block, sanitize_context
 from agent.memory_manager_tools import (inject_memory_provider_tools, memory_provider_tools_enabled,
                                         memory_provider_tools_exposed, normalize_tool_schema)
+from agent.memory_activity import (
+    PIPELINE_STEPS,
+    MemoryActivity,
+    StepResult,
+    memory_activity_enabled,
+)
 from agent.memory_provider import MemoryProvider, PRE_COMPRESS_CHECKPOINT_API_VERSION, ctx_bound, spawn_context_thread
 from agent.skill_commands import extract_user_instruction_from_skill_message
 from hermes_constants import hermes_home_key
@@ -240,6 +246,12 @@ class MemoryManager:
         # construction path keeps writing.
         self._agent_context = "primary"
         self._tool_call_keywords_cache: dict[int, Optional[frozenset[str]]] = {}
+        # Instrumentation only: typed lifecycle state on the instance (memory.activity flag).
+        self._activity = MemoryActivity(enabled=memory_activity_enabled())
+
+    def activity_snapshot(self) -> dict[str, Any]:
+        """JSON-serializable read-only view of the memory lifecycle state."""
+        return self._activity.snapshot()
 
     def _each_provider(self, label: str, call: Callable[[MemoryProvider], Any], *, level: int = logging.DEBUG,
                        providers: Optional[list[MemoryProvider]] = None, exc_info: bool = False) -> list[Any]:
@@ -365,9 +377,15 @@ class MemoryManager:
         if not clean_query or not self._owner_allows("prefetch"):
             return ""
         clean_query = _redact_for_provider(clean_query)
-        parts = self._each_provider(
-            "prefetch failed (non-fatal)", lambda p: self._prefetch_provider(p, clean_query, session_id=session_id),
-        )
+        self._activity.step_begin("search")
+        try:
+            parts = self._each_provider(
+                "prefetch failed (non-fatal)", lambda p: self._prefetch_provider(p, clean_query, session_id=session_id),
+            )
+        except Exception as exc:
+            self._activity.step_end("search", StepResult(summary=f"error: {exc}"), ok=False)
+            raise
+        self._activity.step_end("search", StepResult(summary=str(sum(1 for p in parts if p and p.strip()))))
         return "\n\n".join(p for p in parts if p and p.strip())
 
     def _prefetch_provider(self, provider: MemoryProvider, query: str, *, session_id: str = "") -> str:
@@ -479,17 +497,23 @@ class MemoryManager:
             clean_user_content, assistant_content, messages)
         optional_kwargs = {"messages": redacted_messages, "turn_author": turn_author}
 
-        def _sync(provider: MemoryProvider) -> None:
-            kwargs: dict[str, Any] = {"session_id": session_id}
-            for keyword, value in optional_kwargs.items():
-                if value is not None and self._provider_sync_accepts(provider, keyword):
-                    kwargs[keyword] = value
-            self._call_unless_stalled(
-                provider, lambda: provider.sync_turn(clean_user_content, assistant_content, **kwargs))
+        self._activity.step_begin("inject")
+        try:
+            def _sync(provider: MemoryProvider) -> None:
+                kwargs: dict[str, Any] = {"session_id": session_id}
+                for keyword, value in optional_kwargs.items():
+                    if value is not None and self._provider_sync_accepts(provider, keyword):
+                        kwargs[keyword] = value
+                self._call_unless_stalled(
+                    provider, lambda: provider.sync_turn(clean_user_content, assistant_content, **kwargs))
 
-        self._submit_background(
-            lambda: self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers)
-        )
+            self._submit_background(
+                lambda: self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers)
+            )
+        except Exception as exc:
+            self._activity.step_end("inject", StepResult(summary=f"error: {exc}"), ok=False)
+            raise
+        self._activity.step_end("inject", StepResult(summary=str(len(providers))))
 
     def _submit_background(self, fn, *, kind: str = "write") -> None:
         """Queue ``fn`` on the serialized worker (created lazily; None once shutting down) and track its
@@ -641,13 +665,19 @@ class MemoryManager:
         else:
             message = _redact_for_provider(message)
 
-        def _tick(p: MemoryProvider) -> None:
-            # A provider written before the author kwargs declares (turn_number, message) only; it still gets its tick.
-            params = _signature_params(p.on_turn_start)
-            accepted = kwargs if params is None or _has_var_kwargs(params) else {k: v for k, v in kwargs.items() if k in params}
-            p.on_turn_start(turn_number, message, **accepted)
+        self._activity.step_begin("verify")
+        try:
+            def _tick(p: MemoryProvider) -> None:
+                # A provider written before the author kwargs declares (turn_number, message) only; it still gets its tick.
+                params = _signature_params(p.on_turn_start)
+                accepted = kwargs if params is None or _has_var_kwargs(params) else {k: v for k, v in kwargs.items() if k in params}
+                p.on_turn_start(turn_number, message, **accepted)
 
-        self._each_provider("on_turn_start failed", _tick)
+            self._each_provider("on_turn_start failed", _tick)
+        except Exception as exc:
+            self._activity.step_end("verify", StepResult(summary=f"error: {exc}"), ok=False)
+            raise
+        self._activity.step_end("verify", StepResult(summary=str(len(self._providers))))
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
         if self._fork_turn_hooks_suppressed() or not self._owner_allows("on_session_end"):
@@ -888,8 +918,14 @@ class MemoryManager:
     def shutdown_all(self) -> None:
         """Drain the background executor (bounded), then shut providers down in reverse order."""
         self._drain_sync_executor()
-        self._each_provider("shutdown failed", lambda p: p.shutdown(), level=logging.WARNING,
-                            providers=self._providers[::-1])
+        self._activity.step_begin("maintain")
+        try:
+            self._each_provider("shutdown failed", lambda p: p.shutdown(), level=logging.WARNING,
+                                providers=self._providers[::-1])
+        except Exception as exc:
+            self._activity.step_end("maintain", StepResult(summary=f"error: {exc}"), ok=False)
+            raise
+        self._activity.step_end("maintain", StepResult(summary=str(len(self._providers))))
 
     @property
     def shutdown_drain_state(self) -> dict[str, Any]:
@@ -958,5 +994,11 @@ class MemoryManager:
         for provider in [p for p in self._providers if p.name != "builtin"]:
             if not claim_instance(provider, kwargs["hermes_home"]):
                 self._drop_provider(provider)
-        self._each_provider("initialize failed", lambda p: p.initialize(session_id=session_id, **kwargs),
-                            level=logging.WARNING)
+        self._activity.step_begin("maintain")
+        try:
+            self._each_provider("initialize failed", lambda p: p.initialize(session_id=session_id, **kwargs),
+                                level=logging.WARNING)
+        except Exception as exc:
+            self._activity.step_end("maintain", StepResult(summary=f"error: {exc}"), ok=False)
+            raise
+        self._activity.step_end("maintain", StepResult(summary=str(len(self._providers))))

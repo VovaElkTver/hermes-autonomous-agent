@@ -829,6 +829,7 @@ def _build_runtime_status_record() -> dict[str, Any]:
         "restart_requested": False, "active_agents": 0, "platforms": {},
         "session_store": {"status": "unknown"}, "updated_at": _utc_now_iso(),
         **_get_code_identity_fields(),
+        "memory_activity": None,
     }
 
 
@@ -1095,6 +1096,7 @@ def _prepare_runtime_status_update(
     ingress_url: Any = _UNSET, listener_base: Any = _UNSET, clear_profile_platforms: bool = False,
     drop_profile_platforms: Optional[str] = None, keep_platforms: Iterable[str] = (),
     load_existing: bool = True, reload_existing: bool = False,
+    memory_activity: Any = _UNSET,
 ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     """Merge one update into the process-wide canonical status snapshot."""
     global _runtime_status_state_path, _runtime_status_state
@@ -1132,6 +1134,7 @@ def _prepare_runtime_status_update(
             ("parked_profiles", parked_profiles, lambda v: {str(k): str(r) for k, r in dict(v or {}).items()}),
             ("multiplex_standalone_reason", multiplex_standalone_reason, lambda v: str(v) if v else None),
             ("session_store", session_store, _coerce_session_store),
+            ("memory_activity", memory_activity, lambda v: v if isinstance(v, dict) else None),
         ))
         if platform is not _UNSET:
             platform_payload = copy.deepcopy(payload["platforms"].get(platform, {}))
@@ -1195,6 +1198,22 @@ def publish_runtime_status(**fields: Any) -> int:
         generation = _get_runtime_status_writer().submit(path, payload)
     _emit_runtime_status_transition(previous_payload, payload)
     return generation
+
+
+def update_memory_activity(**fields: Any) -> None:
+    """Snapshot a MemoryManager's lifecycle state into the persisted gateway status.
+
+    ``manager`` is read via ``activity_snapshot()`` (read-only). Off-loop callers
+    must pass the bound ``memory_manager`` they own — never read a module global.
+    """
+    manager = fields.pop("manager", None)
+    if manager is None:
+        return
+    try:
+        snapshot = manager.activity_snapshot()
+    except Exception:
+        snapshot = None
+    write_runtime_status(memory_activity=snapshot)
 
 
 def read_runtime_status(path: Optional[Path] = None) -> Optional[dict[str, Any]]:

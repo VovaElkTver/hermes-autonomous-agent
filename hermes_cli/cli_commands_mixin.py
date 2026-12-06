@@ -32,6 +32,7 @@ from agent.i18n import t
 from agent.message_metadata import message_identity
 from agent.turn_context import extract_api_content_sidecar
 from hermes_cli.cli_agent_setup_mixin import _gateway_open, _retire_agent
+from hermes_cli.memory_setup import _memory_activity_line
 from hermes_cli.cli_commands_session_tools import (
     CLICommandsSessionToolsMixin, _TTYBuf, _accent, _accent_line, _command_arg, _cp, _dim,
     _dim_line, _gt, _lines, _pr, _probe, _rollback_kept, _save, _say_block, _shlex_args, _t, _tn)
@@ -1214,6 +1215,10 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin):
                 lines.append(f"{label}: {len(store._entries_for(target))} entries, {store._usage(target)} chars")
             except Exception:
                 continue
+        manager = getattr(self.agent, "_memory_manager", None)
+        activity_line = _memory_activity_line(manager)
+        if activity_line:
+            lines.append(activity_line)
         print("\n".join(lines) or "Memory stores are disabled in config.")
 
     # ---- prompt-queueing handlers: /learn, /plan, /init -----------------------------------

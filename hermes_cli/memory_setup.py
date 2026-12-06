@@ -6,6 +6,7 @@ import os
 import sys
 import shlex
 from pathlib import Path
+from typing import Any
 
 from hermes_constants import get_hermes_home
 from hermes_cli.secret_prompt import masked_secret_prompt
@@ -362,6 +363,34 @@ def _mark(enabled) -> str:
     return "enabled ✓" if enabled else "disabled ✗"
 
 
+def _print_activity_line(mem_config: dict) -> None:
+    """One read-only line for the memory.activity flag: what the pipeline does, not how."""
+    from agent.memory_activity import memory_activity_enabled
+    activity = mem_config.get("activity") if isinstance(mem_config.get("activity"), dict) else {}
+    enabled = activity.get("enabled", memory_activity_enabled())
+    if not enabled:
+        print("  Activity:   off (set memory.activity.enabled to trace lifecycle steps)")
+    else:
+        print("  Activity:   on — MemoryActivity pipeline (search/verify/inject/maintain)")
+
+
+def _memory_activity_line(manager: Any) -> str:
+    """Read-only /memory line: activity state, elapsed, pipeline steps (or '' when unbound)."""
+    if manager is None:
+        return ""
+    try:
+        snap = manager.activity_snapshot()
+    except Exception:
+        return ""
+    if snap.get("pipeline") is None:
+        return ""
+    pipeline = snap["pipeline"]
+    steps = pipeline.get("steps") or {}
+    step_text = " ".join(f"{name}:{step.get('status', '?')}" for name, step in steps.items())
+    processing = "processing" if snap.get("state") == "processing" else "idle"
+    return f"Activity: {processing} ({snap.get('elapsed_ms', 0)}ms) — {step_text}"
+
+
 def cmd_status(args) -> None:
     """Show current memory provider config."""
     from hermes_cli.config import load_config
@@ -383,6 +412,7 @@ def cmd_status(args) -> None:
     print(f"    User profile:       {_mark(mem_config.get('user_profile_enabled', True))}")
     print(f"    Memory tool:        {_mark(memory_tool_enabled)}")
     print(f"  Provider:  {provider_name or '(none — built-in only)'}")
+    _print_activity_line(mem_config)
 
     providers = _get_available_providers()
     match = _find_provider(providers, provider_name)
