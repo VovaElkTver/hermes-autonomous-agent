@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from typing import Any, Callable, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from typing_extensions import Annotated, Self
+
+logger = logging.getLogger(__name__)
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -417,6 +420,38 @@ def format_validation_error(exc: ValidationError) -> list[dict]:
     ]
 
 
+def _drop_extra_keys(data: Any, errors: list) -> tuple[Any, list[str]]:
+    """Strip dict keys named by extra_forbidden error `loc`s out of freshly parsed
+    JSON `data` (caller re-parses per attempt, so mutating in place is safe).
+
+    Returns (data, dropped) where dropped is the list of dotted loc-paths removed.
+    Navigation walks loc[:-1] (container path) then deletes loc[-1] (the key);
+    unreachable or already-absent keys are skipped, never fabricated. Required
+    fields and model validators still run on the stripped object — this only
+    removes out-of-schema noise the planner model hallucinates.
+    """
+    dropped: list[str] = []
+    for err in errors:
+        loc = err.get("loc") or ()
+        if not loc:
+            continue
+        obj = data
+        reachable = True
+        for part in loc[:-1]:
+            try:
+                obj = obj[part]
+            except (KeyError, IndexError, TypeError):
+                reachable = False
+                break
+        if not reachable:
+            continue
+        key = loc[-1]
+        if isinstance(obj, dict) and key in obj:
+            del obj[key]
+            dropped.append(".".join(str(p) for p in loc))
+    return data, dropped
+
+
 ArtifactT = Any  # bound at call-site by schema class
 
 
@@ -500,9 +535,36 @@ class MultiStagePlanner:
             try:
                 result = schema.model_validate_json(_salvage_json(raw))
             except ValidationError as exc:
-                previous_output = raw
-                feedback = format_validation_error(exc)
-                continue
+                extra_errs = [e for e in exc.errors() if e.get("type") == "extra_forbidden"]
+                if not extra_errs:
+                    previous_output = raw
+                    feedback = format_validation_error(exc)
+                    continue
+                # The planner model persistently hallucinates out-of-schema fields on
+                # requirements (seen live: id_dup_check, description_note, id_note).
+                # Re-prompting burns the format budget on the same mistake, so strip
+                # the out-of-schema keys and validate locally instead. Required fields
+                # and the ID-uniqueness validator still run on the stripped object —
+                # stripping only removes noise, it never invents missing content.
+                data = None
+                try:
+                    data = json.loads(_salvage_json(raw))
+                except ValueError:
+                    data = None
+                if not isinstance(data, (dict, list)):
+                    previous_output = raw
+                    feedback = format_validation_error(exc)
+                    continue
+                data, dropped = _drop_extra_keys(data, extra_errs)
+                if dropped:
+                    logger.warning("planning.%s: срезаны поля вне схемы (%d): %s",
+                                   role, len(dropped), ", ".join(dropped[:12]))
+                try:
+                    result = schema.model_validate(data)
+                except ValidationError as exc2:
+                    previous_output = raw
+                    feedback = format_validation_error(exc2)
+                    continue
             if validate is not None:
                 try:
                     validate(result)
