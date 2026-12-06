@@ -31,6 +31,14 @@ from agent.prompt_caching import (
     strip_anthropic_tool_cache_control,
 )
 from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, is_runaway_repetition
+
+# TTSR engine integration (optional)
+try:
+    from agent.ttsr_engine import TtsrEngine
+    TTSR_AVAILABLE = True
+except ImportError:
+    TTSR_AVAILABLE = False
+    TtsrEngine = None
 from agent.runtime_cwd import resolve_agent_cwd
 from agent.surface_switch import (
     identity_line_value, note_inert_pinned_tools, runtime_host_value, stage_surface_switch_note,
@@ -330,6 +338,46 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
     visible = agent._strip_think_blocks(getattr(agent, "_current_streamed_assistant_text", "") or "").strip()
 
     checkpoint_parts = [_INTERRUPT_SCAFFOLD_MARKER]
+    
+    # TTSR text-pattern check (optional, non-blocking)
+    ttsr_triggered = False
+    ttsr_rules = []
+    if TTSR_AVAILABLE and hasattr(agent, '_ttsr_engine') and agent._ttsr_engine:
+        try:
+            engine = agent._ttsr_engine
+            
+            # Get raw text (with thinking blocks) for thinking-source rules
+            raw_text = getattr(agent, "_current_streamed_assistant_text", "") or ""
+            
+            # Check all text-source rules against visible text
+            for cond in engine.registry.conditions():
+                # Check if rule has 'text' or 'thinking' in sources
+                if 'text' not in cond.rule.sources and 'thinking' not in cond.rule.sources:
+                    continue
+                
+                # Choose which text to check based on rule sources
+                if 'thinking' in cond.rule.sources:
+                    # Check raw text (includes thinking blocks)
+                    text_to_check = raw_text
+                else:
+                    # Check visible text (thinking stripped)
+                    text_to_check = visible
+                
+                verdict = engine.match_stream(cond, text_to_check)
+                if verdict == "matched":
+                    # Log the match
+                    source_type = "thinking" if 'thinking' in cond.rule.sources else "text"
+                    logger.warning(f"TTSR rule '{cond.rule.name}' matched on assistant {source_type}")
+                    ttsr_rules.append(cond.rule.name)
+                    
+                    # If interrupt_mode is 'interrupt', add to checkpoint
+                    if cond.rule.interrupt_mode == "interrupt":
+                        ttsr_triggered = True
+                        checkpoint_parts.append(f"TTSR interrupt: {cond.rule.name} ({source_type})")
+        except Exception as e:
+            # Non-blocking: log but don't crash
+            logger.debug(f"TTSR text check failed (non-blocking): {e}")
+    
     if is_runaway_repetition(visible):
         # Runaway shape only (a correct batch-style partial stays replayable): the looped bytes must
         # reach neither the replayed correction nor the placeholder below (empty ``visible`` takes
@@ -338,6 +386,7 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
         visible = ""
     elif visible:
         checkpoint_parts += ["Visible response before the interruption:", visible]
+    
     checkpoint = "\n\n".join(checkpoint_parts)
     correction = f"[Context from the interrupted assistant response]\n{checkpoint}\n\n{text}"
 
