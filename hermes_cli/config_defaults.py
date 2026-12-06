@@ -102,6 +102,13 @@ DEFAULT_CONFIG = {
     # hashline format the donor's own bench rejected). OFF by default: the diff payload
     # is byte-for-byte the current one. Env override: HERMES_FRESH_ANCHORS.
     "fresh_anchors": {"enabled": False},
+    # Overnight run manifest (plan item 5, donor jcode-overnight-core): wake-driven
+    # long runs get a crash-resilient state file (run_id/status/event log/review
+    # path/owner pid) under <hermes home>/overnight/, and the rescue boot-scan
+    # reaps manifests whose owner pid died to Failed with a report line. ON by
+    # default: the manifest only TRACKS runs the wake seam already started — it
+    # never schedules (cron law). Rollback = enabled: false here.
+    "overnight": {"manifest": {"enabled": True}},
     # Global active chat session cap across CLI, TUI/dashboard, and messaging. None/0 = unbounded.
     "max_concurrent_sessions": None,
     # Soft LRU cap on in-memory TUI/desktop/dashboard sessions. Above it the gateway evicts the
@@ -759,6 +766,13 @@ DEFAULT_CONFIG = {
         "idle_compact_after_seconds": 0,
         # Opt-in: write the next summary in the background near the trigger; compaction uses (or waits for) it if it still covers the same messages.
         "prepare_ahead": False,
+        # Safe compaction cutoff: refuse a summarisation boundary that would strand a tool result
+        # whose assistant(tool_calls) partner is summarised away (the orphan would otherwise be
+        # deleted by the pair sanitizer — silent data loss). The boundary moves backward over the
+        # pair's round; a pair existing nowhere in the transcript refuses the pass instead. N=3
+        # consecutive refusals fall back to the legacy path so a broken transcript cannot wedge
+        # compaction forever. False = legacy behaviour (boundary as planned, sanitizer deletes orphans).
+        "safe_cutoff": {"enabled": True},
     },
     # Anthropic prompt caching (Claude via OpenRouter or native API). cache_ttl: "5m" | "1h" | "auto"
     # (auto = 1h for human-paced sessions — cli/tui/desktop/messaging — and 5m for subagent,
@@ -1386,6 +1400,9 @@ DEFAULT_CONFIG = {
         # topic's append-file, keeping only an idempotent pointer line globally.
         "topic_gate": False,
         "topic_registry": "~/.hermes/memories/topics.yaml",
+        # Instrumentation only: typed MemoryActivity pipeline state on the memory manager
+        # (search/verify/inject/maintain steps, latency, is_processing). No behaviour change.
+        "activity": {"enabled": False},
     },
     # Subagent delegation: `backend` = task-routing strategy ("default": keys below), `backends.<name>` = its settings.
     "delegation": {
@@ -2020,10 +2037,73 @@ DEFAULT_CONFIG = {
                 "set_theme", "read_terminal", "read_window_below", "focus_pane",
             ],
         },
+        # Withhold gate (PLAN-jcode-changes-v1.md item 4): oversized tool results are
+        # replaced by a refusal marker before entering context; the model re-calls with
+        # accept_large_output (or an identical repeat) to opt in. The key is absent
+        # from every tool schema (token-cost) and stripped from wire params.
+        "withhold_large_output": {
+            "enabled": True,
+            "threshold_chars": 50000,
+        },
         # Remote connector discovery/lifecycle through the Nous tool gateway.
         # The flag is the user's off switch; availability additionally requires
         # the portal sign-in every managed tool gates on.
         "connectors": {"enabled": True},
+    },
+    # Named timeout budgets (hermes_timeouts.py). Each key documents one wire budget and
+    # its default (the literal the call-site carried before the migration). Values are
+    # seconds; config > legacy HERMES_* env bridge > default; every value is clamped by
+    # agent.deadline.clamp_timeout. Removing a key restores the built-in default — the
+    # section is pure configurability, no flag gates it.
+    "timeouts": {
+        "auth": {
+            # OAuth token-endpoint preflight (refresh/exchange POSTs). The donor runtime
+            # pins an explicit 5s timeout on every OAuth preflight call.
+            "oauth_preflight": None,
+            # Anthropic OAuth token refresh POST.
+            "oauth_token_refresh": None,
+            # Anthropic OAuth authorization-code exchange POST.
+            "exchange_token_http": None,
+            # macOS Keychain reads (security find-generic-password).
+            "keychain_read": None,
+            # macOS Keychain mirror writes after a token rotation (best-effort).
+            "keychain_mirror_write": None,
+        },
+        "models": {
+            # Fast-model catalog lookup (best-effort side fetch).
+            "fast_model_catalog": None,
+        },
+        "http": {
+            # Provider client connect phase (TCP + TLS) for LLM API calls.
+            "connect": None,
+            # Provider client read budget for LLM API calls (long generations run minutes).
+            "provider_read": None,
+        },
+        "browser": {
+            # DevTools /json/version liveness probe on a loopback port.
+            "discovery": None,
+            # Raw CDP call default budget (browser_cdp tool timeout argument default).
+            "cdp_call": None,
+        },
+        "gateway": {
+            # Gateway control-plane endpoint discovery (authority reachability probe).
+            "discovery": None,
+        },
+        "ws": {
+            # WebSocket open (handshake) budget.
+            "open": None,
+            # WebSocket close handshake budget.
+            "close": None,
+        },
+        "tools": {
+            # Worker-thread future budget for model_tools._run_async (tool coroutine
+            # running off the main thread).
+            "worker_future": None,
+        },
+        "process": {
+            # Cooperative shutdown grace for spawned subprocesses (proc.wait before kill).
+            "shutdown_grace": None,
+        },
     },
     "logging": {  # File logging to ~/.hermes/logs/: agent.log captures INFO+, errors.log WARNING+.
         "level": "INFO",       # minimum level for agent.log: DEBUG, INFO, WARNING
@@ -2142,6 +2222,13 @@ DEFAULT_CONFIG = {
         # 36 min; stale-sync guard blind to refusals). K refusals for one chat inside
         # the window -> one owner alert delivered into that chat, no restart.
         "admission_deafness_watchdog": True,
+        # turn_lease.enabled=true makes the ADMISSION point claim a structural
+        # turn lease (fleet jcode D2): two inbound events for one session cannot
+        # both be admitted — the loser takes the existing queue-rail, so the
+        # Echo-echo class is structurally impossible, not just guarded at the
+        # delivery side (service_echo_guard stays layer 2). Flag-off restores
+        # the pre-lease admission behavior. Default true.
+        "turn_lease": {"enabled": True},
         # Allow all users without allowlists (security opt-in).
         "allow_all_users": False,
         # Bot-to-bot loop guard: max_events per window before a cooldown; max_hops bot messages per exchange.

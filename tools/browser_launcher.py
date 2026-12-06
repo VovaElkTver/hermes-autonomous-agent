@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from hermes_timeouts import BROWSER_DISCOVERY
+
 logger = logging.getLogger(__name__)
 
 # THE Chromium startup flags for a host where its sandbox cannot work. The Bot Desktop dock's Browser
@@ -381,7 +383,7 @@ def _devtools_endpoint_live(port: int, path: str) -> bool:
         import requests
         from agent.proxy_bypass import loopback_request_kwargs
         url = f"http://127.0.0.1:{port}/json/version"
-        ws = str(requests.get(url, timeout=2, **loopback_request_kwargs(url)).json().get("webSocketDebuggerUrl") or "")
+        ws = str(requests.get(url, timeout=BROWSER_DISCOVERY.resolve(), **loopback_request_kwargs(url)).json().get("webSocketDebuggerUrl") or "")
     except Exception:  # health: allow BLE001 -- any probe failure means "not a live browser on this port"
         return False
     return ws.endswith(path)

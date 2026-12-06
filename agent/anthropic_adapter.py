@@ -28,6 +28,7 @@ from agent.anthropic_message_convert import (
 )
 from agent.errors import EmptyStreamError
 
+from hermes_timeouts import HTTP_CONNECT, PROVIDER_READ, SHUTDOWN_GRACE
 from hermes_cli.version_info import get_version_info
 
 
@@ -297,7 +298,7 @@ def _detect_claude_code_version() -> str:
         with suppress(Exception):
             result = subprocess.run(
                 [cmd, "--version"],
-                stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=SHUTDOWN_GRACE.resolve(),
                 check=False,
             )
             if result.returncode == 0 and result.stdout.strip():
@@ -378,8 +379,8 @@ def _attribution_headers() -> dict[str, str]:
 def _client_timeout(timeout):
     """httpx.Timeout with the caller's read timeout (default 900s) and a 10s connect."""
     from httpx import Timeout
-    read = timeout if (isinstance(timeout, (int, float)) and timeout > 0) else 900.0
-    return Timeout(timeout=float(read), connect=10.0)
+    read = timeout if (isinstance(timeout, (int, float)) and timeout > 0) else PROVIDER_READ.resolve()
+    return Timeout(timeout=float(read), connect=HTTP_CONNECT.resolve())
 
 
 def _base_client_kwargs(base_url, timeout) -> tuple[str, dict[str, Any]]:

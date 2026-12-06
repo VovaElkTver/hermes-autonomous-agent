@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from hermes_cli.active_sessions import _FileLock
+from hermes_timeouts import GATEWAY_DISCOVERY, WS_OPEN
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ def find_canonical_live_owner(profile_home: Path | str) -> dict[str, Any] | None
     from hermes_cli.gateway_runtime import discover_gateway_endpoint
 
     home = Path(profile_home).resolve()
-    discovery = discover_gateway_endpoint(home, timeout=5)
+    discovery = discover_gateway_endpoint(home, timeout=GATEWAY_DISCOVERY.resolve())
     if discovery.state != 'ready' or discovery.endpoint is None:
         raise ValueError('profile authority is not ready')
     if not (home / 'state.db').is_file():
@@ -90,14 +91,14 @@ def _authority_rpc(home, method, params):
 
     async def request():
         nonlocal rpc_started
-        discovery = await asyncio.to_thread(discover_gateway_endpoint, home, timeout=5)
+        discovery = await asyncio.to_thread(discover_gateway_endpoint, home, timeout=GATEWAY_DISCOVERY.resolve())
         if discovery.state != 'ready' or discovery.endpoint is None:
             raise ValueError('profile authority is not ready')
         endpoint = discovery.endpoint
         ticket = await asyncio.to_thread(_session_ticket, home, endpoint)
         url, protocols = gateway_ws_target(endpoint, ticket)
         # Loopback authority dial: never through HTTP(S)_PROXY (websockets>=14 honours it by default).
-        async with connect(url, subprotocols=protocols, open_timeout=10, proxy=None) as ws:
+        async with connect(url, subprotocols=protocols, open_timeout=WS_OPEN.resolve(), proxy=None) as ws:
             if ws.subprotocol != GATEWAY_WS_PROTOCOL:
                 raise ValueError('authority protocol mismatch')
             async with GatewayClient(ws) as client:

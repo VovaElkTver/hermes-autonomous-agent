@@ -27,6 +27,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from hermes_constants import get_hermes_home
+from hermes_timeouts import (
+    EXCHANGE_TOKEN_HTTP,
+    KEYCHAIN_MIRROR_WRITE,
+    KEYCHAIN_READ,
+    OAUTH_TOKEN_REFRESH,
+)
 from utils import atomic_json_write, base_url_hostname
 from agent.secret_scope import get_secret as _get_secret
 
@@ -270,7 +276,7 @@ def _find_claude_code_keychain_item() -> Optional[tuple[str, dict[str, Any]]]:
     try:
         result = subprocess.run(
             ["security", "find-generic-password", "-s", _CLAUDE_CODE_KEYCHAIN_SERVICE, "-g"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KEYCHAIN_READ.resolve(), stdin=subprocess.DEVNULL,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -300,7 +306,7 @@ def _read_claude_code_keychain_payload() -> Optional[dict[str, Any]]:
     try:
         result = subprocess.run(
             ["security", "find-generic-password", "-s", _CLAUDE_CODE_KEYCHAIN_SERVICE, "-w"],
-            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=KEYCHAIN_READ.resolve(), stdin=subprocess.DEVNULL,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -422,7 +428,7 @@ def _oauth_http_error(exc: Any, *, what: str) -> AnthropicOAuthError:
 
 
 def _post_oauth_token(
-    data: bytes, *, content_type: str, timeout: int, what: str, user_agent: str = _OAUTH_TOKEN_USER_AGENT
+    data: bytes, *, content_type: str, timeout: float, what: str, user_agent: str = _OAUTH_TOKEN_USER_AGENT
 ) -> dict[str, Any]:
     """POST to the token endpoints in order; raise the last error if all fail."""
     import urllib.error
@@ -463,7 +469,7 @@ def refresh_anthropic_oauth_pure(refresh_token: str, *, use_json: bool = False) 
     payload = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": _OAUTH_CLIENT_ID}
     encode, content_type = ((json.dumps, "application/json") if use_json
                             else (urllib.parse.urlencode, "application/x-www-form-urlencoded"))
-    result = _post_oauth_token(encode(payload).encode(), content_type=content_type, timeout=10, what="refresh",
+    result = _post_oauth_token(encode(payload).encode(), content_type=content_type, timeout=OAUTH_TOKEN_REFRESH.resolve(), what="refresh",
                                user_agent=_OAUTH_TOKEN_USER_AGENT)
     if not result.get("access_token"):
         raise ValueError("Anthropic refresh response was missing access_token")
@@ -604,7 +610,7 @@ def _mirror_claude_code_credentials_to_keychain(
         argv, line = _keychain_mirror_command(
             account, _merge_keychain_credential_payload(existing, access_token, refresh_token, expires_at_ms))
         result = subprocess.run(
-            argv, input=line, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            argv, input=line, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KEYCHAIN_MIRROR_WRITE.resolve(),
             check=False,
         )
     except Exception as e:  # the file commit already succeeded; a Keychain hiccup must not fail the rotation
@@ -805,7 +811,7 @@ def run_hermes_oauth_login_pure() -> Optional[dict[str, Any]]:
             "grant_type": "authorization_code", "client_id": _OAUTH_CLIENT_ID, "code": code, "state": received_state,
             "redirect_uri": _OAUTH_REDIRECT_URI, "code_verifier": verifier,
         }).encode()
-        result = _post_oauth_token(exchange_data, content_type="application/json", timeout=15, what="exchange")
+        result = _post_oauth_token(exchange_data, content_type="application/json", timeout=EXCHANGE_TOKEN_HTTP.resolve(), what="exchange")
     except Exception as e:
         print(f"Token exchange failed: {e}")
         return None

@@ -25,6 +25,7 @@ from tools.registry import _MAX_TOOL_ERROR_CHARS as _TOOL_ERROR_MAX_LEN
 from toolsets import resolve_toolset, validate_toolset
 from tools.arg_coercion import coerce_tool_args
 from tools.todo_tool import TODO_LEGACY_ALIASES, TODO_SCHEMA
+from hermes_timeouts import TOOL_WORKER_FUTURE
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ def _run_async(coro):
         from tools.thread_context import propagate_context_to_thread
         future = pool.submit(propagate_context_to_thread(_run_in_worker))
         try:
-            return future.result(timeout=300)
+            return future.result(timeout=TOOL_WORKER_FUTURE.resolve())
         except concurrent.futures.TimeoutError:
             # Cancel inside the worker's own loop so the thread can wind down.
             if loop_ready.wait(timeout=1.0) and worker_loop is not None:

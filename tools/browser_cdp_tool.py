@@ -13,6 +13,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, Optional
 
+from hermes_timeouts import CDP_CALL
 from tools.registry import registry, tool_error
 
 logger = logging.getLogger(__name__)
@@ -403,9 +404,9 @@ def browser_cdp(method: str, params: Optional[dict[str, Any]] = None, target_id:
         return blocked
 
     try:
-        safe_timeout = float(timeout) if timeout else 30.0
+        safe_timeout = float(timeout) if timeout else CDP_CALL.resolve()
     except (TypeError, ValueError):
-        safe_timeout = 30.0
+        safe_timeout = CDP_CALL.resolve()
     safe_timeout = max(1.0, min(safe_timeout, 300.0))
     try:
         result = _run_async(_cdp_call(endpoint, method, call_params, target_id, safe_timeout))
