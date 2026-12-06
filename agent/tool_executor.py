@@ -18,7 +18,9 @@ import random
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
+
+from agent.tool_withhold import ToolResultContent
 
 from agent.display import (
     KawaiiSpinner,
@@ -466,6 +468,27 @@ class _ManagedToolResult:
     blocked: bool
     dispatched: bool
     data_use: frozenset[str] = frozenset()
+    # Typed outcome fields (PLAN-jcode-changes-v1.md item 4; donor jcode ToolResult).
+    # Additive so existing construction sites stay valid; ``from_ok`` is the canonical
+    # producer for dispatched results. ``token_estimate`` is a coarse ≈4-chars/token
+    # figure over the final content (the withhold marker's short text reads small).
+    kind: Literal["ok", "error", "withheld", "timeout", "cancelled"] = "ok"
+    content: Optional[ToolResultContent] = None
+    token_estimate: int = 0
+
+    @classmethod
+    def from_ok(cls, result: Any, args: dict[str, Any], middleware_trace: list[dict[str, Any]],
+                *, blocked: bool, dispatched: bool, data_use: frozenset[str] = frozenset(),
+                kind: Optional[Literal["ok", "error", "withheld", "timeout", "cancelled"]] = None) -> _ManagedToolResult:
+        from agent.tool_withhold import token_estimate
+
+        return cls(
+            result=result, args=args, middleware_trace=middleware_trace, blocked=blocked,
+            dispatched=dispatched, data_use=data_use,
+            kind=kind or ("error" if isinstance(result, str) and result.startswith("Error") else "ok"),
+            content=result if isinstance(result, str) else None,
+            token_estimate=token_estimate(result) if isinstance(result, str) else 0,
+        )
 
 
 class _ToolTimeoutResult(str):
@@ -1089,6 +1112,14 @@ def _commit_tool_result(
     """
     function_name, function_args, tool_call_id, effective_task_id = ref.name, ref.args, ref.call_id, ref.task_id
     from hermes_cli.observability.shared_metrics_harness import observe_tool_outcome
+
+    # Withhold gate (PLAN-jcode-changes-v1.md item 4): oversized results are replaced
+    # by the marker BEFORE anything downstream sees them — the full payload never
+    # enters the context, the session DB flush, or the callbacks. Fail-open.
+    if not blocked:
+        from agent.tool_withhold import maybe_withhold
+
+        function_result = maybe_withhold(agent, function_name, function_args, function_result, is_error=is_error)
 
     observe_tool_outcome(agent, function_name, is_error)
     if not (blocked or is_error):

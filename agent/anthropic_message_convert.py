@@ -55,11 +55,17 @@ def _text_block_with_citations(text: Any, cits: Any) -> dict[str, Any]:
 
 
 def _parse_tool_args(raw: Any) -> Any:
-    """JSON-decode a tool_call ``arguments`` string; non-strings pass through, bad JSON -> {}."""
+    """JSON-decode a tool_call ``arguments`` string; non-strings pass through, bad JSON -> {}.
+    ``accept_large_output`` (withhold-gate consent flag) is stripped here: it never
+    appears in any tool schema (donor jcode-tool-core/src/lib.rs:16-19), and strict-
+    schema providers reject undeclared input keys."""
+    from agent.tool_withhold import strip_accept_large_output
+
     try:
-        return json.loads(raw) if isinstance(raw, str) else raw
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
     except (json.JSONDecodeError, ValueError):
         return {}
+    return strip_accept_large_output(parsed)
 
 
 def _strip_thinking(blocks: list[Any]) -> list[Any]:
