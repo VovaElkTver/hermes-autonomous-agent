@@ -1438,6 +1438,7 @@ def _parse_compression_config(agent, _agent_cfg) -> CompressionSettings:
         codex_responses_compact_threshold=compact_threshold,
         idle_compact_after_seconds=idle_compact_after_seconds,
         prepare_ahead=is_truthy_value(cfg.get("prepare_ahead"), default=False),
+        safe_cutoff=is_truthy_value(_cfg_dict(cfg, "safe_cutoff").get("enabled"), default=True),
     )
 
 
@@ -1892,6 +1893,10 @@ def _build_context_engine(agent, _agent_cfg, cs, _custom_providers, _effective_c
     if cs.prepare_ahead and isinstance(_cc, ContextCompressor):
         from agent.prepared_compaction import PreparedCompaction
         _cc.prepared_compaction = PreparedCompaction()
+    if isinstance(_cc, ContextCompressor):
+        # Safe compaction cutoff gate (compression.safe_cutoff, default on): false restores the
+        # legacy boundary plan where _sanitize_tool_pairs deletes unpaired results post-hoc.
+        _cc.safe_cutoff_enabled = bool(cs.safe_cutoff)
     agent.compression_checkpoint_required = cs.checkpoint_required
     from agent.conversation_compression_checkpoint import _warn_checkpoint_required_without_capable_provider
     _warn_checkpoint_required_without_capable_provider(agent)

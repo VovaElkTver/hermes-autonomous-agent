@@ -49,6 +49,11 @@ from agent.model_metadata import (
     strip_opaque_replay_items,
 )
 from agent.context_default_record import last_defaulted_context_length
+from agent.context_compressor_safecut import (
+    _SAFE_CUTOFF_FALLBACK_AFTER,
+    _tool_call_ids,
+    safe_compaction_cutoff,
+)
 from agent.redact import redact_sensitive_text
 from agent.turn_context import drop_stale_api_content
 from tools.todo_tool import TODO_INJECTION_HEADER
@@ -2141,6 +2146,12 @@ class ContextCompressor(
     """Default context engine: prune tool results, protect head/tail, summarize the middle
     with an LLM, and iteratively update the previous summary on later compactions."""
 
+    # Safe compaction cutoff (compression.safe_cutoff): class-level default so any
+    # construction path (including __new__-based test fixtures) sees the flag;
+    # __init__ re-asserts it and agent wiring may override from config.
+    safe_cutoff_enabled = True
+    _safe_cutoff_skip_count = 0
+
     @property
     def name(self) -> str:
         return "compressor"
@@ -2289,6 +2300,8 @@ class ContextCompressor(
         self._structural_no_op_len = 0
         # Observability only; never feeds the strike latch or the fallback streak.
         self._prellm_skip_count = 0
+        # Safe-cutoff refusal streak is per-transcript-shape, not per-session: reset it.
+        self._safe_cutoff_skip_count = 0
         # Only a healthy completed summary resets this; ordinary fitting responses do not.
         self._fallback_compression_streak = 0
         # Wall-clock time of the next summary-model probe while the fallback streak benches it; 0.0 = unarmed.
@@ -2837,6 +2850,12 @@ class ContextCompressor(
         # distinct reason + rearm snapshot instead of every iteration.
         self._last_reclaim_block_warn: tuple[str, int] | None = None
         self.min_tail_user_messages = min_tail_user_messages
+        # Safe compaction cutoff (compression.safe_cutoff): refuse cuts that would strand a
+        # tool result's pair; N consecutive refusals arm a legacy fallback so a persistently
+        # broken transcript cannot wedge compaction forever.
+        self.safe_cutoff_enabled = True
+        self._safe_cutoff_skip_count = 0
+        self._last_compression_telemetry: dict[str, object] | None = None
         self.summary_target_ratio = max(0.10, min(summary_target_ratio, 0.80))
         self.quiet_mode = quiet_mode
         # Usable input = context_length - max_tokens; only a positive int counts as a reservation.
@@ -5185,6 +5204,26 @@ Write only the summary body. Do not include any preamble or prefix."""
         self._last_compression_savings_pct = 0.0
         self._record_structural_no_op(reason, n_messages)
 
+    def _safe_cutoff_refusal(self, telemetry: dict[str, Any], n_messages: int) -> None:
+        """A kept-suffix result has no assistant pair anywhere: refuse this pass, keep the transcript
+        lossless. ``compression.safe_cutoff`` gates it; after ``_SAFE_CUTOFF_FALLBACK_AFTER``
+        consecutive refusals a persistently broken transcript falls back to the legacy path (WARN)."""
+        self._safe_cutoff_skip_count += 1
+        telemetry["failure_class"] = "safe_cutoff_refused"
+        telemetry["messages_before"] = n_messages
+        telemetry["messages_after"] = n_messages
+        if not self.quiet_mode:
+            logger.warning(
+                "Compaction skipped: a tool result's pair exists nowhere in the transcript "
+                "(safe cutoff refused, pass %d of %d)",
+                self._safe_cutoff_skip_count, _SAFE_CUTOFF_FALLBACK_AFTER,
+            )
+        if self._safe_cutoff_skip_count >= _SAFE_CUTOFF_FALLBACK_AFTER and not self.quiet_mode:
+            logger.warning(
+                "Safe cutoff refused %d consecutive passes; falling back to the legacy compaction path",
+                self._safe_cutoff_skip_count,
+            )
+
     def lift_structural_backoff_if_grown(self, n_messages: int) -> None:
         """A structural no-op said "nothing eligible among N messages"; more messages is new evidence."""
         if self._structural_no_op_backoff_until and n_messages > getattr(self, "_structural_no_op_len", 0):
@@ -5481,6 +5520,34 @@ Write only the summary body. Do not include any preamble or prefix."""
         )
         if prepared:
             compress_end = prepared.compress_end
+        # Safe compaction cutoff (compression.safe_cutoff): the summarised window must not
+        # strand a tool result whose assistant(tool_calls) partner would be summarised away.
+        # A moved-back boundary widens the window so the whole tool group is summarised;
+        # a pair existing nowhere refuses this pass (the transcript is kept lossless). N
+        # consecutive refusals arm the legacy fallback so a broken transcript cannot wedge
+        # compaction forever. The refusal check runs after the prepared window is adopted so
+        # the background pass's boundary is judged too, before the summary is generated.
+        if self.safe_cutoff_enabled and not force:
+            safe_end = safe_compaction_cutoff(messages, compress_end)
+            if safe_end is None:
+                if self._safe_cutoff_skip_count >= _SAFE_CUTOFF_FALLBACK_AFTER:
+                    # Legacy fallback: the streak of refusals says this transcript shape is
+                    # persistently unpaired; compact anyway rather than never reclaiming.
+                    if not self.quiet_mode:
+                        logger.warning(
+                            "Safe cutoff skipped this pass (legacy fallback armed, %d consecutive refusals)",
+                            self._safe_cutoff_skip_count,
+                        )
+                else:
+                    self._safe_cutoff_refusal(telemetry, n_messages)
+                    return canonical_messages
+            elif safe_end != compress_end:
+                # Boundary moved back over the pair's round: the whole group is summarised.
+                compress_start = min(compress_start, safe_end)
+                compress_end = safe_end
+                self._safe_cutoff_skip_count = 0
+            else:
+                self._safe_cutoff_skip_count = 0
         turns_to_summarize = messages[compress_start:compress_end]
         # Lean mode demotes stale tail tool results before summary generation so stubs exist even if it aborts.
         if getattr(self, "tail_mode", "lean") == "lean":
