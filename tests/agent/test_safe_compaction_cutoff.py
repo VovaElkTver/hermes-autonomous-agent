@@ -181,7 +181,7 @@ def test_compress_summarises_the_whole_tool_group_not_an_orphan():
     cc = _compressor()
     messages = _transcript_orphan_in_tail()
     with patch.object(cc, "_generate_summary", return_value="NEW SUMMARY BODY"):
-        cc.compress(messages, current_tokens=12_800)
+        result = cc.compress(messages, current_tokens=12_800)
     # Compaction runs and makes progress (the middle is summarised into a handoff row).
     assert cc._last_compression_made_progress is True
     # The kept tail's tool results survive verbatim — the safe suffix was not split.
@@ -197,7 +197,7 @@ def test_compress_refuses_and_keeps_the_transcript_when_a_pair_exists_nowhere():
     cc = _compressor()
     messages = _unpaired_transcript()
     with patch.object(cc, "_generate_summary", return_value="NEW SUMMARY BODY"):
-        cc.compress(messages, current_tokens=12_800)
+        result = cc.compress(messages, current_tokens=12_800)
     # Lossless refusal: same transcript back, no summary injected, no orphan deleted.
     assert result == messages
     assert cc._last_compression_made_progress is False
@@ -213,7 +213,7 @@ def test_compress_falls_back_to_legacy_after_three_consecutive_refusals():
             cc.compress(messages, current_tokens=12_800)
     # Fourth pass: N=3 refusals armed the legacy fallback; compress proceeds and makes progress.
     with patch.object(cc, "_generate_summary", return_value="NEW SUMMARY BODY"):
-        cc.compress(messages, current_tokens=12_800)
+        result = cc.compress(messages, current_tokens=12_800)
     assert cc._last_compression_made_progress is True
     assert len(result) < len(messages)
 
