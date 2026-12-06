@@ -5,6 +5,8 @@ Implements 4-level protection against catastrophic backtracking:
 2. Bounded window: run regex on window (not full buffer)
 3. Worker-timeout: daemon thread with 200ms timeout
 4. Registration-time lint: static analysis for dangerous patterns
+
+Optional: RE2 adapter for hard linear-time guarantee.
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ import re
 import threading
 from dataclasses import dataclass
 from typing import Any
+
+from agent.ttsr_re2 import create_re2_engine
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +49,24 @@ class MatchResult:
 class TtsrEngine:
     """Safe regex engine with stdlib-only protection layers."""
 
-    def __init__(self, config: EngineConfig | None = None):
+    def __init__(self, config: EngineConfig | None = None, use_re2: bool = False):
         """Initialize engine.
 
         Args:
             config: Engine configuration.
+            use_re2: Use RE2 adapter if available (Phase 6).
         """
         self.config = config or EngineConfig()
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+
+        # Phase 6: Optional RE2 adapter
+        self._re2_engine = None
+        if use_re2:
+            self._re2_engine = create_re2_engine()
+            if self._re2_engine:
+                logger.info("TTSR engine initialized with RE2 adapter")
+            else:
+                logger.warning("RE2 requested but not available, using stdlib")
 
     def lint_pattern(self, pattern: str) -> tuple[bool, str | None]:
         """Static analysis of pattern for dangerous constructs.
