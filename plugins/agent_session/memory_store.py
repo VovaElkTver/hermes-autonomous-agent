@@ -1,123 +1,145 @@
-"""LanceDB Memory Store — эмбеддинги для cross-session context."""
+"""LanceDB Memory Store — иерархическая память с UID головы."""
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import lancedb
 import numpy as np
 import pyarrow as pa
-import requests
 
 logger = logging.getLogger(__name__)
 
+EMBED_DIM = 2048
+
 
 class LanceDBMemoryStore:
-    """Хранилище эмбеддингов через LanceDB."""
-    
-    def __init__(
-        self,
-        db_path: Path,
-        embedding_url: str,
-        embedding_model: str = "qwen3-vl-embedding-2b-fp8",
-    ):
-        self.db_path = db_path
-        self.embedding_url = embedding_url
-        self.embedding_model = embedding_model
-        
+    """Хранилище иерархической памяти через LanceDB.
+
+    Схема: id, head_uid, n, layer, text, vector(fp16, 2048),
+    message_uids, children, session_id, metadata.
+    """
+
+    def __init__(self, db_path: Path):
+        self.db_path = Path(db_path)
+        self.db_path.mkdir(parents=True, exist_ok=True)
+
         # Подключиться к LanceDB
-        self.db = lancedb.connect(str(db_path))
-        
+        self.db = lancedb.connect(str(self.db_path))
+
         # Создать таблицу episodes если нет
         self._init_table()
-    
+
     def _init_table(self):
         """Инициализировать таблицу episodes."""
+        schema = pa.schema([
+            pa.field("id", pa.string()),            # "<layer>_<head_uid>"
+            pa.field("head_uid", pa.string()),      # UID первого сообщения
+            pa.field("n", pa.int32()),              # количество сообщений
+            pa.field("layer", pa.string()),         # window/chunk/episode/topic
+            pa.field("text", pa.string()),
+            pa.field("vector", pa.list_(pa.float16(), EMBED_DIM)),  # fp16!
+            pa.field("message_uids", pa.list_(pa.string())),  # все UID
+            pa.field("children", pa.list_(pa.string())),        # дочерние ID
+            pa.field("session_id", pa.string()),
+            pa.field("metadata", pa.string()),      # JSON
+        ])
+
         try:
             self.table = self.db.open_table("episodes")
             logger.debug("LanceDB table 'episodes' opened")
         except Exception:
-            # Создать новую таблицу с pyarrow schema
-            schema = pa.schema([
-                pa.field("id", pa.string()),
-                pa.field("session_id", pa.string()),
-                pa.field("text", pa.string()),
-                pa.field("vector", pa.list_(pa.float32(), 2048)),
-                pa.field("timestamp", pa.string()),
-                pa.field("metadata", pa.string()),
-            ])
             self.table = self.db.create_table("episodes", schema=schema)
             logger.info("LanceDB table 'episodes' created")
-    
-    def _embed(self, text: str) -> np.ndarray:
-        """Получить эмбеддинг через API."""
-        try:
-            response = requests.post(
-                self.embedding_url,
-                json={
-                    "model": self.embedding_model,
-                    "input": [text],
-                },
-                timeout=10,
-            )
-            response.raise_for_status()
-            
-            embedding = response.json()["data"][0]["embedding"]
-            return np.array(embedding, dtype=np.float16)  # fp16
-        
-        except Exception as e:
-            logger.error(f"Embedding failed: {e}")
-            return np.zeros(2048, dtype=np.float16)
-    
-    def store_episode(
-        self,
-        session_id: str,
-        text: str,
-        metadata: dict | None = None,
-    ):
-        """Сохранить эпизод в память."""
-        import uuid
-        from datetime import datetime
-        
-        episode_id = str(uuid.uuid4())
-        timestamp = datetime.now().isoformat()
-        
-        # Получить эмбеддинг
-        vector = self._embed(text)
-        
-        # Сохранить в LanceDB
-        self.table.add({
-            "id": episode_id,
-            "session_id": session_id,
-            "text": text,
-            "vector": vector,
-            "timestamp": timestamp,
-            "metadata": json.dumps(metadata or {}),
-        })
-        
-        logger.debug(f"Episode {episode_id} stored in LanceDB")
-    
-    def search_relevant(
-        self,
-        query: str,
-        session_id: str | None = None,
-        limit: int = 10,
-        threshold: float = 0.7,
-    ) -> list[dict]:
-        """Найти релевантные эпизоды."""
-        # Получить эмбеддинг запроса
-        query_vector = self._embed(query)
-        
-        # Поиск в LanceDB
-        results = self.table.search(query_vector).limit(limit).to_list()
-        
-        # Фильтровать по threshold
-        relevant = [
-            r for r in results
-            if r.get("_distance", 1.0) < (1.0 - threshold)
-        ]
-        
-        return relevant
 
+    def store(
+        self,
+        id: str,
+        head_uid: str,
+        n: int,
+        layer: str,
+        text: str,
+        vector: np.ndarray,
+        message_uids: list[str],
+        session_id: str,
+        metadata: dict,
+        children: Optional[list[str]] = None,
+    ) -> None:
+        """Сохранить запись с иерархическими метаданными."""
+        # Проверить размерность вектора
+        if len(vector) != EMBED_DIM:
+            raise ValueError(f"Vector dim {len(vector)} != {EMBED_DIM}")
+
+        row = {
+            "id": id,
+            "head_uid": head_uid,
+            "n": n,
+            "layer": layer,
+            "text": text,
+            "vector": np.asarray(vector, dtype=np.float16).tolist(),
+            "message_uids": message_uids,
+            "children": children or [],
+            "session_id": session_id,
+            "metadata": json.dumps(metadata or {}, ensure_ascii=False),
+        }
+
+        self.table.add([row])
+        logger.debug(f"Stored {layer} {id} (n={n}, head={head_uid[:12]})")
+
+    def search_similar(
+        self,
+        query_vector: np.ndarray,
+        limit: int = 5,
+        threshold: float = 0.7,
+        session_id: Optional[str] = None,
+        layer: Optional[str] = None,
+    ) -> list[dict]:
+        """Поиск похожих записей по вектору запроса."""
+        if len(query_vector) != EMBED_DIM:
+            raise ValueError(f"Query vector dim {len(query_vector)} != {EMBED_DIM}")
+
+        query = self.table.search(np.asarray(query_vector, dtype=np.float16).tolist())
+
+        if session_id:
+            query = query.where(f"session_id = '{session_id}'")
+
+        if layer:
+            query = query.where(f"layer = '{layer}'")
+
+        results = query.limit(limit).to_list()
+
+        # Фильтр по threshold (LanceDB distance = 1 - similarity для cosine)
+        filtered = [r for r in results if r.get("_distance", 1.0) <= (1.0 - threshold)]
+        return filtered
+
+    def get_by_id(self, id: str) -> Optional[dict]:
+        """Получить запись по ID."""
+        results = self.table.search().where(f"id = '{id}'").limit(1).to_list()
+        return results[0] if results else None
+
+    def get_children(self, parent_id: str) -> list[dict]:
+        """Получить дочерние записи."""
+        parent = self.get_by_id(parent_id)
+        if not parent:
+            return []
+
+        children_ids = json.loads(parent.get("metadata", "{}")).get("children", [])
+        if not children_ids and isinstance(parent.get("children"), str):
+            children_ids = json.loads(parent["children"])
+
+        if not children_ids:
+            return []
+
+        query = " OR ".join([f"id = '{cid}'" for cid in children_ids])
+        return self.table.search().where(f"({query})").to_list()
+
+    def count(self) -> int:
+        """Количество записей."""
+        return self.table.count_rows()
+
+    def delete(self, id: str) -> None:
+        """Удалить запись по ID."""
+        self.table.delete(f"id = '{id}'")
