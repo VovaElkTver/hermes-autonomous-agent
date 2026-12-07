@@ -1384,6 +1384,9 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
         if _reply is not None:
             return _reply
 
+        # AGENTSESSION HIERARCHICAL MEMORY TRACKING (async, non-blocking)
+        await self._hm_track_message_in_agent_session(event, source, is_internal)
+
         _owned, _authority_reply = await self._hm_authority_admission(event, source, _quick_key, is_internal)
         if _owned:
             return _authority_reply
