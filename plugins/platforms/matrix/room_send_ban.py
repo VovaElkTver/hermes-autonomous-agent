@@ -156,8 +156,14 @@ _RESOLVER: Optional[Callable[[str], list[tuple[str, str]]]] = None
 
 
 def _default_ban_file() -> Path:
-    home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
-    return Path(home) / "matrix_room_send_bans.json"
+    # Canonical resolution (omp review of 9cf8ae8c1bc, finding 3): context-local override →
+    # HERMES_HOME env → platform default via hermes_constants — not a bare env read.
+    try:
+        from hermes_constants import get_hermes_home
+        return Path(get_hermes_home()) / "matrix_room_send_bans.json"
+    except Exception:
+        home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+        return Path(home) / "matrix_room_send_bans.json"
 
 
 def get_room_send_ban_store(path: Optional[Path] = None) -> RoomSendBanStore:

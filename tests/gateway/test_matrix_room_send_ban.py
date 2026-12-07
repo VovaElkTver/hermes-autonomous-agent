@@ -20,12 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from gateway.config import PlatformConfig
-from plugins.platforms.matrix.room_send_ban import (
-    RoomSendBanStore,
-    RoomSendBannedError,
-    bind_room_resolver,
-    bind_room_send_ban_store,
-)
+from plugins.platforms.matrix.room_send_ban import RoomSendBanStore, RoomSendBannedError
 
 
 def _make_adapter(tmp_path):
@@ -251,6 +246,31 @@ async def test_dm_invite_never_auto_mutes(tmp_path):
 
 # ---------------------------------------------------------------- directive tool
 
+class _FakeMatrixAdapter:
+    """Stand-in for the session's live matrix adapter (omp-review fix: the tool resolves the
+    profile-aware adapter instance, not process-global singletons)."""
+
+    def __init__(self, store, allowed, rooms):
+        self._send_bans_store = store
+        self._allowed_user_ids = set(allowed)
+        self._rooms = rooms
+
+    def _resolve_room_query(self, query):
+        q = (query or "").strip()
+        if not q:
+            return []
+        out = []
+        for rid in sorted(self._rooms):
+            name = self._rooms[rid]
+            if rid == q:
+                return [(rid, name or rid)]
+            if name and q.lower() in name.lower():
+                out.append((rid, name))
+                if len(out) >= 8:
+                    break
+        return out
+
+
 def _set_tool_env(monkeypatch, platform="matrix", chat_type="dm", actor="@vova:mx.elk.mobi"):
     from tools import matrix_room_ban_tool as t
 
@@ -265,23 +285,17 @@ def _set_tool_env(monkeypatch, platform="matrix", chat_type="dm", actor="@vova:m
 
 
 @pytest.fixture
-def tool_env(tmp_path):
-    import plugins.platforms.matrix.room_send_ban as rsb
+def tool_env(tmp_path, monkeypatch):
+    from tools import matrix_room_ban_tool as t
 
     store = RoomSendBanStore(tmp_path / "tool_bans.json")
-    bind_room_send_ban_store(store)
-
-    def resolver(q):
-        if q == "!r1:ex":
-            return [("!r1:ex", "Room One")]
-        if q == "two":
-            return [("!a:ex", "Alpha"), ("!b:ex", "Beta")]
-        return []
-
-    bind_room_resolver(resolver)
-    yield store
-    rsb._STORE = None
-    rsb._RESOLVER = None
+    adapter = _FakeMatrixAdapter(
+        store,
+        allowed={"@vova:mx.elk.mobi"},
+        rooms={"!r1:ex": "Room One", "!a:ex": "Two Alpha", "!b:ex": "Two Beta"},
+    )
+    monkeypatch.setattr(t, "_resolve_matrix_adapter", lambda: (adapter, ""))
+    return store
 
 
 def test_tool_refuses_non_matrix_platform(tool_env, monkeypatch):
@@ -303,6 +317,41 @@ def test_tool_refuses_without_actor(tool_env, monkeypatch):
     out = json.loads(t.matrix_room_ban("!r1:ex", True))
     assert "error" in out and "actor" in out["error"]
     assert not tool_env.is_banned("!r1:ex")
+
+
+def test_tool_refuses_without_live_adapter(tool_env, monkeypatch):
+    from tools import matrix_room_ban_tool as t
+
+    t_env = _set_tool_env(monkeypatch)
+    monkeypatch.setattr(t, "_resolve_matrix_adapter",
+                        lambda: (None, "no live matrix adapter for this session"))
+    out = json.loads(t_env.matrix_room_ban("!r1:ex", True))
+    assert "error" in out and "adapter" in out["error"]
+    assert not tool_env.is_banned("!r1:ex")
+
+
+def test_tool_refuses_empty_allowlist(tmp_path, monkeypatch):
+    from tools import matrix_room_ban_tool as t
+
+    store = RoomSendBanStore(tmp_path / "empty.json")
+    adapter = _FakeMatrixAdapter(store, allowed=set(), rooms={"!r1:ex": "Room One"})
+    monkeypatch.setattr(t, "_resolve_matrix_adapter", lambda: (adapter, ""))
+    t_env = _set_tool_env(monkeypatch)
+    out = json.loads(t_env.matrix_room_ban("!r1:ex", True))
+    assert "error" in out and "allowlist" in out["error"]
+    assert not store.is_banned("!r1:ex")
+
+
+def test_tool_refuses_actor_outside_allowlist(tmp_path, monkeypatch):
+    from tools import matrix_room_ban_tool as t
+
+    store = RoomSendBanStore(tmp_path / "stranger.json")
+    adapter = _FakeMatrixAdapter(store, allowed={"@other:ex"}, rooms={"!r1:ex": "Room One"})
+    monkeypatch.setattr(t, "_resolve_matrix_adapter", lambda: (adapter, ""))
+    t_env = _set_tool_env(monkeypatch)  # actor=@vova:mx.elk.mobi — вне allowlist
+    out = json.loads(t_env.matrix_room_ban("!r1:ex", True))
+    assert "error" in out and "allowlist" in out["error"]
+    assert not store.is_banned("!r1:ex")
 
 
 def test_tool_bans_room_from_dm(tool_env, monkeypatch):
