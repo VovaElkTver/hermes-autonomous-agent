@@ -64,14 +64,18 @@ class RoomSendBannedError(RuntimeError):
 class RoomSendBanStore:
     """File-backed set of send-banned rooms. All I/O is fail-soft; bans are loud in logs."""
 
-    def __init__(self, path: Path) -> None:
-        self._path = Path(path)
+    def __init__(self, path: Optional[Path] = None) -> None:
+        # path=None → in-memory store (test stubs built without __init__); no persistence.
+        self._path = Path(path) if path is not None else None
         self._bans: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self.load()
 
     def load(self) -> None:
         """(Re)load from disk. Missing file → empty. Corrupt → empty + ERROR (never invented)."""
+        if self._path is None:
+            self._bans = {}
+            return
         try:
             raw = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -133,6 +137,8 @@ class RoomSendBanStore:
 
     def _save_locked(self) -> None:
         """Atomic write (tmp+rename). Failure is loud but never fatal to the send path."""
+        if self._path is None:
+            return  # in-memory store: no persistence
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".tmp")

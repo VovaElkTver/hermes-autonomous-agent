@@ -1448,8 +1448,15 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         logger.info("Matrix: disconnected")
 
     def _bans(self) -> RoomSendBanStore:
-        """The send-ban store (Вл 07.12); connect() rebinds it to the profile store dir."""
-        return self._send_bans_store
+        """The send-ban store (Вл 07.12); connect() rebinds it to the profile store dir.
+
+        Stub adapters built without __init__ (test helpers) get an empty in-memory store —
+        a ban can only exist inside a store, so with no store there is nothing to ban.
+        """
+        store = getattr(self, "_send_bans_store", None)
+        if store is None:
+            store = RoomSendBanStore()
+        return store
 
     def _guard_send_ban(self, room_id: str, operation: str) -> None:
         """Fail-closed gate (Вл 07.12): raise BEFORE any network call when the room is send-banned."""
@@ -1899,6 +1906,11 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self, room_id: str, data: bytes, filename: str, content_type: str, msgtype: str,
         caption: Optional[str] = None, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None,
         is_voice: bool = False, voice_metadata: Optional[dict[str, Any]] = None) -> SendResult:
+        # Вл 07.12: fail-closed BEFORE the media-repository upload — a banned room must never
+        # receive bytes on the homeserver either (omp review of 9cf8ae8c1bc, finding 1).
+        if self._bans().is_banned(room_id):
+            logger.info("Matrix: media upload to %s suppressed — room send-ban set", room_id)
+            return SendResult(success=False, error=f"room send banned (mute flag): {room_id}")
         if len(data) > self._max_media_bytes:
             return self._media_too_large(len(data))
         upload_data = data
@@ -3108,6 +3120,10 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             return False
 
     async def redact_message(self, room_id: str, event_id: str, reason: str = "") -> bool:
+        # Вл 07.12: a redaction is itself a room event — silence means no deletions either.
+        if self._bans().is_banned(room_id):
+            logger.debug("Matrix: redact in %s suppressed — room send-ban set", room_id)
+            return False
         return await self._client_op(
             lambda: self._client.redact(RoomID(room_id), EventID(event_id), reason=reason or None),
             ("Matrix: redacted %s in %s", event_id, room_id), "Matrix: redact error: %s")

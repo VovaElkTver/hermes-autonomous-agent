@@ -344,3 +344,40 @@ def test_tool_unknown_room_fails_loudly(tool_env, monkeypatch):
     t = _set_tool_env(monkeypatch)
     out = json.loads(t.matrix_room_ban("!nope:ex", True))
     assert "error" in out and "not found" in out["error"]
+
+
+@pytest.mark.asyncio
+async def test_media_upload_blocked_in_banned_room(tmp_path):
+    """omp review finding 1: the gate must fire BEFORE upload_media — no bytes reach the
+    homeserver for a banned room."""
+    adapter = _make_adapter(tmp_path)
+    client = _mock_client(adapter)
+    client.upload_media = AsyncMock(return_value="mxc://example.org/abc")
+    adapter._send_bans_store.ban("!ban:ex", source="dm_directive", set_by="@vova:ex")
+
+    res = await adapter._upload_and_send("!ban:ex", b"data", "f.txt", "text/plain", "m.file")
+    assert res.success is False
+    assert "banned" in (res.error or "")
+    client.upload_media.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_redact_blocked_in_banned_room(tmp_path):
+    """A redaction is itself a room event — silence means no deletions either."""
+    adapter = _make_adapter(tmp_path)
+    client = _mock_client(adapter)
+    client.redact = AsyncMock()
+    adapter._send_bans_store.ban("!ban:ex", source="dm_directive", set_by="@vova:ex")
+
+    assert await adapter.redact_message("!ban:ex", "$evt") is False
+    client.redact.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_redact_allowed_in_unbanned_room(tmp_path):
+    adapter = _make_adapter(tmp_path)
+    client = _mock_client(adapter)
+    client.redact = AsyncMock()
+
+    assert await adapter.redact_message("!ok:ex", "$evt") is True
+    client.redact.assert_awaited_once()
