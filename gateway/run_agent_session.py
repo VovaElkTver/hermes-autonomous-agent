@@ -1,6 +1,7 @@
 """AgentSession integration for GatewayRunner.
 
 Adds hierarchical memory tracking to the gateway inbound pipeline.
+Supports A/B testing via HierarchicalMemoryFactory.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ class GatewayAgentSessionMixin:
 
         try:
             # Lazy import to avoid circular dependencies
-            from plugins.agent_session.hierarchical_memory import AsyncHierarchicalMemory
+            from plugins.agent_session.hierarchical_memory_factory import HierarchicalMemoryFactory
             from plugins.agent_session.memory_store import LanceDBMemoryStore
             from pathlib import Path
 
@@ -48,6 +49,9 @@ class GatewayAgentSessionMixin:
             agent_session_config = config.get("agent_session", {})
             if not agent_session_config.get("enabled", False):
                 return  # AgentSession not enabled
+
+            # Get variant from config (default: A)
+            variant = agent_session_config.get("variant", "A")
 
             # Get or create memory store (per-session)
             session_id = self._session_key_for_source(source)
@@ -61,11 +65,21 @@ class GatewayAgentSessionMixin:
                 lancedb_path = Path.home() / ".hermes-dev" / "agent_session_lancedb"
                 memory_store = LanceDBMemoryStore(lancedb_path)
 
-                # Create hierarchical memory instance
-                memory = AsyncHierarchicalMemory(agent_session_config, memory_store)
+                # Create hierarchical memory instance via factory
+                memory = HierarchicalMemoryFactory.create(
+                    agent_session_config,
+                    memory_store,
+                    variant=variant
+                )
                 memory.session_id = session_id
 
                 self._agent_session_memories[session_id] = memory
+
+                logger.info(
+                    "AgentSession: created memory instance for session %s (variant %s)",
+                    session_id,
+                    variant,
+                )
             else:
                 memory = self._agent_session_memories[session_id]
 
