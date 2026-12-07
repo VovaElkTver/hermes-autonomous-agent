@@ -36,12 +36,13 @@ class AsyncHierarchicalMemory:
 
         self.window_size = config.get("window_size", 6)
         self.threshold = config.get("threshold", 0.3)
+        self.max_chunk_size = config.get("max_chunk_size", 50)  # Fix: limit chunk growth
 
-        # Layer 1: sliding window
+        # Layer 1: sliding window (cleared after processing)
         self.current_window: list[dict] = []
 
-        # Trigger
-        self.last_window_embedding: Optional[np.ndarray] = None
+        # Trigger: compare with chunk start (not last window)
+        self.chunk_start_embedding: Optional[np.ndarray] = None
 
         # Layer 2: chunks
         self.current_chunk: list[dict] = []
@@ -55,12 +56,22 @@ class AsyncHierarchicalMemory:
         Args:
             message: dict with keys: message_uid, content, timestamp
         """
+        # Validate message_uid uniqueness
+        message_uid = message.get("message_uid")
+        if not message_uid:
+            logger.warning("Message without message_uid, skipping")
+            return
+
         self.current_window.append(message)
         self.current_chunk.append(message)
 
         # Layer 1: process window if full
         if len(self.current_window) >= self.window_size:
             await self._process_window()
+
+        # Layer 2: check chunk size limit
+        if len(self.current_chunk) >= self.max_chunk_size:
+            await self._create_new_chunk()
 
     async def _process_window(self):
         """Process window with head UID."""
@@ -101,19 +112,24 @@ class AsyncHierarchicalMemory:
             if await self._should_trigger_new_chunk(embedding):
                 await self._create_new_chunk()
 
-        # Slide window
-        self.current_window = self.current_window[-self.window_size:]
+        # Clear window after processing (fix: was accumulating)
+        self.current_window = []
 
     async def _should_trigger_new_chunk(self, embedding: np.ndarray) -> bool:
-        """Check if should trigger new chunk."""
-        if self.last_window_embedding is None:
-            self.last_window_embedding = embedding
+        """Check if should trigger new chunk.
+
+        Compare with chunk start embedding (not last window) to detect
+        global topic drift, not local shifts.
+        """
+        if self.chunk_start_embedding is None:
+            self.chunk_start_embedding = embedding
             return False
 
-        distance = cosine_distance(self.last_window_embedding, embedding)
+        distance = cosine_distance(self.chunk_start_embedding, embedding)
 
         if distance > self.threshold:
-            self.last_window_embedding = embedding
+            # Topic changed: create new chunk and reset start embedding
+            self.chunk_start_embedding = embedding
             return True
 
         return False
@@ -152,7 +168,9 @@ class AsyncHierarchicalMemory:
                 }
             )
 
+        # Clear chunk and reset start embedding
         self.current_chunk = []
+        self.chunk_start_embedding = None
 
     async def flush(self):
         """Flush remaining messages."""

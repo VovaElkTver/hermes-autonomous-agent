@@ -27,6 +27,7 @@ def config():
         },
         "threshold": 0.3,
         "window_size": 6,
+        "max_chunk_size": 50,
         "session_id": "test_session",
     }
 
@@ -141,8 +142,94 @@ async def test_hierarchical_memory_add_message(config, memory_store):
             "timestamp": 1234567890.0 + i,
         })
 
-    # Check that window was processed
+    # Check that window was processed and cleared
+    assert len(memory.current_window) == 0  # Window cleared after processing
     assert memory_store.count() > 0
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_memory_window_not_accumulating(config, memory_store):
+    """Test that window doesn't accumulate messages (fix for bug #1)."""
+    memory = AsyncHierarchicalMemory(config, memory_store)
+
+    # Mock embedding provider
+    async def mock_get_embedding(text):
+        return np.random.randn(2048).astype(np.float16)
+
+    memory.embedding_provider.get_embedding = mock_get_embedding
+
+    # Add 12 messages (2 windows)
+    for i in range(12):
+        await memory.add_message({
+            "message_uid": f"uid_{i}",
+            "content": f"Message {i}",
+            "timestamp": 1234567890.0 + i,
+        })
+
+    # Get all windows
+    results = memory_store.table.search().limit(100).to_list()
+    windows = [r for r in results if r["layer"] == "window"]
+
+    # Check that windows have correct n (not accumulating)
+    for w in windows:
+        assert w["n"] == 6, f"Window n={w['n']}, expected 6 (not accumulating)"
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_memory_no_head_uid_collision(config, memory_store):
+    """Test that head_uid collisions are avoided (fix for bug #2)."""
+    memory = AsyncHierarchicalMemory(config, memory_store)
+
+    # Mock embedding provider
+    memory.embedding_provider.get_embedding = AsyncMock(
+        return_value=np.random.randn(2048).astype(np.float16)
+    )
+
+    # Add 12 messages (2 windows with different heads)
+    for i in range(12):
+        await memory.add_message({
+            "message_uid": f"uid_{i}",
+            "content": f"Message {i}",
+            "timestamp": 1234567890.0 + i,
+        })
+
+    # Get all window IDs
+    results = memory_store.table.search().limit(100).to_list()
+    window_ids = [r["id"] for r in results if r["layer"] == "window"]
+
+    # Check uniqueness
+    assert len(window_ids) == len(set(window_ids)), f"Head UID collision: {window_ids}"
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_memory_chunk_size_limit(config, memory_store):
+    """Test that chunk size is limited (fix for bug #3)."""
+    config["max_chunk_size"] = 10
+    memory = AsyncHierarchicalMemory(config, memory_store)
+
+    # Mock embedding provider
+    memory.embedding_provider.get_embedding = AsyncMock(
+        return_value=np.random.randn(2048).astype(np.float16)
+    )
+
+    # Add 25 messages (should create 3 chunks: 10+10+5)
+    for i in range(25):
+        await memory.add_message({
+            "message_uid": f"uid_{i}",
+            "content": f"Message {i}",
+            "timestamp": 1234567890.0 + i,
+        })
+
+    # Flush remaining
+    await memory.flush()
+
+    # Get chunks
+    results = memory_store.table.search().limit(100).to_list()
+    chunks = [r for r in results if r["layer"] == "chunk"]
+
+    # Check that no chunk exceeds max_chunk_size
+    for chunk in chunks:
+        assert chunk["n"] <= 10, f"Chunk n={chunk['n']}, expected <= 10"
 
 
 @pytest.mark.asyncio
@@ -183,10 +270,7 @@ async def test_topic_change_trigger(config, memory_store):
     topic_b_embedding[1] = 1.0
 
     # Mock embedding provider to return different embeddings
-    call_count = [0]
-
     async def mock_get_embedding(text):
-        call_count[0] += 1
         if "Topic A" in text:
             return topic_a_embedding
         else:
@@ -211,5 +295,115 @@ async def test_topic_change_trigger(config, memory_store):
         })
 
     # Check that chunk was created
-    # ( harder to test without inspecting internal state )
     assert memory_store.count() > 0
+
+
+@pytest.mark.asyncio
+async def test_memory_store_cosine_similarity_search(memory_store):
+    """Test that search_similar uses cosine similarity, not L2 distance (fix for bug #4)."""
+    # Store two similar vectors
+    vec1 = np.random.randn(2048).astype(np.float16)
+    vec1 = vec1 / np.linalg.norm(vec1)  # Normalize
+
+    vec2 = vec1 + np.random.randn(2048).astype(np.float16) * 0.1  # Similar
+    vec2 = vec2 / np.linalg.norm(vec2)
+
+    memory_store.store(
+        id="test1",
+        head_uid="test1",
+        n=1,
+        layer="window",
+        text="test1",
+        vector=vec1,
+        message_uids=["uid1"],
+        session_id="test",
+        metadata={},
+    )
+
+    memory_store.store(
+        id="test2",
+        head_uid="test2",
+        n=1,
+        layer="window",
+        text="test2",
+        vector=vec2,
+        message_uids=["uid2"],
+        session_id="test",
+        metadata={},
+    )
+
+    # Search with vec1 should find both (they're similar)
+    results = memory_store.search_similar(vec1, limit=10, threshold=0.5)
+
+    assert len(results) >= 1
+    # Check that _cosine_similarity is present
+    for r in results:
+        assert "_cosine_similarity" in r
+
+
+@pytest.mark.asyncio
+async def test_memory_store_get_children_list(memory_store):
+    """Test that get_children reads list field, not JSON string (fix for bug #5)."""
+    vector = np.random.randn(2048).astype(np.float16)
+
+    # Store parent with children
+    memory_store.store(
+        id="parent",
+        head_uid="parent",
+        n=1,
+        layer="chunk",
+        text="parent",
+        vector=vector,
+        message_uids=["uid_parent"],
+        session_id="test",
+        metadata={},
+        children=["child1", "child2"],
+    )
+
+    # Store children
+    for child_id in ["child1", "child2"]:
+        memory_store.store(
+            id=child_id,
+            head_uid=child_id,
+            n=1,
+            layer="window",
+            text=child_id,
+            vector=vector,
+            message_uids=[f"uid_{child_id}"],
+            session_id="test",
+            metadata={},
+        )
+
+    # Get children
+    children = memory_store.get_children("parent")
+
+    assert len(children) == 2
+    assert {c["id"] for c in children} == {"child1", "child2"}
+
+
+@pytest.mark.asyncio
+async def test_message_without_uid_skipped(config, memory_store):
+    """Test that messages without message_uid are skipped (fix for bug #9)."""
+    memory = AsyncHierarchicalMemory(config, memory_store)
+
+    # Mock embedding provider
+    memory.embedding_provider.get_embedding = AsyncMock(
+        return_value=np.random.randn(2048).astype(np.float16)
+    )
+
+    # Add message without UID
+    await memory.add_message({
+        "content": "Message without UID",
+        "timestamp": 1234567890.0,
+    })
+
+    # Add valid message
+    await memory.add_message({
+        "message_uid": "uid_valid",
+        "content": "Valid message",
+        "timestamp": 1234567891.0,
+    })
+
+    # Only valid message should be in window
+    assert len(memory.current_window) == 1
+    assert memory.current_window[0]["message_uid"] == "uid_valid"

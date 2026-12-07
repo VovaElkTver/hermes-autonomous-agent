@@ -97,7 +97,11 @@ class LanceDBMemoryStore:
         session_id: Optional[str] = None,
         layer: Optional[str] = None,
     ) -> list[dict]:
-        """Поиск похожих записей по вектору запроса."""
+        """Поиск похожих записей по вектору запроса.
+
+        LanceDB использует L2 distance по умолчанию, но для embeddings
+        вычисляем cosine similarity постфактум для корректного threshold.
+        """
         if len(query_vector) != EMBED_DIM:
             raise ValueError(f"Query vector dim {len(query_vector)} != {EMBED_DIM}")
 
@@ -109,11 +113,34 @@ class LanceDBMemoryStore:
         if layer:
             query = query.where(f"layer = '{layer}'")
 
-        results = query.limit(limit).to_list()
+        # Берём с запасом для постобработки
+        results = query.limit(limit * 3).to_list()
 
-        # Фильтр по threshold (LanceDB distance = 1 - similarity для cosine)
-        filtered = [r for r in results if r.get("_distance", 1.0) <= (1.0 - threshold)]
-        return filtered
+        # Фильтр по cosine similarity (не L2 distance)
+        filtered = []
+        for r in results:
+            vector = np.array(r["vector"], dtype=np.float16)
+            similarity = self._cosine_similarity(query_vector, vector)
+            if similarity >= threshold:
+                r["_cosine_similarity"] = similarity
+                filtered.append(r)
+
+        return filtered[:limit]
+
+    @staticmethod
+    def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+        """Вычислить cosine similarity между двумя векторами."""
+        # Нормализация для fp16 (fix: avoid overflow)
+        a_float = a.astype(np.float32)
+        b_float = b.astype(np.float32)
+
+        norm_a = np.linalg.norm(a_float)
+        norm_b = np.linalg.norm(b_float)
+
+        if norm_a == 0 or norm_b == 0:
+            return 0.0
+
+        return float(np.dot(a_float, b_float) / (norm_a * norm_b))
 
     def get_by_id(self, id: str) -> Optional[dict]:
         """Получить запись по ID."""
@@ -126,10 +153,8 @@ class LanceDBMemoryStore:
         if not parent:
             return []
 
-        children_ids = json.loads(parent.get("metadata", "{}")).get("children", [])
-        if not children_ids and isinstance(parent.get("children"), str):
-            children_ids = json.loads(parent["children"])
-
+        # children — это list, не JSON string (fix: was trying json.loads)
+        children_ids = parent.get("children", [])
         if not children_ids:
             return []
 
