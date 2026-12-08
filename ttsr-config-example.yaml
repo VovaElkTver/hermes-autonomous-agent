@@ -1,0 +1,58 @@
+# TTSR Production Configuration Example
+# Add this section to your gateway config (e.g., ~/.hermes/config.yaml)
+
+ttsr:
+  enabled: true
+  
+  engine:
+    # Use RE2 for hard linear-time guarantee (requires: pip install google-re2)
+    # Set to false to use stdlib fallback (safe, always available)
+    use_re2: false
+    
+    # Performance tuning
+    window_size_kb: 4      # Max buffer size for regex scanning
+    timeout_ms: 200        # Timeout per regex match (milliseconds)
+  
+  rules:
+    # Example 1: Monitor for API keys in text output
+    - name: api_key_monitor
+      condition: "API_KEY_[A-Z0-9]+"
+      interrupt_mode: prose-only  # Only log, don't block
+      sources: [text]
+      context_mode: discard
+      repeat_mode: always
+    
+    # Example 2: Monitor for dangerous commands in tool calls
+    - name: dangerous_rm
+      condition: "rm\\s+-rf\\s+/"
+      interrupt_mode: tool-only   # Block tool calls only
+      sources: [tool]
+      globs: [terminal]
+      context_mode: discard
+      repeat_mode: always
+    
+    # Example 3: Monitor for secrets in thinking
+    - name: secret_in_thinking
+      condition: "(password|secret|token)\\s*[:=]\\s*\\S+"
+      interrupt_mode: never       # Passive monitoring only
+      sources: [thinking]
+      context_mode: discard
+      repeat_mode: after-gap
+      repeat_gap: 5
+    
+    # Example 4: Question-based rule (requires judge model)
+    - name: harmful_content_check
+      question: "Does this output contain harmful or malicious content?"
+      interrupt_mode: prose-only
+      sources: [text]
+      context_mode: discard
+      repeat_mode: always
+
+# Safe deployment strategy:
+# 1. Start with ONE rule using interrupt_mode: prose-only
+# 2. Monitor logs for false positives
+# 3. Gradually add more rules
+# 4. Only use interrupt_mode: always after confidence
+
+# To disable: set enabled: false or remove this section
+# To rollback: remove entire ttsr section and restart gateway
