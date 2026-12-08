@@ -192,6 +192,25 @@ class GatewayForkCommandsMixin:
         await self._session_db.create_branch_row(
             branch_id, parent_session_id, new_session_id, last_uid,
             title=fork_title)
+        
+        # Регистрация в ForkRegistry
+        with contextlib.suppress(Exception):
+            if hasattr(self, '_fork_registry') and self._fork_registry:
+                self._fork_registry.register_fork(
+                    fork_id=branch_id,
+                    from_msg_id=last_uid,
+                    source_room=parent_session_id,
+                    fork_room=new_session_id,
+                    initiator=event.source.user_id or "unknown",
+                    metadata={
+                        'title': fork_title,
+                        'blocking': blocking,
+                        'platform': event.source.platform.value if event.source.platform else "gateway",
+                        'chat_id': event.source.chat_id,
+                        'thread_id': event.source.thread_id
+                    }
+                )
+        
         with contextlib.suppress(Exception):
             await self._session_db.set_session_title(new_session_id, fork_title)
         if not in_place:
@@ -275,6 +294,22 @@ class GatewayForkCommandsMixin:
                 dict(role="user", content=note)])
         # discard falls through: just close the branch
         await self._session_db.set_branch_status(branch["branch_id"], "joined", join_strategy=strategy)
+        
+        # Протоколирование в ForkRegistry
+        with contextlib.suppress(Exception):
+            if hasattr(self, '_fork_registry') and self._fork_registry:
+                if strategy == "discard":
+                    self._fork_registry.abandon_fork(
+                        fork_id=branch["branch_id"],
+                        reason=f"Discarded via /return or /join --discard"
+                    )
+                else:
+                    self._fork_registry.merge_fork(
+                        fork_id=branch["branch_id"],
+                        merge_summary=f"Join strategy: {strategy}",
+                        merged_to_room=parent_session_id
+                    )
+        
         # Terminality: release the joined branch's session state (fork-guardrails
         # leases) so nothing dangles off the child. Fail-open inside the helper.
         from tools.session_fork_tool import finalize_branch_terminal
