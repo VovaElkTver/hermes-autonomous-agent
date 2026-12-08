@@ -54,6 +54,21 @@ DEFAULT_CONFIG = {
     # instruction to read/run/check first; a repeated identical question passes. OFF by
     # default: clarify behaves byte-for-byte as before. Env override: HERMES_ASK_GATE.
     "ask_gate": {"enabled": False},
+    # Conversation-graph system (feat/conversation-graph-system, merged
+    # 2026-12-08): tracks admitted user messages into a NetworkX graph under
+    # $HERMES_HOME with identity binding. OFF by default — tracking stays
+    # inert until enabled here (or HERMES_CONVERSATION_GRAPH=1) AND the
+    # agent-session extra is installed. Read once per gateway runner.
+    "conversation_graph": {"enabled": False},
+    # Hierarchical agent-session memory plugin (plugins/agent_session):
+    # multi-session abstraction with LanceDB vector memory. OFF by default;
+    # requires the agent-session extra (lancedb/pyarrow/numpy/networkx).
+    # Identity fields (family/instance/name/short_name/role/values) are read
+    # from agent.identity with built-in defaults (gateway/identity_config.py).
+    "agent_session": {"enabled": False},
+    # Embedding endpoint for agent-session vector memory. Empty endpoint =
+    # no dedicated embedder; fallback_to_main_model lets the main model in.
+    "embedding": {"endpoint": "", "model": "", "fallback_to_main_model": True},
     # M1 (TZ-memdoor-5090-v2): target-based step acceptance (mario mechanics).
     # A step may carry accept {command|file}: done sticks only when its own
     # machine check passes; an already-held target skips dispatch entirely; the

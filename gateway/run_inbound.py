@@ -1463,6 +1463,10 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 _consumed, _consumer_reply = await self._hm_post_admission_consume(event, source, _quick_key)
                 if _consumed:
                     return _consumer_reply
+            
+            # CONVERSATION GRAPH TRACKING (async, non-blocking)
+            await self._hm_track_message_in_conversation_graph(event, source, is_internal)
+            
             try:
                 _agent_result = await self._handle_message_with_agent(event, source, _quick_key, _run_generation)
             except TurnLeaseTimeoutError as exc:

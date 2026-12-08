@@ -1,0 +1,9 @@
+# Conversation Graph System — packaged as the pyproject extra `agent-session`
+# (see [project.optional-dependencies] in pyproject.toml).
+#
+# ladybug removed 2026-12-08: the peer decision log in gateway/fork_registry.py
+# rejected it ("LadybugDB requires native library, NetworkX is simpler"), and
+# its only installed wheel is CPython-3.12/x86_64-linux — it cannot load on
+# the fleet interpreter (3.14). Kept as a pointer for ad-hoc local runs only;
+# the supported install path is: pip install ".[agent-session]".
+networkx>=3.0
