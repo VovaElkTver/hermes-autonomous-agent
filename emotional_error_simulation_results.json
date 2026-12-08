@@ -1,0 +1,9 @@
+{
+  "total_analyzed": 285,
+  "signals_detected": 2,
+  "patterns": {
+    "frustration_spike": 2
+  },
+  "correlations": {},
+  "false_positives": []
+}
