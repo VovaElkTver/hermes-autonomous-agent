@@ -1380,12 +1380,33 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 logger.warning("controller router failed (turn proceeds): %s", _ctl_exc)
 
         _quick_key = self._session_key_for_source(source)
+        
+        # Emotional system integration (Phase 4i): analyze emotion and adjust tone
+        from gateway.emotional_integration import process_inbound_message
+        from gateway.phase4_integration import process_message
+        _message_text = (event.text or "").strip()
+        if _message_text and not is_internal:
+            emotion_result = process_inbound_message(_quick_key, _message_text)
+            tone = emotion_result['tone_adjustment']['tone']
+            logger.debug(f"Emotional analysis: session={_quick_key}, emotion={emotion_result['emotion']['dominant']}, tone={tone}")
+
+        # Phase 4: Full processing with unified agent identity
+        try:
+            from gateway.agent_session_integration import process_with_identity
+            phase4_result = process_with_identity(_quick_key, _message_text)
+            logger.debug(f"Phase 4 processing with identity: session={_quick_key}, result={phase4_result}")
+        except Exception as _p4_exc:
+            logger.warning(f"Phase 4 processing failed (non-fatal): {_p4_exc}")
+        
         _reply = None if is_internal else await self._hm_pending_reply_intercepts(event, source, _quick_key)
         if _reply is not None:
             return _reply
 
         # AGENTSESSION HIERARCHICAL MEMORY TRACKING (async, non-blocking)
         await self._hm_track_message_in_agent_session(event, source, is_internal)
+
+        # CONVERSATION GRAPH TRACKING (async, non-blocking)
+        await self._hm_track_message_in_conversation_graph(event, source, is_internal)
 
         _owned, _authority_reply = await self._hm_authority_admission(event, source, _quick_key, is_internal)
         if _owned:

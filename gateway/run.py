@@ -2183,6 +2183,9 @@ from gateway.run_turn import GatewayTurnMixin, is_context_overflow_failure_resul
 from gateway.run_shutdown import GatewayShutdownMixin, _resolve_gateway_exit_verdict
 from gateway.run_busy import GatewayBusySessionMixin
 from gateway.run_config_loaders import GatewayConfigLoadersMixin
+# Phase 4i: Emotional system integration
+from gateway.emotional_integration import init_emotional_system, process_inbound_message, check_session_alerts
+from gateway.phase4_integration import init_phase4_system, process_message
 from gateway.run_startup import GatewayStartupMixin, _own_policy_envs
 from gateway.run_watchers import GatewaySessionWatchersMixin
 from gateway.run_notifications import GatewayNotificationsMixin
@@ -2192,6 +2195,7 @@ from gateway.run_agent_cache import GatewayAgentCacheMixin
 from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
 from gateway.run_plugin_rewire import GatewayPluginRewireMixin
 from gateway.run_agent_session import GatewayAgentSessionMixin
+from gateway.run_conversation_graph import GatewayConversationGraphMixin
 from gateway.platforms.base import (
     BasePlatformAdapter,
     _reply_anchor_for_event,
@@ -3321,7 +3325,7 @@ class GatewayRunner(
     GatewayShutdownMixin, GatewayBusySessionMixin, GatewayConfigLoadersMixin, GatewayStartupMixin,
     GatewaySessionWatchersMixin, GatewayNotificationsMixin, GatewayInboundMixin, GatewayGoalsMixin,
     GatewayAgentCacheMixin, GatewayRuntimeInitMixin, GatewayProfileReconcileMixin, GatewayPluginRewireMixin,
-    GatewayPlanningForkMixin, GatewayAgentSessionMixin):
+    GatewayPlanningForkMixin, GatewayAgentSessionMixin, GatewayConversationGraphMixin):
     """Main gateway controller: manages adapter lifecycles, routes messages to/from the agent."""
 
     def _adapter_for_source(self, source):
@@ -3444,6 +3448,15 @@ class GatewayRunner(
         self._init_runtime_caches()
         self._init_session_db()
         self._init_registries_and_clocks()
+        
+        # Initialize emotional system integration (Phase 4i)
+        emotional_db_path = os.path.expanduser("~/.hermes-dev/emotional_context.db")
+        init_emotional_system(emotional_db_path)
+        logger.info("Emotional system initialized")
+
+        # Phase 4: Initialize all subsystems (selection, lifecycle, layers, two-process)
+        init_phase4_system()
+        logger.info("Phase 4 system initialized (selection, lifecycle, layers, two-process)")
 
     def _open_session_db_for_active_scope(self, raise_on_error: bool = False) -> Any:
         """AsyncSessionDB for the active profile scope, resolved per access (not in ``__init__``) since
@@ -5001,6 +5014,16 @@ def main():
     os.environ.setdefault("AI_AGENT", "hermes-agent")
     os.environ.setdefault("HERMES_AGENT", "true")
 
+    def _init_global_identity() -> None:
+        """Initialize global agent identity from config (family/instance model)."""
+        try:
+            from gateway.global_identity import init_global_identity, get_identity_info
+            init_global_identity()
+            info = get_identity_info()
+            print(f"✅ Agent identity initialized: {info['name']} (family: {info['family']}, instance: {info['instance']})")
+        except Exception as e:
+            print(f"⚠️  Failed to initialize global identity: {e}")
+
     def _register_identity() -> None:
         # Ledger registration + Windows job-object attach so update-time reapers can identify this gateway.
         from hermes_cli.process_identity import attach_self_to_kill_on_close_job, register_self
@@ -5018,7 +5041,7 @@ def main():
         from hermes_cli.stdio import configure_windows_stdio
         configure_windows_stdio()
 
-    for _step in (apply_malloc_arena_max, _register_identity, _arm_watchdog, _utf8_stdio):
+    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio):
         _best_effort(_step)
 
     # pm startup contract (PATH provisioning for the store's tools), then the post-update bootstrap: the

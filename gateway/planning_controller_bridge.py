@@ -66,7 +66,7 @@ class PlanningControllerBridge:
         # Инициализировать LanceDB store
         self.store = PlanningStore(Path(lancedb_path))
         
-        logger.info(f"✅ PlanningControllerBridge initialized")
+        logger.info("✅ PlanningControllerBridge initialized")
     
     def sync_task(self, task_id: str) -> bool:
         """
@@ -170,6 +170,41 @@ class PlanningControllerBridge:
                 metadata={'task_id': rev_task_id, 'version': version}
             )
         
+        # --- Task A1: Sync deps from latest contract revision to graph ---
+        # Extract fields.dependencies from the latest revision and create
+        # BLOCKED_BY edges so queue.eligible() can read graph deps.
+        if revisions:
+            latest_rev = revisions[-1]  # ORDER BY version ASC → last is latest
+            latest_fields_json = latest_rev[3]
+            try:
+                latest_fields = json.loads(latest_fields_json) if latest_fields_json else {}
+            except (json.JSONDecodeError, TypeError):
+                latest_fields = {}
+
+            deps = latest_fields.get("dependencies") or []
+            if isinstance(deps, str):
+                try:
+                    deps = json.loads(deps or "[]")
+                except (json.JSONDecodeError, TypeError):
+                    deps = []
+
+            if deps:
+                dep_count = 0
+                for dep_task_id in deps:
+                    if not dep_task_id or dep_task_id == task_id:
+                        continue  # skip self-reference or empty
+                    try:
+                        self.graph.add_dependency(task_id, dep_task_id)
+                        dep_count += 1
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to add BLOCKED_BY {task_id} -> {dep_task_id}: {e}"
+                        )
+                if dep_count:
+                    logger.info(
+                        f"✅ Synced {dep_count} BLOCKED_BY edges for {task_id}"
+                    )
+
         logger.info(f"✅ Synced {len(revisions)} contract revisions for {task_id}")
     
     def _sync_artifact_revisions(self, conn: sqlite3.Connection, task_id: str):

@@ -129,7 +129,7 @@ def test_bridge():
             ladybug_path=ladybug_db,
             lancedb_path=lancedb_path
         )
-        print(f"   ✅ Bridge initialized")
+        print("   ✅ Bridge initialized")
         
         # 3. Синхронизировать все задачи
         print("\n3. Syncing all tasks...")
@@ -174,5 +174,103 @@ def test_bridge():
         print("=" * 70)
 
 
+def test_sync_creates_blocked_by_edges():
+    """Task A1: Verify that fields.dependencies from the latest contract revision
+    are synced as BLOCKED_BY edges in the planning graph."""
+    import json as _json
+
+    print("\n--- test_sync_creates_blocked_by_edges ---")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        state_db = f"{tmpdir}/state.db"
+        ladybug_db = f"{tmpdir}/planning_graph.lbug"
+        lancedb_path = f"{tmpdir}/planning_lancedb"
+
+        conn = sqlite3.connect(state_db)
+        conn.executescript("""
+            CREATE TABLE ctl_task (
+                task_id TEXT PRIMARY KEY, owner TEXT, project_id TEXT, workdir TEXT,
+                goal TEXT, state TEXT, contract_version INTEGER, kanban_ref TEXT,
+                created_at REAL, updated_at REAL
+            );
+            CREATE TABLE ctl_contract_revision (
+                task_id TEXT, version INTEGER, change_class TEXT,
+                fields TEXT, supersedes INTEGER, agreed_at REAL
+            );
+            CREATE TABLE ctl_artifact_revision (
+                artifact_rev_id TEXT PRIMARY KEY, task_id TEXT, run_id TEXT,
+                kind TEXT, payload TEXT, created_at REAL
+            );
+        """)
+
+        # task-A depends on task-B and task-C; task-B has no deps
+        conn.execute(
+            "INSERT INTO ctl_task VALUES "
+            "('task-A', 'agent', 'p', '/w', 'goal A', 'ready', 2, NULL, 1.0, 2.0)"
+        )
+        conn.execute(
+            "INSERT INTO ctl_task VALUES "
+            "('task-B', 'agent', 'p', '/w', 'goal B', 'ready', 1, NULL, 1.0, 2.0)"
+        )
+        conn.execute(
+            "INSERT INTO ctl_task VALUES "
+            "('task-C', 'agent', 'p', '/w', 'goal C', 'completed', 1, NULL, 1.0, 2.0)"
+        )
+
+        # v1 for task-A: no deps (simulates earlier revision)
+        conn.execute(
+            "INSERT INTO ctl_contract_revision VALUES "
+            "('task-A', 1, 'MINOR', '{}', NULL, 1.0)"
+        )
+        # v2 for task-A: latest revision carries dependencies
+        deps_json = _json.dumps({"dependencies": ["task-B", "task-C"]})
+        conn.execute(
+            "INSERT INTO ctl_contract_revision VALUES "
+            "('task-A', 2, 'MATERIAL', ?, NULL, 2.0)",
+            (deps_json,),
+        )
+        # v1 for task-B: no deps
+        conn.execute(
+            "INSERT INTO ctl_contract_revision VALUES "
+            "('task-B', 1, 'MATERIAL', '{}', NULL, 1.0)"
+        )
+        conn.commit()
+        conn.close()
+
+        bridge = PlanningControllerBridge(
+            state_db_path=state_db,
+            ladybug_path=ladybug_db,
+            lancedb_path=lancedb_path,
+        )
+
+        # Sync all tasks
+        stats = bridge.sync_all_tasks()
+        assert stats["synced"] == 3, f"Expected 3 synced, got {stats}"
+
+        # Verify BLOCKED_BY edges for task-A
+        deps_a = bridge.get_task_dependencies("task-A")
+        assert sorted(deps_a) == ["task-B", "task-C"], (
+            f"Expected ['task-B', 'task-C'], got {deps_a}"
+        )
+        print(f"  task-A deps: {deps_a}")
+
+        # Verify no deps for task-B
+        deps_b = bridge.get_task_dependencies("task-B")
+        assert deps_b == [], f"Expected [], got {deps_b}"
+        print(f"  task-B deps: {deps_b}")
+
+        # Verify graph stats reflect the edges
+        graph_stats = bridge.get_stats()["graph"]
+        assert graph_stats["blocked_by_rels"] == 2, (
+            f"Expected 2 BLOCKED_BY rels, got {graph_stats}"
+        )
+        print(f"  blocked_by_rels: {graph_stats['blocked_by_rels']}")
+
+        bridge.graph.close()
+
+    print("  ✅ test_sync_creates_blocked_by_edges PASSED")
+
+
 if __name__ == "__main__":
     test_bridge()
+    test_sync_creates_blocked_by_edges()

@@ -168,12 +168,126 @@ class PlanningGraph:
     def add_dependency(self, task_id: str, blocked_by: str) -> None:
         """Добавить зависимость: task блокируется blocked_by."""
         self.conn.execute(
-            "MATCH (t1:Task {id: $task_id}) "
-            "MATCH (t2:Task {id: $blocked_by}) "
-            "CREATE (t1)-[:BLOCKED_BY]->(t2)",
+            "MERGE (t1:Task {id: $task_id}) "
+            "MERGE (t2:Task {id: $blocked_by}) "
+            "MERGE (t1)-[:BLOCKED_BY]->(t2)",
             {"task_id": task_id, "blocked_by": blocked_by}
         )
         logger.debug(f"Dependency added: {task_id} BLOCKED_BY {blocked_by}")
+
+    def detect_cycle(self, task_id: str) -> list[str] | None:
+        """DFS-based cycle detection on BLOCKED_BY edges reachable from *task_id*.
+
+        Returns the cycle as a list of task_ids (e.g. ["A", "B", "A"]) if a
+        cycle is found, or ``None`` if the subgraph is acyclic.
+
+        Called by :meth:`would_create_cycle` at enqueue time.
+        """
+        # Build adjacency: task -> [tasks it BLOCKED_BY (depends on)]
+        # Use a stack-based iterative DFS with three-colour marking
+        # (WHITE=unvisited, GREY=in current path, BLACK=fully explored).
+        WHITE, GREY, BLACK = 0, 1, 2
+        colour: dict[str, int] = {}
+        parent: dict[str, str | None] = {}
+
+        def _neighbours(tid: str) -> list[str]:
+            """Direct BLOCKED_BY successors (tasks this task depends on)."""
+            result = self.conn.execute(
+                "MATCH (t:Task {id: $tid})-[:BLOCKED_BY]->(dep:Task) "
+                "RETURN dep.id",
+                {"tid": tid},
+            )
+            return [row[0] for row in result]
+
+        stack: list[tuple[str, list[str], int]] = [(task_id, _neighbours(task_id), 0)]
+        colour[task_id] = GREY
+
+        while stack:
+            node, neighbours, idx = stack[-1]
+            if idx < len(neighbours):
+                stack[-1] = (node, neighbours, idx + 1)
+                nb = neighbours[idx]
+                nb_colour = colour.get(nb, WHITE)
+                if nb_colour == GREY:
+                    # Back-edge → cycle found. Reconstruct the cycle path.
+                    # The cycle is: nb → ... → current_node → nb
+                    # Collect nodes from the stack from nb down to current.
+                    cycle = []
+                    found = False
+                    for s_node, _, _ in reversed(stack):
+                        cycle.append(s_node)
+                        if s_node == nb:
+                            found = True
+                            break
+                    if found:
+                        cycle.reverse()
+                        cycle.append(nb)  # close the cycle
+                        return cycle
+                    # Fallback: if reconstruction failed, return simple cycle
+                    return [nb, nb]
+                if nb_colour == WHITE:
+                    colour[nb] = GREY
+                    parent[nb] = node
+                    stack.append((nb, _neighbours(nb), 0))
+            else:
+                colour[node] = BLACK
+                stack.pop()
+
+        return None
+
+    def would_create_cycle(self, task_id: str, new_deps: list[str]) -> list[str] | None:
+        """Check whether adding BLOCKED_BY edges from *task_id* to each id in
+        *new_deps* would create a cycle in the dependency graph.
+
+        Returns the cycle path (list of task_ids) if a cycle would be created,
+        or ``None`` if safe.
+
+        For each proposed dependency D, we check whether D can already reach
+        task_id via existing BLOCKED_BY edges — if so, adding task_id → D
+        closes a cycle.
+        """
+        if task_id in new_deps:
+            # Direct self-dependency
+            return [task_id, task_id]
+
+        for dep in new_deps:
+            # Simulate the edge task_id → dep, then check if dep → … → task_id
+            # already exists.  We do a BFS from *dep* following BLOCKED_BY
+            # edges; if we reach *task_id*, the proposed edge creates a cycle.
+            visited: set[str] = set()
+            queue: list[str] = [dep]
+            # Track predecessors for cycle reconstruction (None = start node)
+            predecessor: dict[str, str | None] = {dep: None}
+            found = False
+            while queue:
+                current = queue.pop(0)
+                if current == task_id:
+                    found = True
+                    break
+                if current in visited:
+                    continue
+                visited.add(current)
+                deps = self.get_task_dependencies(current)
+                for d in deps:
+                    if d not in visited and d not in predecessor:
+                        predecessor[d] = current
+                        queue.append(d)
+
+            if found:
+                # Reconstruct cycle: task_id → dep → … → task_id
+                # Walk backwards from task_id through predecessors to dep
+                cycle = [task_id]
+                node = dep
+                while node is not None and node != task_id:
+                    cycle.append(node)
+                    node = predecessor.get(node)
+                    # Guard against infinite loop on malformed data
+                    if len(cycle) > 1000:
+                        break
+                cycle.append(task_id)  # Close the cycle
+                return cycle
+
+        return None
 
     def get_task_dependencies(self, task_id: str) -> list[str]:
         """Получить прямые зависимости задачи (кого блокирует)."""
