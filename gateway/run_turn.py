@@ -228,6 +228,25 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             return prepared
         history, message_text = prepared.history, prepared.message_text
 
+        # Phase 4: Emotional analysis + identity-aware skill selection
+        try:
+            from gateway.phase4_integration import process_message as phase4_process
+            _identity_ctx = getattr(source, 'identity_context', None) or {}
+            phase4_result = phase4_process(
+                session_id=session_key,
+                message=message_text,
+                agent_context=_identity_ctx
+            )
+            # Store emotional context for downstream use (tone adjustment, skill selection)
+            if not hasattr(self, '_phase4_context'):
+                self._phase4_context = {}
+            self._phase4_context[session_key] = phase4_result
+            logger.debug(f"Phase 4 processed: emotion={phase4_result.get('emotion', {}).get('dominant', 'neutral')}")
+        except Exception as e:
+            logger.warning(f"Phase 4 processing failed (non-blocking): {e}")
+            self._phase4_context = getattr(self, '_phase4_context', {})
+            self._phase4_context[session_key] = {}
+
         try:
             hook_ctx = {
                 "platform": source.platform.value if source.platform else "",
