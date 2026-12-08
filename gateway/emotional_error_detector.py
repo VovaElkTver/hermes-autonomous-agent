@@ -30,6 +30,25 @@ import sqlite3
 import json
 
 
+# System messages that should not be analyzed for emotional errors
+SYSTEM_MESSAGE_PREFIXES = [
+    '[CONTEXT COMPACTION',
+    '[ASYNC DELEGATION',
+    '[IMPORTANT: Background process',
+    '[claim-verify]',
+    '[Replying to your previous message:',
+]
+
+
+def is_system_message(message: str) -> bool:
+    """Check if message is a system message (not real user emotion).
+    
+    System messages (compaction notices, delegation completions, background
+    process notifications) should not be analyzed for emotional errors.
+    """
+    return any(message.startswith(prefix) for prefix in SYSTEM_MESSAGE_PREFIXES)
+
+
 @dataclass
 class ErrorSignal:
     """Signal that agent may have made wrong turn."""
@@ -100,8 +119,16 @@ class EmotionalErrorDetector:
         session_id: str,
         emotion: dict[str, Any],
         message_preview: str = ""
-    ):
-        """Record emotional state for trajectory analysis."""
+    ) -> bool:
+        """Record emotional state for trajectory analysis.
+        
+        Returns False if message is a system message (not recorded),
+        True if successfully recorded.
+        """
+        # Skip system messages
+        if is_system_message(message_preview):
+            return False
+        
         conn = sqlite3.connect(self.db_path)
         conn.execute("""
             INSERT INTO emotional_trajectory 
@@ -117,6 +144,7 @@ class EmotionalErrorDetector:
         ))
         conn.commit()
         conn.close()
+        return True
     
     def check_for_error(
         self,
