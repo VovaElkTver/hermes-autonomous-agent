@@ -133,7 +133,8 @@ def test_tool_defs_shape():
     assert {name for name, _s, _h in defs} == {
         "ctl_status", "ctl_enqueue", "ctl_step_done", "ctl_block",
         "ctl_followup", "ctl_todo", "ctl_decision",
-        "ctl_step_add"}  # TZ controller-wake-syscalls v1 §2.B
+        "ctl_step_add",  # TZ controller-wake-syscalls v1 §2.B
+        "ctl_forecast"}  # Phase B Task B5: approval forecast
     for name, schema, handler in defs:
         assert schema["name"] == name and callable(handler)
         assert schema["parameters"]["type"] == "object"
@@ -177,7 +178,27 @@ def test_read_only_declaration_semantics():
     import plugins.controller.agent_tools as at
     assert at.is_read_only("ctl_status") is True
     assert at.is_read_only("ctl_enqueue") is False
+    assert at.is_read_only("ctl_forecast") is True  # Phase B B5: read-only forecast
     assert at.is_read_only("some_other_tool") is False
+
+
+def test_forecast_roundtrip_and_errors(tools):
+    """Phase B Task B5: ctl_forecast calls compute_approval_forecast() and
+    returns score/confidence/basis/reversible; unknown task -> error."""
+    at, _conn, _model, wd = tools
+    tid = _call(at.ctl_enqueue, goal="ship X", workdir=str(wd),
+                validation_cmd="true")["task_id"]
+    res = _call(at.ctl_forecast, task_id=tid)
+    assert res["ok"] is True
+    assert 0.0 <= res["score"] <= 1.0
+    assert 0.0 <= res["confidence"] <= 1.0
+    assert isinstance(res["basis"], list) and res["basis"]
+    assert isinstance(res["reversible"], bool)
+    # missing task_id -> validation error
+    assert _call(at.ctl_forecast)["ok"] is False
+    # unknown task -> LookupError surfaced as error, not a crash
+    missing = _call(at.ctl_forecast, task_id="task_absent")
+    assert missing["ok"] is False and "no such task" in missing["error"]
 
 
 def test_barrier_read_only_passthrough(tools, monkeypatch):

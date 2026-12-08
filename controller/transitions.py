@@ -155,6 +155,18 @@ GUARDS.setdefault(("blocked", "sleeping"), []).append(
           "via ready (unblock) or cancelled"))
 
 
+def _sync_task_to_graph(task_id: str):
+    """Background worker: sync a completed task to the planning graph."""
+    try:
+        from gateway.planning_controller_bridge import create_bridge_from_env
+        bridge = create_bridge_from_env()
+        bridge.sync_task(task_id)
+    except Exception as e:
+        # Background sync failures must never crash the transition path
+        import logging
+        logging.getLogger(__name__).warning(f"Background graph sync failed for {task_id}: {e}")
+
+
 def transition(conn, task_id: str, to_state: str, *, basis: str,
                permission: dict | None = None,
                expected_epoch: int | None = None) -> dict:
@@ -189,4 +201,16 @@ def transition(conn, task_id: str, to_state: str, *, basis: str,
     # ticker counts it off on the next base beat instead of waiting for the
     # 300 s pump deadline. File bell, never a DB write (idle beat stays zero-SQL).
     wake.notify()
+    
+    # Phase A Task A3: Auto-sync on task completion
+    # Trigger background graph sync when task completes
+    if to_state == "completed":
+        import threading
+        threading.Thread(
+            target=_sync_task_to_graph,
+            args=(task_id,),
+            daemon=True,
+            name=f"sync-task-{task_id}"
+        ).start()
+    
     return {"task_id": task_id, "from": frm, "to": to_state}

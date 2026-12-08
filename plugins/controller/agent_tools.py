@@ -38,6 +38,68 @@ def _conn():
     return model.connect()
 
 
+def _check_dep_cycle(deps: list[str]) -> list[str] | None:
+    """Check whether the proposed dependency list contains a circular chain.
+
+    Uses the planning graph's BLOCKED_BY edges to detect cycles among the
+    given task_ids.  Returns the cycle path (e.g. ["A", "B", "A"]) if found,
+    or None if acyclic (or graph unavailable).
+
+    A cycle among deps means: dep_i can reach dep_j through existing edges,
+    AND dep_j can reach dep_i (mutual reachability = cycle).
+
+    Phase A / A4: graceful degradation — if Ladybug is not available or the
+    graph is empty, returns None (no false blocks on missing infrastructure).
+    """
+    if len(deps) < 2:
+        return None  # Single dep or no deps can't form a cycle among themselves
+
+    try:
+        import os
+        hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
+        ladybug_path = os.path.join(hermes_home, "planning_graph.lbug")
+        if not os.path.exists(ladybug_path):
+            return None  # No graph yet — cannot check, don't block
+
+        from gateway.planning_graph import PlanningGraph
+        graph = PlanningGraph(ladybug_path)
+        try:
+            def _can_reach(start: str, target: str) -> bool:
+                """BFS from start following BLOCKED_BY; return True if target reached."""
+                visited: set[str] = set()
+                queue: list[str] = [start]
+                while queue:
+                    current = queue.pop(0)
+                    if current == target:
+                        return True
+                    if current in visited:
+                        continue
+                    visited.add(current)
+                    try:
+                        child_deps = graph.get_task_dependencies(current)
+                    except Exception:
+                        continue
+                    for child in child_deps:
+                        if child not in visited:
+                            queue.append(child)
+                return False
+
+            # Check mutual reachability among deps
+            for i, dep_a in enumerate(deps):
+                for dep_b in deps[i + 1:]:
+                    # Cycle exists if dep_a reaches dep_b AND dep_b reaches dep_a
+                    if _can_reach(dep_a, dep_b) and _can_reach(dep_b, dep_a):
+                        return [dep_a, dep_b, dep_a]
+
+            return None  # No cycle found
+        finally:
+            graph.close()
+    except Exception as e:
+        # Graceful degradation: if the graph is unavailable, don't block enqueue
+        logger.debug(f"_check_dep_cycle: graph unavailable, skipping: {e}")
+        return None
+
+
 def _task_row(conn, task_id: str) -> dict | None:
     row = conn.execute(
         "SELECT task_id, owner, project_id, workdir, goal, state, contract_version,"
@@ -123,6 +185,20 @@ def ctl_enqueue(args: dict, **_: Any) -> str:
                                    (d,)).fetchone() is None]
         if unknown:
             return _err(f"unknown dependency task_id(s): {unknown}")
+
+        # Phase A / A4: cycle detection on the planning graph.
+        # Check whether the proposed dependencies form a circular chain among
+        # themselves (A→B→…→A) using the existing BLOCKED_BY edges in the
+        # planning graph.  If Ladybug is unavailable or the graph is empty,
+        # we fall through silently — a missing graph must not block enqueue.
+        if deps:
+            cycle_path = _check_dep_cycle(deps)
+            if cycle_path is not None:
+                return _err(
+                    f"circular dependency detected among proposed deps: "
+                    f"{' → '.join(cycle_path)}. "
+                    f"Remove one of the dependencies to break the cycle.")
+
         tid = model.create_task(conn, owner=owner, workdir=workdir, goal=goal,
                                 position=position)
         if acceptance or deps or vcmd:
@@ -290,6 +366,37 @@ def ctl_block(args: dict, **_: Any) -> str:
         model.emit(conn, kind="agent_block", origin="agent", task_id=task_id,
                    payload={"reason": reason})
         return _out(ok=True, **res)
+
+
+def ctl_forecast(args: dict, **_: Any) -> str:
+    """Phase B Task B5: Predict approval likelihood for a task's proposed action.
+
+    Calls compute_approval_forecast() from controller.forecast to score the
+    likelihood that this task's proposed action will be approved by a human,
+    based on historical rates, contract quality, reversibility, and side effects.
+
+    Returns:
+        {
+            "ok": bool,
+            "score": float,        # 0.0-1.0, higher = more likely approved
+            "confidence": float,   # 0.0-1.0, how certain we are
+            "basis": [str],        # human-readable factors
+            "reversible": bool     # can the action be undone?
+        }
+    """
+    task_id = str(args.get("task_id") or "").strip()
+    if not task_id:
+        return _err("'task_id' is required")
+    with _lock, _conn() as conn:
+        from controller.forecast import compute_approval_forecast
+        try:
+            forecast = compute_approval_forecast(conn, task_id)
+        except LookupError as exc:
+            return _err(str(exc))
+        except Exception as exc:
+            logger.error("ctl_forecast failed: %s", exc, exc_info=True)
+            return _err(f"forecast computation failed: {exc}")
+        return _out(ok=True, **forecast)
 
 
 def _ctl_todo(args: dict, **kw: Any) -> str:
@@ -702,6 +809,18 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                                "description": "reprioritize: true = front of queue "
                                               "(default), false = back"}},
                      ["kind"]),
+    "ctl_forecast": (ctl_forecast,
+                     "Phase B Task B5: Predict the approval likelihood for a task's "
+                     "proposed action. Returns a score (0.0-1.0, higher = more likely "
+                     "approved), confidence (how certain the prediction is), basis "
+                     "(human-readable factors that influenced the prediction), and "
+                     "reversible (bool, can the action be undone). Use this BEFORE "
+                     "asking a human to approve an irreversible or high-impact action: "
+                     "a low score or low confidence is a signal to revise the contract, "
+                     "add safeguards, or explain the trade-off. Read-only — never "
+                     "approves, blocks, or changes the queue.",
+                     {"task_id": _str("Task to forecast approval for")},
+                     ["task_id"]),
 }
 
 # Tool classification in the spirit of MCP annotations (borrowed from NVIDIA's
@@ -719,6 +838,7 @@ TOOL_META: dict[str, dict[str, bool]] = {
     "ctl_followup": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_step_add": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_decision": {"readOnlyHint": False, "destructiveHint": False},
+    "ctl_forecast": {"readOnlyHint": True, "destructiveHint": False},
 }
 
 
