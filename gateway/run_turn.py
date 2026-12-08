@@ -256,17 +256,22 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 self._emotional_error_detector = EmotionalErrorDetector()
             
             # Record current emotion for trajectory tracking
-            self._emotional_error_detector.record_emotion(
+            # (automatically skips system messages like compaction notices)
+            recorded = self._emotional_error_detector.record_emotion(
                 session_id=session_key,
                 emotion=emotion_info,
                 message_preview=message_text[:100]
             )
             
-            # Check for error patterns
-            error_signal = self._emotional_error_detector.check_for_error(
-                session_id=session_key,
-                current_emotion=emotion_info
-            )
+            if not recorded:
+                logger.debug(f"Skipping emotional analysis for system message: {message_text[:50]}...")
+                error_signal = None  # No error check for system messages
+            else:
+                # Check for error patterns (only for real user messages)
+                error_signal = self._emotional_error_detector.check_for_error(
+                    session_id=session_key,
+                    current_emotion=emotion_info
+                )
             
             if error_signal:
                 logger.warning(f"Emotional error detected: {error_signal.pattern} (severity={error_signal.severity:.1f})")
