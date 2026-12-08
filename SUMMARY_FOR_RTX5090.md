@@ -23,15 +23,16 @@ Lines: +3446
 
 ---
 
-## For rtx5090: Quick Start
+## Для rtx5090: Quick Start
 
 ### Option 1: Automated Installation
 ```bash
 cd ~/rtx5090-agent
 git checkout feat/conversation-graph-system
 ./install_conversation_graph.sh
-systemctl --user restart hermes-gateway.service
 ```
+
+**Note:** After installation, restart gateway at your discretion. The system will automatically start tracking messages once the gateway reloads the new code.
 
 ### Option 2: Manual Installation
 ```bash
@@ -39,8 +40,9 @@ cd ~/rtx5090-agent
 git checkout feat/conversation-graph-system
 pip install -r requirements.txt
 python3 test_conversation_graph_integration.py
-systemctl --user restart hermes-gateway.service
 ```
+
+**Note:** Restart gateway when ready to activate the conversation graph system.
 
 ### Option 3: Merge to Main First
 ```bash
@@ -49,8 +51,9 @@ git checkout main
 git merge feat/conversation-graph-system
 pip install -r requirements.txt
 python3 test_conversation_graph_integration.py
-systemctl --user restart hermes-gateway.service
 ```
+
+**Note:** Restart gateway at your discretion after merge.
 
 ---
 

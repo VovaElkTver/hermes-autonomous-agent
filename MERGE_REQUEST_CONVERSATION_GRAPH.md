@@ -71,12 +71,15 @@ ladybug>=0.23.1
 ./install_conversation_graph.sh
 ```
 
+**Note:** Restart gateway at your discretion when ready to activate the system.
+
 ### Manual
 ```bash
 pip install -r requirements.txt
 python3 test_conversation_graph_integration.py
-systemctl --user restart hermes-gateway.service
 ```
+
+**Note:** Restart gateway when ready to activate message tracking.
 
 ## Testing
 
@@ -151,14 +154,16 @@ After merge:
    python3 test_conversation_graph_integration.py
    ```
 
-3. **Check gateway logs:**
-   ```bash
-   journalctl --user -u hermes-gateway.service | grep -i "conversation\|graph"
-   ```
+3. **Restart gateway at your discretion** when ready to activate the system.
 
-4. **Verify tracking:**
+4. **Verify tracking** (after gateway restart):
    ```bash
    ls -lh $HERMES_HOME/conversation_graph_live.json
+   ```
+
+5. **Check logs:**
+   ```bash
+   journalctl --user -u hermes-gateway.service | grep -i graph
    ```
 
 ## Commits in This Branch
