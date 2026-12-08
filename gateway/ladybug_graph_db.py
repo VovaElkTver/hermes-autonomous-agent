@@ -92,7 +92,7 @@ class LadybugGraphDB:
                 text STRING,
                 timestamp INT64,
                 identity STRING,
-                embedding DOUBLE[384]
+                embedding DOUBLE[2048]
             )
         """)
         
@@ -114,17 +114,34 @@ class LadybugGraphDB:
         """
         Получить embedding для текста.
         
-        TODO: Интегрировать с реальным embedding model.
-        Пока используем простой хэш-based embedding для testing.
+        Использует реальную модель qwen3-vl-embedding-2b-fp8 (2048d).
+        Fallback на hash-based embedding если endpoint недоступен.
         
         Args:
             text: Текст для embedding
             
         Returns:
-            Вектор фиксированной размерности
+            Вектор фиксированной размерности (2048)
         """
-        # Простой placeholder embedding (для testing)
-        # В production: использовать sentence-transformers или другую модель
+        try:
+            # Реальный embedding через dialogue_watcher._embed
+            from gateway.dialogue_watcher import _embed
+            embeddings = _embed([text])
+            return embeddings[0]  # dim 2048
+        except Exception as e:
+            logger.warning(f"Embedding endpoint unavailable: {e}, using hash fallback")
+            return self._get_hash_embedding(text)
+    
+    def _get_hash_embedding(self, text: str) -> List[float]:
+        """
+        Hash-based embedding для testing/fallback.
+        
+        Args:
+            text: Текст для embedding
+            
+        Returns:
+            Вектор фиксированной размерности (2048)
+        """
         import hashlib
         hash_obj = hashlib.sha256(text.encode())
         hash_bytes = hash_obj.digest()
