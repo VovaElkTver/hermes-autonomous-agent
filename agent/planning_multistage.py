@@ -236,7 +236,7 @@ class PlannerConfig:
     stage_timeout: float = 600.0
     # Turn-level budget (EAA Д1): wall-clock seconds across the WHOLE pipeline and a hard
     # cap on dispatched subagent calls. 0 disables the respective check.
-    budget_seconds: float = 900.0
+    budget_seconds: float = 3600.0
     max_stage_calls: int = 8
     # Per-stage modesty cap (Вл 05.12): turn budget for the stage's delegate child
     # (``max_iterations``). A planning stage is one-shot research, not a full agent
@@ -270,7 +270,7 @@ def build_planner(parent_agent: Any, planning_cfg: dict) -> MultiStagePlanner:
         max_revisions=int(planning_cfg.get("max_revisions", 2)),
         format_retries=int(planning_cfg.get("format_retries", 1)),
         stage_timeout=float(planning_cfg.get("stage_timeout", 600.0)),
-        budget_seconds=float(planning_cfg.get("budget_seconds", 900.0)),
+        budget_seconds=float(planning_cfg.get("budget_seconds", 3600.0)),
         max_stage_calls=int(planning_cfg.get("max_stage_calls", 8)),
         max_stage_tool_calls=int(planning_cfg.get("max_stage_tool_calls", 12)),
     )
