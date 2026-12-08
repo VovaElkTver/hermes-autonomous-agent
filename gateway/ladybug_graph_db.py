@@ -66,7 +66,7 @@ class LadybugGraphDB:
             raise ImportError("ladybug not installed. Install: pip install ladybug>=0.23.1")
 
         if db_path is None:
-            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes-dev"))
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
             db_path = os.path.join(hermes_home, "conversation_graph.lbug")
 
         # Создаём директорию если нужно
