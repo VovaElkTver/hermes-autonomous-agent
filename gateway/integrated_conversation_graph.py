@@ -5,16 +5,15 @@
 - Каждое сообщение знает свою identity
 - Cross-context search с учётом identity
 - Единая личность во всех ветках графа
+
+Поддерживает два backend'а:
+- LadybugGraphDB (primary, LadybugDB storage + vector search)
+- ConversationGraphDB (fallback, NetworkX + JSON)
 """
 
 import os
 import sys
-from typing import List, Dict, Optional, Any
-
-# Добавляем путь
-local_path = os.path.expanduser("~/.local/lib/python3.12/site-packages")
-if local_path not in sys.path:
-    sys.path.insert(0, local_path)
+from typing import Optional, Any
 
 # Добавляем путь проекта
 project_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +22,14 @@ if project_path not in sys.path:
 
 from gateway.global_identity import get_identity_info
 from gateway.conversation_graph_db import ConversationGraphDB
+
+# LadybugDB backend (primary)
+try:
+    from gateway.ladybug_graph_db import LadybugGraphDB
+    LADYBUG_BACKEND = True
+except ImportError:
+    LADYBUG_BACKEND = False
+    LadybugGraphDB = None
 
 
 class IntegratedConversationGraph:
@@ -35,11 +42,16 @@ class IntegratedConversationGraph:
     - Единообразную личность во всех комнатах
     """
     
-    def __init__(self, db_path: str = None, identity_info: dict[str, str] = None):
+    def __init__(self, db_path: str | None = None, identity_info: dict[str, str] | None = None,
+                 backend: str = "auto"):
         """
         Args:
-            db_path: Путь к файлу графа
+            db_path: Путь к файлу графа (.lbug для LadybugDB, .json для NetworkX fallback)
             identity_info: Информация об identity (family, instance, name)
+            backend: Backend для хранения:
+                - "auto": LadybugDB если доступен, иначе NetworkX (по умолчанию)
+                - "ladybug": принудительно LadybugDB
+                - "networkx": принудительно NetworkX
         """
         # Получаем identity
         if identity_info is None:
@@ -47,15 +59,51 @@ class IntegratedConversationGraph:
         
         self.identity = identity_info
         self.identity_name = identity_info.get('name', 'Unknown')
+        self.backend = backend
         
-        # Инициализируем граф
-        self.graph = ConversationGraphDB(db_path)
+        # Инициализируем граф в зависимости от backend'а
+        if backend == "auto":
+            if LADYBUG_BACKEND:
+                self._init_ladybug_backend(db_path)
+            else:
+                self._init_networkx_backend(db_path)
+        elif backend == "ladybug":
+            if not LADYBUG_BACKEND:
+                raise ImportError("LadybugDB backend requested but ladybug not available")
+            self._init_ladybug_backend(db_path)
+        else:  # networkx
+            self._init_networkx_backend(db_path)
         
-        print("✅ IntegratedConversationGraph initialized")
+        print(f"✅ IntegratedConversationGraph initialized (backend: {self.backend_type})")
         print(f"   Identity: {self.identity_name}")
         print(f"   Family: {identity_info.get('family', 'N/A')}")
         print(f"   Instance: {identity_info.get('instance', 'N/A')}")
         print(f"   Graph: {self.graph.db_path}")
+    
+    def _init_ladybug_backend(self, db_path: Optional[str]):
+        """Инициализировать LadybugDB backend"""
+        # LadybugDB использует .lbug extension
+        if db_path is None:
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
+            db_path = os.path.join(hermes_home, "conversation_graph.lbug")
+        elif not db_path.endswith('.lbug'):
+            # Конвертируем .json -> .lbug если нужно
+            db_path = db_path.replace('.json', '.lbug')
+        
+        self.graph = LadybugGraphDB(db_path)
+        self.backend_type = "ladybug"
+    
+    def _init_networkx_backend(self, db_path: Optional[str]):
+        """Инициализировать NetworkX backend (fallback)"""
+        if db_path is None:
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
+            db_path = os.path.join(hermes_home, "conversation_graph.json")
+        elif not db_path.endswith('.json'):
+            # Конвертируем .lbug -> .json если нужно
+            db_path = db_path.replace('.lbug', '.json')
+        
+        self.graph = ConversationGraphDB(db_path)
+        self.backend_type = "networkx"
     
     def add_message_with_identity(self,
                                  room_id: str,
@@ -86,7 +134,7 @@ class IntegratedConversationGraph:
     def cross_context_search_with_identity(self,
                                           query: str,
                                           require_same_identity: bool = True,
-                                          exclude_rooms: list[str] = [],
+                                          exclude_rooms: list[str] | None = None,
                                           limit: int = 20) -> list[dict[str, Any]]:
         """
         Поиск по всем контекстам с учётом identity.
@@ -100,6 +148,7 @@ class IntegratedConversationGraph:
         Returns:
             Список найденных сообщений
         """
+        exclude_rooms = exclude_rooms or []
         results = self.graph.cross_context_search(
             query=query,
             exclude_rooms=exclude_rooms,
@@ -139,12 +188,12 @@ class IntegratedConversationGraph:
     def get_identity_summary(self) -> dict[str, Any]:
         """
         Получить сводку по identity и графу.
-        
+
         Returns:
             Сводка identity
         """
         stats = self.graph.get_stats()
-        
+
         return {
             'identity': {
                 'name': self.identity_name,
@@ -155,9 +204,24 @@ class IntegratedConversationGraph:
                 'total_messages': stats['total_messages'],
                 'total_rooms': stats['total_rooms'],
                 'rooms': stats['rooms'],
-                'db_path': stats['db_path']
+                'db_path': stats['db_path'],
+                'backend': self.backend_type
             }
         }
+    
+    def get_fork_branches(self, msg_id: str) -> list[dict[str, Any]]:
+        """
+        Получить все ветки форков от сообщения (только LadybugDB backend).
+
+        Args:
+            msg_id: ID исходного сообщения
+
+        Returns:
+            Список форков
+        """
+        if self.backend_type == "ladybug" and hasattr(self.graph, 'get_fork_branches'):
+            return self.graph.get_fork_branches(msg_id)
+        return []
 
 
 def main():

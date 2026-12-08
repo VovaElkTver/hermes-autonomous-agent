@@ -1,13 +1,18 @@
 """ConversationGraph integration for GatewayRunner.
 
 Adds conversation graph tracking to the gateway inbound pipeline.
-Tracks all messages in a NetworkX graph with identity binding.
+Tracks all messages in a graph with identity binding.
+
+Backends:
+- LadybugDB (primary): LadybugDB storage + vector search + Cypher queries
+- NetworkX (fallback): NetworkX + JSON storage
 """
 
 from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
@@ -16,6 +21,14 @@ if TYPE_CHECKING:
     from gateway.session import SessionSource
 
 logger = logging.getLogger("gateway.run")
+
+# Check LadybugDB availability
+try:
+    from gateway.ladybug_graph_db import LadybugGraphDB
+    LADYBUG_AVAILABLE = True
+except ImportError:
+    LADYBUG_AVAILABLE = False
+    LadybugGraphDB = None
 
 
 class GatewayConversationGraphMixin:
@@ -50,19 +63,23 @@ class GatewayConversationGraphMixin:
         try:
             # Lazy import to avoid circular dependencies
             from gateway.integrated_conversation_graph import IntegratedConversationGraph
-            from pathlib import Path
 
             # Get or create graph instance (singleton per runner)
             if not hasattr(self, "_conversation_graph"):
                 # Use HERMES_HOME from environment
                 hermes_home = os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))
-                graph_path = Path(hermes_home) / "conversation_graph_live.json"
+                # Determine backend: LadybugDB if available, else NetworkX
+                backend = "auto"  # Will use LadybugDB if available
+                graph_path = Path(hermes_home) / "conversation_graph_live.lbug"
+
                 self._conversation_graph = IntegratedConversationGraph(
-                    db_path=str(graph_path)
+                    db_path=str(graph_path),
+                    backend=backend
                 )
                 logger.info(
-                    "ConversationGraph: initialized with %d messages",
-                    self._conversation_graph.graph.get_stats()['total_messages']
+                    "ConversationGraph: initialized with %d messages (backend: %s)",
+                    self._conversation_graph.graph.get_stats()['total_messages'],
+                    self._conversation_graph.backend_type
                 )
 
             # Get session/room ID
