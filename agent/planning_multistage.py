@@ -532,6 +532,15 @@ class MultiStagePlanner:
             if not isinstance(raw, str):
                 # Adapter-contract violation is not the model's format error.
                 raise TypeError(f"run_stage({role}) должен возвращать str")
+            # Persist the raw model monologue (Вл 08.12: GEPA / post-processing material).
+            # Best-effort: a store hiccup here must never break planning, and the record is
+            # written even when a later stage fails or the run parks, so the monologue survives.
+            _save_raw = getattr(self.store, "save_raw", None)
+            if _save_raw is not None:
+                try:
+                    _save_raw(role=role, text=raw, meta={"attempt": attempt})
+                except Exception as exc:  # auxiliary capture, never fatal
+                    logger.warning("planning.%s: raw monologue save failed: %s", role, exc)
             try:
                 result = schema.model_validate_json(_salvage_json(raw))
             except ValidationError as exc:
@@ -694,6 +703,24 @@ class FileArtifactStore:
             idx.write(json.dumps({"id": artifact_id, "kind": kind, "input_refs": input_refs},
                                  ensure_ascii=False) + "\n")
         return artifact_id
+
+    def save_raw(self, *, role: str, text: str, meta: dict | None = None) -> str:
+        """Persist one raw (unparsed) model monologue for a planning stage attempt.
+
+        Append-only JSONL (``raw-monologue.jsonl``) in the run dir, kept separate from the
+        structured-artifact index so post-processing / GEPA can consume it directly as
+        (role, attempt, ts, text) records. Best-effort auxiliary capture: callers wrap it so
+        a store hiccup never breaks planning. Returns the file path.
+        """
+        import os
+        import time as _time
+        path = os.path.join(self.run_dir, "raw-monologue.jsonl")
+        rec = {"role": role, "ts": _time.time(), "text": text}
+        if meta:
+            rec["meta"] = dict(meta)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return path
 
     def mark_reviewed(self, version: int, plan_ref: str, review_ref: str) -> None:
         with open(self.index_path, "a", encoding="utf-8") as idx:
