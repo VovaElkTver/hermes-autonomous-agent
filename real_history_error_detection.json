@@ -1,0 +1,76 @@
+[
+  {
+    "session_id": "20261126_231740_204eb975",
+    "index": 39,
+    "timestamp": "2026-11-28T00:37:32.434908",
+    "pattern": "confusion_loop",
+    "severity": 0.6666666666666666,
+    "message_hint": "User confused multiple times. Your explanations may be unclear or wrong approach.",
+    "recommended_action": "clarify",
+    "current_emotion": {
+      "emotions": {
+        "confusion": 0.5
+      },
+      "dominant": "confusion",
+      "intensity": 0.5,
+      "timestamp": "2026-12-09T00:56:48.905699"
+    },
+    "message_preview": "я вообще не понимаю что он делает"
+  },
+  {
+    "session_id": "20261126_231740_204eb975",
+    "index": 40,
+    "timestamp": "2026-11-28T00:48:19.983476",
+    "pattern": "confusion_loop",
+    "severity": 0.6666666666666666,
+    "message_hint": "User confused multiple times. Your explanations may be unclear or wrong approach.",
+    "recommended_action": "clarify",
+    "current_emotion": {
+      "emotions": {
+        "agreement": 0.5
+      },
+      "dominant": "agreement",
+      "intensity": 0.5,
+      "timestamp": "2026-12-09T00:56:48.905742"
+    },
+    "message_preview": "проверь свою историю сообщений. ты только что меня убеждал, чтоб я тебе подтвердил задание по броузе"
+  },
+  {
+    "session_id": "20261202_181455_5b3d23f8",
+    "index": 47,
+    "timestamp": "2026-12-03T08:27:03.189502",
+    "pattern": "frustration_spike",
+    "severity": 1.0,
+    "message_hint": "User was neutral, now frustrated. Your last action may have been wrong.",
+    "recommended_action": "replan",
+    "current_emotion": {
+      "emotions": {
+        "frustration": 1.0,
+        "agreement": 1.0
+      },
+      "dominant": "frustration",
+      "intensity": 1.0,
+      "timestamp": "2026-12-09T00:56:48.917105"
+    },
+    "message_preview": "если он в памяти, не означает жив.\nон за 8 часов не смог себя поправить!!!\n\n=====\n\nFound it. The lea"
+  },
+  {
+    "session_id": "20261205_185319_bb7953d5",
+    "index": 298,
+    "timestamp": "2026-12-08T23:17:07.515254",
+    "pattern": "frustration_spike",
+    "severity": 1.0,
+    "message_hint": "User was agreement, now frustrated. Your last action may have been wrong.",
+    "recommended_action": "replan",
+    "current_emotion": {
+      "emotions": {
+        "frustration": 1.0,
+        "agreement": 1.0
+      },
+      "dominant": "frustration",
+      "intensity": 1.0,
+      "timestamp": "2026-12-09T00:56:48.954812"
+    },
+    "message_preview": "ты опять не все закрыл?\n\n=====\n\nДокумент сверил — коммит есть, но **документ преувеличивает его сост"
+  }
+]
