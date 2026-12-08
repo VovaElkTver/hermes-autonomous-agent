@@ -4,7 +4,7 @@ Test suite for LadybugGraphDB and integrated ConversationGraph system.
 
 Tests:
 1. LadybugGraphDB basic operations (add, search, fork)
-2. Vector search with array_cosine_similarity
+2. Text-based cross-context search (vector search removed — LadybugDB extensions broken)
 3. NetworkX export for graph algorithms
 4. IntegratedConversationGraph with LadybugDB backend
 5. Fallback to NetworkX when LadybugDB unavailable
@@ -61,7 +61,7 @@ def test_ladybug_basic_operations():
         assert msg1 is not None, "Message 1 not created"
         assert msg2 is not None, "Message 2 not created"
         assert msg3 is not None, "Message 3 not created"
-        print(f"   ✅ Added 3 messages")
+        print("   ✅ Added 3 messages")
         
         # Get room history
         history = db.get_room_history("room_a", limit=10)
@@ -95,41 +95,39 @@ def test_ladybug_basic_operations():
     return True
 
 
-def test_vector_search():
-    """Test vector search with array_cosine_similarity."""
-    print("\n3. Testing vector search...")
-    
+def test_text_search():
+    """Test text-based cross-context search (vector search removed)."""
+    print("\n3. Testing text-based search...")
+
     from gateway.ladybug_graph_db import LadybugGraphDB, LADYBUG_AVAILABLE
-    
+
     if not LADYBUG_AVAILABLE:
         print("   ⚠️  Skipping (LadybugDB not available)")
         return True
-    
+
     with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = os.path.join(tmpdir, "test_vector.lbug")
+        db_path = os.path.join(tmpdir, "test_text.lbug")
         db = LadybugGraphDB(db_path)
-        
+
         # Add messages with different texts
         db.add_message("room1", "user", "machine learning algorithm")
         db.add_message("room1", "assistant", "deep learning neural network")
         db.add_message("room2", "user", "data science pipeline")
-        
-        # Search with vector similarity
-        results = db.cross_context_search("neural network", limit=5, use_vector=True)
-        assert len(results) > 0, "Vector search returned no results"
-        
-        # Check that similarity scores are present
-        assert 'similarity' in results[0], "Similarity score not in results"
-        print(f"   ✅ Vector search returned {len(results)} results with similarity scores")
-        
-        # Text-based search (fallback)
-        results_text = db.cross_context_search("machine", limit=5, use_vector=False)
-        assert len(results_text) > 0, "Text search returned no results"
-        print(f"   ✅ Text search returned {len(results_text)} results")
-        
+
+        # Text search finds matches across contexts
+        results = db.cross_context_search("machine", limit=5)
+        assert len(results) > 0, "Text search returned no results"
+        assert 'similarity' not in results[0], "Similarity score should not be in text-search results"
+        print(f"   ✅ Text search returned {len(results)} results (no similarity scores)")
+
+        # use_vector=True is accepted but ignored (backwards compat)
+        results_compat = db.cross_context_search("neural", limit=5, use_vector=True)
+        assert len(results_compat) > 0, "use_vector=True compat call returned no results"
+        print(f"   ✅ use_vector=True accepted (ignored), {len(results_compat)} results")
+
         db.close()
-    
-    print("   ✅ Vector search passed")
+
+    print("   ✅ Text search passed")
     return True
 
 
@@ -156,7 +154,7 @@ def test_networkx_export():
         # Add messages with relationships
         msg1 = db.add_message("room", "user", "First")
         msg2 = db.add_message("room", "assistant", "Second", parent_id=msg1)
-        msg3 = db.add_message("room", "user", "Third", parent_id=msg2)
+        db.add_message("room", "user", "Third", parent_id=msg2)
         
         # Export to NetworkX
         g = db.export_to_networkx()
@@ -208,7 +206,7 @@ def test_integrated_graph_ladybug():
         )
         
         assert graph.backend_type == "ladybug", f"Expected ladybug backend, got {graph.backend_type}"
-        print(f"   ✅ Initialized with LadybugDB backend")
+        print("   ✅ Initialized with LadybugDB backend")
         
         # Add message with identity
         msg_id = graph.add_message_with_identity(
@@ -219,7 +217,7 @@ def test_integrated_graph_ladybug():
         )
         
         assert msg_id is not None, "Message not added"
-        print(f"   ✅ Message added with identity")
+        print("   ✅ Message added with identity")
         
         # Get identity summary
         summary = graph.get_identity_summary()
@@ -262,7 +260,7 @@ def test_integrated_graph_fallback():
         )
         
         assert graph.backend_type == "networkx", f"Expected networkx backend, got {graph.backend_type}"
-        print(f"   ✅ Initialized with NetworkX backend (fallback)")
+        print("   ✅ Initialized with NetworkX backend (fallback)")
         
         # Add message
         msg_id = graph.add_message_with_identity(
@@ -273,17 +271,17 @@ def test_integrated_graph_fallback():
         )
         
         assert msg_id is not None, "Message not added"
-        print(f"   ✅ Message added")
+        print("   ✅ Message added")
         
         # Get identity summary
         summary = graph.get_identity_summary()
         assert summary['graph']['backend'] == 'networkx', "Backend mismatch"
-        print(f"   ✅ Identity summary shows NetworkX backend")
+        print("   ✅ Identity summary shows NetworkX backend")
         
         # Fork branches should return empty list for NetworkX backend
         branches = graph.get_fork_branches(msg_id)
         assert branches == [], "NetworkX backend should return empty fork branches"
-        print(f"   ✅ Fork branches API (NetworkX fallback): empty list")
+        print("   ✅ Fork branches API (NetworkX fallback): empty list")
     
     print("   ✅ IntegratedConversationGraph (fallback) passed")
     return True
@@ -335,15 +333,15 @@ def test_edge_cases():
         db.add_message("room_c", "user", "hello world")
         
         # Test exclude_rooms
-        results = db.cross_context_search("hello", exclude_rooms=["room_a"], limit=10, use_vector=False)
+        results = db.cross_context_search("hello", exclude_rooms=["room_a"], limit=10)
         rooms = [r['room_id'] for r in results]
         assert "room_a" not in rooms, "exclude_rooms failed"
         print(f"   ✅ exclude_rooms works: {rooms}")
         
         # Test limit
-        results = db.cross_context_search("hello", limit=1, use_vector=False)
+        results = db.cross_context_search("hello", limit=1)
         assert len(results) == 1, f"limit failed: {len(results)}"
-        print(f"   ✅ limit works")
+        print("   ✅ limit works")
         
         # Test get_context_path (chain of messages)
         m1 = db.add_message("chain_room", "user", "first")
@@ -371,7 +369,7 @@ def main():
     tests = [
         test_ladybug_import,
         test_ladybug_basic_operations,
-        test_vector_search,
+        test_text_search,
         test_networkx_export,
         test_integrated_graph_ladybug,
         test_integrated_graph_fallback,

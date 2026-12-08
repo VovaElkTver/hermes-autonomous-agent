@@ -2,19 +2,23 @@
 LadybugGraphDB — Conversation Graph Database на LadybugDB.
 
 Primary storage для графа диалогов:
-- LadybugDB = primary storage (хранение, Cypher queries, векторный поиск)
+- LadybugDB = primary storage (хранение, Cypher queries)
 - NetworkX = для алгоритмов (выгрузка подграфа через get_as_networkx)
 
 Схема:
-- Message node: id, room_id, role, text, timestamp, identity, embedding
+- Message node: id, room_id, role, text, timestamp, identity
 - FOLLOWS rel: Message -> Message
 - FORKED_FROM rel: Message -> Message
 
 Поддержка:
-- Cross-context search с векторным поиском (array_cosine_similarity)
+- Cross-context search (текстовый поиск CONTAINS)
 - History per room (история комнаты)
 - Fork support (создание новых веток)
 - Export to NetworkX для алгоритмов
+
+Примечание: vector search намеренно НЕ используется — LadybugDB extensions
+(INSTALL vector) не работают (IO exception), array_cosine_similarity недоступна.
+Semantic search вынесен в LanceDB-слой (gateway/planning_store.py).
 """
 
 import os
@@ -22,7 +26,7 @@ import sys
 import uuid
 import time
 import logging
-from typing import List, Dict, Optional, Any, Tuple
+from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -46,44 +50,42 @@ except ImportError:
 class LadybugGraphDB:
     """
     Граф диалогов на LadybugDB.
-    
-    LadybugDB как primary storage с векторным поиском.
+
+    LadybugDB как primary storage (чистый граф, без embeddings).
     NetworkX для графовых алгоритмов (через export).
     """
-    
-    def __init__(self, db_path: str | None = None, embedding_dim: int = 384):
+
+    def __init__(self, db_path: str | None = None):
         """
         Инициализация LadybugDB графа.
-        
+
         Args:
             db_path: Путь к .lbug файлу (по умолчанию $HERMES_HOME/conversation_graph.lbug)
-            embedding_dim: Размерность векторов (для future embedding support)
         """
         if not LADYBUG_AVAILABLE:
             raise ImportError("ladybug not installed. Install: pip install ladybug>=0.23.1")
-        
+
         if db_path is None:
-            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes-dev"))
             db_path = os.path.join(hermes_home, "conversation_graph.lbug")
-        
+
         # Создаём директорию если нужно
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        
+
         self.db_path = db_path
-        self.embedding_dim = embedding_dim
-        
+
         # Инициализируем LadybugDB
         self.db = lb.Database(db_path)
         self.conn = lb.Connection(self.db)
-        
+
         # Создаём схему
         self._init_schema()
-        
+
         logger.info(f"✅ LadybugGraphDB initialized: {db_path}")
-    
+
     def _init_schema(self):
         """Инициализация схемы LadybugDB"""
-        # Message node table
+        # Message node table (без embedding — vector extensions LadybugDB не работают)
         self.conn.execute("""
             CREATE NODE TABLE IF NOT EXISTS Message(
                 id STRING PRIMARY KEY,
@@ -91,8 +93,7 @@ class LadybugGraphDB:
                 role STRING,
                 text STRING,
                 timestamp INT64,
-                identity STRING,
-                embedding DOUBLE[384]
+                identity STRING
             )
         """)
         
@@ -110,74 +111,39 @@ class LadybugGraphDB:
             )
         """)
     
-    def _get_embedding(self, text: str) -> List[float]:
-        """
-        Получить embedding для текста.
-        
-        TODO: Интегрировать с реальным embedding model.
-        Пока используем простой хэш-based embedding для testing.
-        
-        Args:
-            text: Текст для embedding
-            
-        Returns:
-            Вектор фиксированной размерности
-        """
-        # Простой placeholder embedding (для testing)
-        # В production: использовать sentence-transformers или другую модель
-        import hashlib
-        hash_obj = hashlib.sha256(text.encode())
-        hash_bytes = hash_obj.digest()
-        
-        # Преобразуем в вектор [0, 1]
-        embedding = [(b / 255.0) for b in hash_bytes[:self.embedding_dim]]
-        
-        # Pad если нужно
-        if len(embedding) < self.embedding_dim:
-            embedding.extend([0.0] * (self.embedding_dim - len(embedding)))
-        
-        return embedding[:self.embedding_dim]
-    
     def add_message(self,
                    room_id: str,
                    role: str,
                    text: str,
                    parent_id: Optional[str] = None,
-                   identity: str = "Hermes-rtx5000",
-                   embedding: Optional[List[float]] = None) -> str:
+                   identity: str = "Hermes-rtx5000") -> str:
         """
         Добавить сообщение в граф.
-        
+
         Args:
             room_id: ID комнаты (контекст)
             role: Роль (user/assistant/system)
             text: Текст сообщения
             parent_id: ID родительского сообщения (для цепочки)
             identity: Имя личности
-            embedding: Предвычисленный embedding (опционально)
-            
+
         Returns:
             ID созданного сообщения
         """
         msg_id = f"msg_{uuid.uuid4().hex[:12]}"
         timestamp = int(time.time())
-        
-        # Генерируем embedding если не предоставлен
-        if embedding is None:
-            embedding = self._get_embedding(text)
-        
+
         # Вставляем Message node
         self.conn.execute(
             "CREATE (:Message {id: $id, room_id: $room_id, role: $role, "
-            "text: $text, timestamp: $timestamp, identity: $identity, embedding: $embedding})",
+            "text: $text, timestamp: $timestamp, identity: $identity})",
             {
                 "id": msg_id,
                 "room_id": room_id,
                 "role": role,
                 "text": text,
                 "timestamp": timestamp,
-                "identity": identity,
-                "embedding": embedding
+                "identity": identity
             }
         )
         
@@ -193,7 +159,7 @@ class LadybugGraphDB:
         logger.info(f"✅ Message added: {msg_id} (room={room_id}, role={role})")
         return msg_id
     
-    def get_room_history(self, room_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_room_history(self, room_id: str, limit: int = 50) -> list[dict[str, Any]]:
         """
         Получить историю комнаты.
         
@@ -228,87 +194,60 @@ class LadybugGraphDB:
                            query: str,
                            exclude_rooms: list[str] | None = None,
                            limit: int = 20,
-                           use_vector: bool = True) -> list[dict[str, Any]]:
+                           use_vector: bool = False) -> list[dict[str, Any]]:
         """
         Поиск по всем контекстам (cross-context recall).
-        
+
+        Только текстовый поиск (CONTAINS). Vector search удалён: LadybugDB
+        extensions не работают (INSTALL vector → IO exception),
+        array_cosine_similarity недоступна. Параметр use_vector оставлен
+        для совместимости вызывающего кода и игнорируется.
+
         Args:
             query: Поисковый запрос
             exclude_rooms: Исключить эти комнаты
             limit: Максимум результатов
-            use_vector: Использовать векторный поиск (если доступен)
-        
+            use_vector: (deprecated, игнорируется)
+
         Returns:
             Список релевантных сообщений
         """
+        if use_vector:
+            logger.debug("cross_context_search(use_vector=True): vector search is not "
+                         "supported in LadybugGraphDB; using text search")
+
         if exclude_rooms is None:
             exclude_rooms = []
-        # Если векторный поиск включён и embedding доступен
-        if use_vector:
-            query_embedding = self._get_embedding(query)
-            
-            # Build exclusion clause
-            exclusion = ""
-            if exclude_rooms:
-                exclusion = "AND NOT m.room_id IN $exclude_rooms"
-            
-            result = self.conn.execute(
-                f"MATCH (m:Message) "
-                f"WHERE m.embedding IS NOT NULL {exclusion} "
-                f"RETURN m.id AS id, m.room_id AS room_id, m.role AS role, "
-                f"m.text AS text, m.timestamp AS timestamp, m.identity AS identity, "
-                f"array_cosine_similarity(m.embedding, $query_embedding) AS similarity "
-                f"ORDER BY similarity DESC LIMIT $limit",
-                {
-                    "query_embedding": query_embedding,
-                    "exclude_rooms": exclude_rooms if exclude_rooms else [],
-                    "limit": limit
-                }
-            )
-            
-            results = []
-            for row in result:
-                results.append({
-                    'id': row[0],
-                    'room_id': row[1],
-                    'role': row[2],
-                    'text': row[3],
-                    'timestamp': row[4],
-                    'identity': row[5],
-                    'similarity': row[6]
-                })
-            
-            return results
-        else:
-            # Fallback: text-based search
-            exclusion = ""
-            params = {"query": query, "limit": limit}
-            
-            if exclude_rooms:
-                exclusion = "AND NOT m.room_id IN $exclude_rooms"
-                params["exclude_rooms"] = exclude_rooms
-            
-            result = self.conn.execute(
-                f"MATCH (m:Message) "
-                f"WHERE m.text CONTAINS $query {exclusion} "
-                f"RETURN m.id AS id, m.room_id AS room_id, m.role AS role, "
-                f"m.text AS text, m.timestamp AS timestamp, m.identity AS identity "
-                f"ORDER BY m.timestamp DESC LIMIT $limit",
-                params
-            )
-            
-            results = []
-            for row in result:
-                results.append({
-                    'id': row[0],
-                    'room_id': row[1],
-                    'role': row[2],
-                    'text': row[3],
-                    'timestamp': row[4],
-                    'identity': row[5]
-                })
-            
-            return results
+
+        # Text-based search
+        exclusion = ""
+        params = {"query": query, "limit": limit}
+
+        if exclude_rooms:
+            exclusion = "AND NOT m.room_id IN $exclude_rooms"
+            params["exclude_rooms"] = exclude_rooms
+
+        result = self.conn.execute(
+            f"MATCH (m:Message) "
+            f"WHERE m.text CONTAINS $query {exclusion} "
+            f"RETURN m.id AS id, m.room_id AS room_id, m.role AS role, "
+            f"m.text AS text, m.timestamp AS timestamp, m.identity AS identity "
+            f"ORDER BY m.timestamp DESC LIMIT $limit",
+            params
+        )
+
+        results = []
+        for row in result:
+            results.append({
+                'id': row[0],
+                'room_id': row[1],
+                'role': row[2],
+                'text': row[3],
+                'timestamp': row[4],
+                'identity': row[5]
+            })
+
+        return results
     
     def fork_context(self, from_msg_id: str, new_room_id: str) -> str:
         """
@@ -323,17 +262,16 @@ class LadybugGraphDB:
         """
         fork_id = f"fork_{new_room_id}_{uuid.uuid4().hex[:8]}"
         timestamp = int(time.time())
-        
+
         # Создаём узел форка
         self.conn.execute(
             "CREATE (:Message {id: $fork_id, room_id: $new_room_id, role: 'system', "
-            "text: $text, timestamp: $timestamp, identity: 'Hermes-rtx5000', embedding: $embedding})",
+            "text: $text, timestamp: $timestamp, identity: 'Hermes-rtx5000'})",
             {
                 "fork_id": fork_id,
                 "new_room_id": new_room_id,
                 "text": f"Forked context from {from_msg_id}",
-                "timestamp": timestamp,
-                "embedding": self._get_embedding(f"Fork from {from_msg_id}")
+                "timestamp": timestamp
             }
         )
         
@@ -348,7 +286,7 @@ class LadybugGraphDB:
         logger.info(f"✅ Context forked: {fork_id} (from={from_msg_id}, new_room={new_room_id})")
         return fork_id
     
-    def get_fork_branches(self, msg_id: str) -> List[Dict[str, Any]]:
+    def get_fork_branches(self, msg_id: str) -> list[dict[str, Any]]:
         """
         Получить все ветки форков от сообщения.
         
@@ -374,7 +312,7 @@ class LadybugGraphDB:
         
         return branches
     
-    def get_context_path(self, msg_id: str) -> List[Dict[str, Any]]:
+    def get_context_path(self, msg_id: str) -> list[dict[str, Any]]:
         """
         Получить путь от корня до сообщения (самый длинный путь).
 
@@ -418,7 +356,7 @@ class LadybugGraphDB:
 
         return path
     
-    def get_all_rooms(self) -> List[str]:
+    def get_all_rooms(self) -> list[str]:
         """Получить список всех комнат"""
         result = self.conn.execute(
             "MATCH (m:Message) RETURN DISTINCT m.room_id AS room_id ORDER BY room_id"
@@ -426,13 +364,13 @@ class LadybugGraphDB:
         
         return [row[0] for row in result if row[0]]
     
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """Получить статистику графа"""
         rooms = self.get_all_rooms()
         
         # Count messages
         result = self.conn.execute("MATCH (m:Message) RETURN count(m)")
-        total_messages = list(result)[0][0]
+        total_messages = next(iter(result))[0]
         
         return {
             'total_messages': total_messages,
@@ -485,7 +423,7 @@ def main():
     print("1. Adding messages:")
     msg1 = db.add_message("debug_room", "user", "Привет! Как дела?")
     msg2 = db.add_message("debug_room", "assistant", "Отлично! А у тебя?", parent_id=msg1)
-    msg3 = db.add_message("work_room", "user", "Нужно сделать отчёт")
+    db.add_message("work_room", "user", "Нужно сделать отчёт")
     print()
     
     # Получаем историю комнаты
@@ -504,7 +442,7 @@ def main():
     
     # Fork context
     print("4. Forking context:")
-    fork_id = db.fork_context(msg2, "new_branch_room")
+    db.fork_context(msg2, "new_branch_room")
     print()
     
     # Get fork branches
