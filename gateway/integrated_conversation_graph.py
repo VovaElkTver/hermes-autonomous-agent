@@ -23,10 +23,13 @@ if project_path not in sys.path:
 from gateway.global_identity import get_identity_info
 from gateway.conversation_graph_db import ConversationGraphDB
 
-# LadybugDB backend (primary)
+# LadybugDB backend (primary). Detection reflects the ladybug PACKAGE
+# availability (the wrapper module imports cleanly even without it and keeps
+# its own LADYBUG_AVAILABLE=False), so backend="auto" falls back to NetworkX
+# instead of crashing when the extra is not installed.
 try:
-    from gateway.ladybug_graph_db import LadybugGraphDB
-    LADYBUG_BACKEND = True
+    from gateway.ladybug_graph_db import LadybugGraphDB, LADYBUG_AVAILABLE as _LB_PKG_AVAILABLE
+    LADYBUG_BACKEND = bool(_LB_PKG_AVAILABLE)
 except ImportError:
     LADYBUG_BACKEND = False
     LadybugGraphDB = None
