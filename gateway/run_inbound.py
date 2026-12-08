@@ -756,6 +756,13 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
     ) -> None:
         """Interrupt path: redirect text-only corrections when supported, else ``agent.interrupt()``."""
         from gateway.run import _build_media_placeholder
+        
+        # Guard: running_agent may be None if session state is stale
+        if running_agent is None:
+            logger.warning("PRIORITY interrupt skipped: running_agent is None for session %s", _quick_key)
+            self._queue_or_replace_pending_event(_quick_key, event)
+            return
+        
         # Text-only corrections redirect the live turn (preserving displayed context) when the
         # runtime supports it; media/voice and older runtimes use the interrupt path below.
         _can_redirect = getattr(running_agent, "_supports_active_turn_redirect", False) is True
