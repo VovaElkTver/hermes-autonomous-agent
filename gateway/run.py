@@ -2183,8 +2183,7 @@ from gateway.run_turn import GatewayTurnMixin, is_context_overflow_failure_resul
 from gateway.run_shutdown import GatewayShutdownMixin, _resolve_gateway_exit_verdict
 from gateway.run_busy import GatewayBusySessionMixin
 from gateway.run_config_loaders import GatewayConfigLoadersMixin
-# Phase 4i: Emotional system integration
-from gateway.emotional_integration import init_emotional_system
+# Phase 4i: Emotional system integration — T6: emotional_integration.py удалён (мёртвый груз)
 from gateway.phase4_integration import init_phase4_system
 from gateway.run_conversation_graph import GatewayConversationGraphMixin
 from gateway.run_startup import GatewayStartupMixin, _own_policy_envs
@@ -3448,19 +3447,35 @@ class GatewayRunner(
         self._init_session_db()
         self._init_registries_and_clocks()
 
-        # Initialize emotional system integration (Phase 4i)
-        # Canonical location: $HERMES_HOME/cache/emotional_context.db (matches
-        # phase4_integration.py and layer_separation.py — single DB for both usages).
-        _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
-        _emotion_cache_dir = os.path.join(_hermes_home, "cache")
-        os.makedirs(_emotion_cache_dir, exist_ok=True)
-        emotional_db_path = os.path.join(_emotion_cache_dir, "emotional_context.db")
-        init_emotional_system(emotional_db_path)
-        logger.info("Emotional system initialized")
+        # Phase-4 emotional system: OFF by default, gated by config/env (T1).
+        # Env override: HERMES_EMOTIONAL_SYSTEM_ENABLED (truthy: "1","true","yes","on").
+        # Config: emotional_system.enabled (default: False). Fail-safe: any error → OFF.
+        # See gateway/emotional_gate.py for the gate logic.
+        # T6: init_emotional_system удалён (мёртвый груз) — init_phase4_system делает всё сам.
+        from gateway.emotional_gate import is_emotional_system_enabled
+        if is_emotional_system_enabled():
+            # Ensure cache dir exists (phase4_integration.py and layer_separation.py use $HERMES_HOME/cache/).
+            _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+            _emotion_cache_dir = os.path.join(_hermes_home, "cache")
+            os.makedirs(_emotion_cache_dir, exist_ok=True)
+            logger.info("Emotional system enabled (gated ON), phase4 init below")
+        else:
+            logger.info("Emotional system disabled (gated OFF by default)")
 
         # Phase 4: Initialize all subsystems (selection, lifecycle, layers, two-process)
-        init_phase4_system()
-        logger.info("Phase 4 system initialized (selection, lifecycle, layers, two-process)")
+        if is_emotional_system_enabled():
+            try:
+                init_phase4_system()
+                logger.info("Phase 4 system initialized (gated ON)")
+                # T5: Enforce retention on phase-4 sqlite databases (cap growth)
+                from gateway.phase4_retention import enforce_all_phase4_retention
+                deleted = enforce_all_phase4_retention()
+                if any(deleted.values()):
+                    logger.info(f"Phase-4 retention enforced: {deleted}")
+            except Exception as e:
+                logger.error(f"Failed to initialize Phase 4 system (gated ON but init failed): {e}", exc_info=True)
+        else:
+            logger.info("Phase 4 system disabled (gated OFF by default)")
 
     def _open_session_db_for_active_scope(self, raise_on_error: bool = False) -> Any:
         """AsyncSessionDB for the active profile scope, resolved per access (not in ``__init__``) since

@@ -8,7 +8,11 @@ Tests three dimensions:
 """
 
 import sys
-sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
+from pathlib import Path
+
+# T7: tree-relative path (образец: test_phase4_integration.py:17)
+_repo_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_repo_root))
 
 from gateway.phase4_integration import init_phase4_system, process_message
 from gateway.selection_strategies import init_selection_system, select_skill

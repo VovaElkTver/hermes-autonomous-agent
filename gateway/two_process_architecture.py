@@ -12,6 +12,7 @@ Date: 2026-12-08
 import os
 import sqlite3
 import json
+from collections import deque
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from pathlib import Path
@@ -30,28 +31,34 @@ class FastEmotionDetector:
     - 'creative' role: more expressive language
     """
     
-    # Emotion patterns (Russian + English)
+    # Emotion patterns (Russian + English) — T4: word-boundary regex вместо substring
+    # Токены-исключения: «когда», «токен», «invoke», «пока», «окно» (Technical false-positives)
     EMOTION_PATTERNS = {
         'frustration': [
-            'снова', 'опять', 'не работает', 'очередной', 'чертова',
-            'again', 'still', 'not working', 'another', 'yet another'
+            r'\bснова\b', r'\bопять\b', r'\bне работает\b', r'\bочередной\b', r'\bчертова\b',
+            r'\bagain\b', r'\bstill\b', r'\bnot working\b', r'\banother\b', r'\byet another\b'
         ],
         'agreement': [
-            'да', 'согласен', 'ок', 'хорошо', 'понятно',
-            'yes', 'agree', 'ok', 'good', 'understood'
+            r'\bда\b', r'\bсогласен\b', r'\bок\b', r'\bхорошо\b', r'\bпонятно\b',
+            r'\byes\b', r'\bagree\b', r'\bok\b', r'\bgood\b', r'\bunderstood\b'
         ],
         'doubt': [
-            'не уверен', 'сомневаюсь', 'может быть', 'кажется',
-            'not sure', 'doubt', 'maybe', 'seems', 'unclear'
+            r'\bне уверен\b', r'\bсомневаюсь\b', r'\bможет быть\b', r'\bкажется\b',
+            r'\bnot sure\b', r'\bdoubt\b', r'\bmaybe\b', r'\bseems\b', r'\bunclear\b'
         ],
         'satisfaction': [
-            'отлично', 'супер', 'прекрасно', 'молодец', 'спасибо',
-            'excellent', 'super', 'great', 'wonderful', 'thanks'
+            r'\bотлично\b', r'\bсупер\b', r'\bпрекрасно\b', r'\bмолодец\b', r'\bспасибо\b',
+            r'\bexcellent\b', r'\bsuper\b', r'\bgreat\b', r'\bwonderful\b', r'\bthanks\b'
         ],
         'confusion': [
-            'не понимаю', 'запутался', 'неясно', 'что?',
-            'confused', 'unclear', 'what?', 'huh'
+            r'\bне понимаю\b', r'\bзапутался\b', r'\bнеясно\b', r'\bчто\?\b',
+            r'\bconfused\b', r'\bunclear\b', r'\bwhat\?\b', r'\bhuh\b'
         ]
+    }
+    
+    # T4: список исключений технических токенов (substring false-positives)
+    TECHNICAL_EXCLUSIONS = {
+        'когда', 'токен', 'invoke', 'пока', 'окно', 'try', 'again', 'still'
     }
     
     def detect(self, message: str) -> dict[str, Any]:
@@ -64,11 +71,28 @@ class FastEmotionDetector:
         Returns:
             Dict with emotions, dominant emotion, intensity, timestamp
         """
+        import re
         message_lower = message.lower()
+        
+        # T4: фильтруем технические токены до проверки паттернов
+        # (защита от «когда»→да, «токен»→ок, «invoke»→ок)
+        if any(token in message_lower for token in self.TECHNICAL_EXCLUSIONS):
+            # Если сообщение содержит технический токен — не анализируем эмоции
+            return {
+                'emotions': {'neutral': 1.0},
+                'dominant': 'neutral',
+                'intensity': 1.0,
+                'timestamp': None,
+                'detection_time': 0.0
+            }
         
         emotions = {}
         for emotion, patterns in self.EMOTION_PATTERNS.items():
-            count = sum(1 for pattern in patterns if pattern in message_lower)
+            count = 0
+            for pattern in patterns:
+                # T4: regex word-boundary вместо substring
+                if re.search(pattern, message_lower):
+                    count += 1
             if count > 0:
                 emotions[emotion] = min(count / 2.0, 1.0)
         
@@ -497,7 +521,7 @@ class TwoProcessArchitecture:
         """
         self.fast_detector = FastEmotionDetector()
         self.reflective_analyzer = ReflectiveEmotionAnalyzer(reflections_db)
-        self._session_messages = {}  # session_id -> list of messages
+        self._session_messages = {}  # session_id -> deque(maxlen=100) (T5: capped)
     
     def process_message_realtime(
         self, 
@@ -525,9 +549,9 @@ class TwoProcessArchitecture:
             agent_context=agent_context
         )
         
-        # Store for later reflective analysis
+        # Store for later reflective analysis (T5: capped deque)
         if session_id not in self._session_messages:
-            self._session_messages[session_id] = []
+            self._session_messages[session_id] = deque(maxlen=100)
         
         self._session_messages[session_id].append({
             'timestamp': emotion['timestamp'],

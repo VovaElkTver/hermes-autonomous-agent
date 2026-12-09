@@ -22,7 +22,7 @@ Semantic search по planning artifacts — в LanceDB-слое (gateway/plannin
 import os
 import time
 import logging
-from typing import Optional, Any
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +298,7 @@ class PlanningGraph:
         )
         return [row[0] for row in result]
 
-    def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+    def get_task(self, task_id: str) -> Optional[dict[str, Any]]:
         """Получить Task node по id."""
         result = self.conn.execute(
             "MATCH (t:Task {id: $id}) "

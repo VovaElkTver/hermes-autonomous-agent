@@ -23,7 +23,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from hermes_constants import get_hermes_home
 from gateway.status import (
@@ -167,7 +167,7 @@ def _iter_markers() -> list[tuple[str, dict[str, Any]]]:
         entries = sorted(_markers_dir().glob("*.json"))
     except OSError:
         return []
-    out: List[tuple[str, dict[str, Any]]] = []
+    out: list[tuple[str, dict[str, Any]]] = []
     for path in entries:
         try:
             raw = path.read_text(encoding="utf-8-sig").strip()

@@ -228,62 +228,37 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             return prepared
         history, message_text = prepared.history, prepared.message_text
 
-        # Phase 4: Emotional analysis + identity-aware skill selection
-        try:
-            from gateway.phase4_integration import process_message as phase4_process
-            _identity_ctx = getattr(source, 'identity_context', None) or {}
-            phase4_result = phase4_process(
-                session_id=session_key,
-                message=message_text,
-                agent_context=_identity_ctx
-            )
-            # Store emotional context for downstream use (tone adjustment, skill selection)
-            if not hasattr(self, '_phase4_context'):
-                self._phase4_context = {}
-            self._phase4_context[session_key] = phase4_result
-            logger.debug(f"Phase 4 processed: emotion={phase4_result.get('emotion', {}).get('dominant', 'neutral')}")
-            
-            # Apply tone adjustment to context_prompt
-            tone_adjustment = phase4_result.get('tone_adjustment', {})
-            emotion_info = phase4_result.get('emotion', {})
-            if tone_adjustment and emotion_info.get('dominant') != 'neutral':
-                tone_hint = f"\n\n[Emotional context: user shows {emotion_info['dominant']} ({emotion_info.get('intensity', 0.0):.1f}), respond with {tone_adjustment.get('tone', 'standard')} tone, {tone_adjustment.get('verbosity', 'standard')} verbosity]"
-                prepared.context_prompt = (prepared.context_prompt or "") + tone_hint
-            
-            # Emotional error detection: check for wrong-turn patterns
-            from gateway.emotional_error_detector import EmotionalErrorDetector, integrate_with_controller
-            if not hasattr(self, '_emotional_error_detector'):
-                self._emotional_error_detector = EmotionalErrorDetector()
-            
-            # Record current emotion for trajectory tracking
-            # (automatically skips system messages like compaction notices)
-            recorded = self._emotional_error_detector.record_emotion(
-                session_id=session_key,
-                emotion=emotion_info,
-                message_preview=message_text[:100]
-            )
-            
-            if not recorded:
-                logger.debug(f"Skipping emotional analysis for system message: {message_text[:50]}...")
-                error_signal = None  # No error check for system messages
-            else:
-                # Check for error patterns (only for real user messages)
-                error_signal = self._emotional_error_detector.check_for_error(
+        # Phase 4: Emotional analysis + identity-aware skill selection (gated, T1).
+        # OFF by default: no init → no route → no tone-hints, no sqlite writes, no error-detector.
+        from gateway.emotional_gate import is_emotional_system_enabled
+        if is_emotional_system_enabled():
+            try:
+                from gateway.phase4_integration import process_message as phase4_process
+                _identity_ctx = getattr(source, 'identity_context', None) or {}
+                phase4_result = phase4_process(
                     session_id=session_key,
-                    current_emotion=emotion_info
+                    message=message_text,
+                    agent_context=_identity_ctx
                 )
-            
-            if error_signal:
-                logger.warning(f"Emotional error detected: {error_signal.pattern} (severity={error_signal.severity:.1f})")
-                
-                # Add error hint to context for agent
-                error_hint = f"\n\n[⚠️ EMOTIONAL ERROR DETECTED: {error_signal.message_hint}] Recommend action: {error_signal.recommended_action}"
-                prepared.context_prompt = (prepared.context_prompt or "") + error_hint
-                
-        except Exception as e:
-            logger.warning(f"Phase 4 processing failed (non-blocking): {e}")
-            self._phase4_context = getattr(self, '_phase4_context', {})
-            self._phase4_context[session_key] = {}
+                # Store emotional context for downstream use (tone adjustment, skill selection)
+                if not hasattr(self, '_phase4_context'):
+                    self._phase4_context = {}
+                self._phase4_context[session_key] = phase4_result
+                logger.debug(f"Phase 4 processed: emotion={phase4_result.get('emotion', {}).get('dominant', 'neutral')}")
+
+                # Apply tone adjustment to context_prompt
+                tone_adjustment = phase4_result.get('tone_adjustment', {})
+                emotion_info = phase4_result.get('emotion', {})
+                if tone_adjustment and emotion_info.get('dominant') != 'neutral':
+                    tone_hint = f"\n\n[Emotional context: user shows {emotion_info['dominant']} ({emotion_info.get('intensity', 0.0):.1f}), respond with {tone_adjustment.get('tone', 'standard')} tone, {tone_adjustment.get('verbosity', 'standard')} verbosity]"
+                    prepared.context_prompt = (prepared.context_prompt or "") + tone_hint
+                # T3: emotional_error_detector удалён (мёртвый груз, не использовался кроме run_turn.py)
+
+            except Exception as e:
+                logger.warning(f"Phase 4 processing failed (non-blocking): {e}")
+                self._phase4_context = getattr(self, '_phase4_context', {})
+                self._phase4_context[session_key] = {}
+        # else: gated OFF → skip entire Phase-4 route (no analysis, no hints, no writes)
 
         try:
             hook_ctx = {

@@ -14,8 +14,11 @@ import time
 
 import numpy as np
 import pytest
+from pathlib import Path
 
-sys.path.insert(0, "/home/qwen/hermes-autonomous-agent")
+# T7: tree-relative path (образец: test_phase4_integration.py:17)
+_repo_root = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(_repo_root))
 
 from gateway import dialogue_watcher as dw
 

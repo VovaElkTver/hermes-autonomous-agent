@@ -15,39 +15,30 @@ Date: 2026-12-08
 
 import os
 import logging
-from typing import Dict, List, Optional, Any
-from pathlib import Path
+from typing import Optional, Any
 
 from gateway.selection_strategies import (
-    SelectionStrategies,
     init_selection_system,
     select_skill,
     get_selection_statistics
 )
 
 from gateway.lifecycle_manager import (
-    LifecycleManager,
     init_lifecycle_system,
-    log_selection_and_check,
     check_synthesis_needed,
     get_lifecycle_statistics
 )
 
 from gateway.layer_separation import (
-    SeparatedLayerIntegration,
     init_layer_separation,
     log_selection_with_layers,
     get_layer_session_summary
 )
 
 from gateway.two_process_architecture import (
-    TwoProcessArchitecture,
-    FastEmotionDetector,
-    ReflectiveEmotionAnalyzer,
     init_two_process_system,
     process_message_with_two_process,
-    analyze_session_with_two_process,
-    get_session_reflection_from_two_process
+    analyze_session_with_two_process
 )
 
 logger = logging.getLogger(__name__)
