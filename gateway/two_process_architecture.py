@@ -9,6 +9,7 @@ Version: 1.0
 Date: 2026-12-08
 """
 
+import os
 import sqlite3
 import json
 from datetime import datetime
