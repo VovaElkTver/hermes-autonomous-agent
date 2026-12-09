@@ -15,7 +15,7 @@ Usage:
 
 import sys
 import os
-sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from gateway.selection_strategies import SelectionStrategies, init_selection_system, select_skill
 from gateway.lifecycle_manager import LifecycleManager, init_lifecycle_system, check_synthesis_needed

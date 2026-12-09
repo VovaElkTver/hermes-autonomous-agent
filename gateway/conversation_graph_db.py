@@ -15,16 +15,10 @@ Conversation Graph Database — дерево диалогов на NetworkX.
 """
 
 import os
-import sys
 import uuid
 import time
 import json
 from typing import List, Dict, Optional, Any
-
-# Добавляем ~/.local в path для networkx
-local_path = os.path.expanduser("~/.local/lib/python3.11/site-packages")
-if local_path not in sys.path:
-    sys.path.insert(0, local_path)
 
 import networkx as nx
 
@@ -42,7 +36,7 @@ class ConversationGraphDB:
     - identity: имя личности (Hermes-rtx5000)
     """
     
-    def __init__(self, db_path: str = None):
+    def __init__(self, db_path: str | None = None):
         """
         Инициализация графа.
         
@@ -170,7 +164,7 @@ class ConversationGraphDB:
     
     def cross_context_search(self, 
                              query: str, 
-                             exclude_rooms: list[str] = [],
+                             exclude_rooms: list[str] | None = None,
                              limit: int = 20) -> list[dict[str, Any]]:
         """
         Поиск по всем контекстам (cross-context recall).
@@ -183,6 +177,8 @@ class ConversationGraphDB:
         Returns:
             Список найденных сообщений
         """
+        if exclude_rooms is None:
+            exclude_rooms = []
         results = []
         query_lower = query.lower()
         
@@ -222,7 +218,7 @@ class ConversationGraphDB:
         timestamp = int(time.time())
         
         # Получаем текст родительского сообщения
-        parent_data = self.graph.nodes[from_msg_id] if from_msg_id in self.graph else {}
+        self.graph.nodes[from_msg_id] if from_msg_id in self.graph else {}
         
         # Создаём узел форка
         self.graph.add_node(fork_id,
@@ -318,7 +314,7 @@ def main():
     print("1. Adding messages:")
     msg1 = db.add_message("debug_room", "user", "Привет! Как дела?")
     msg2 = db.add_message("debug_room", "assistant", "Отлично! А у тебя?", parent_id=msg1)
-    msg3 = db.add_message("work_room", "user", "Нужно сделать отчёт")
+    db.add_message("work_room", "user", "Нужно сделать отчёт")
     print()
     
     # Получаем историю комнаты
@@ -337,7 +333,7 @@ def main():
     
     # Fork context
     print("4. Forking context:")
-    fork_id = db.fork_context(msg2, "new_branch_room")
+    db.fork_context(msg2, "new_branch_room")
     print()
     
     # Статистика
