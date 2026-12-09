@@ -2183,6 +2183,9 @@ from gateway.run_turn import GatewayTurnMixin, is_context_overflow_failure_resul
 from gateway.run_shutdown import GatewayShutdownMixin, _resolve_gateway_exit_verdict
 from gateway.run_busy import GatewayBusySessionMixin
 from gateway.run_config_loaders import GatewayConfigLoadersMixin
+# Phase 4i: Emotional system integration
+from gateway.emotional_integration import init_emotional_system
+from gateway.phase4_integration import init_phase4_system
 from gateway.run_conversation_graph import GatewayConversationGraphMixin
 from gateway.run_startup import GatewayStartupMixin, _own_policy_envs
 from gateway.run_watchers import GatewaySessionWatchersMixin
@@ -3444,6 +3447,20 @@ class GatewayRunner(
         self._init_runtime_caches()
         self._init_session_db()
         self._init_registries_and_clocks()
+
+        # Initialize emotional system integration (Phase 4i)
+        # Canonical location: $HERMES_HOME/cache/emotional_context.db (matches
+        # phase4_integration.py and layer_separation.py — single DB for both usages.
+        _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+        _emotion_cache_dir = os.path.join(_hermes_home, "cache")
+        os.makedirs(_emotion_cache_dir, exist_ok=True)
+        emotional_db_path = os.path.join(_emotion_cache_dir, "emotional_context.db")
+        init_emotional_system(emotional_db_path)
+        logger.info("Emotional system initialized")
+
+        # Phase 4: Initialize all subsystems (selection, lifecycle, layers, two-process)
+        init_phase4_system()
+        logger.info("Phase 4 system initialized (selection, lifecycle, layers, two-process)")
 
     def _open_session_db_for_active_scope(self, raise_on_error: bool = False) -> Any:
         """AsyncSessionDB for the active profile scope, resolved per access (not in ``__init__``) since
