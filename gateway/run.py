@@ -3450,7 +3450,7 @@ class GatewayRunner(
         self._init_registries_and_clocks()
         
         # Initialize emotional system integration (Phase 4i)
-        emotional_db_path = os.path.expanduser("~/.hermes-dev/emotional_context.db")
+        emotional_db_path = os.path.join(os.getcwd(), "emotional_context.db")
         init_emotional_system(emotional_db_path)
         logger.info("Emotional system initialized")
 
