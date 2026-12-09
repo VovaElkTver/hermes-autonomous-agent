@@ -161,6 +161,8 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         self._flood_strikes = 0
         self._current_edit_interval = self.cfg.edit_interval  # adaptive backoff
         self._delivered_commentary_texts: list[str] = []
+        self._commentary_buffer: list[str] = []  # Buffer for batching commentary messages
+        self._commentary_buffer_time: float = 0.0  # Last buffer flush time
         self._delivered_segment_texts: list[str] = []  # finalized text per past segment
         self._last_segment_delivery: Optional[tuple[str, Optional[float], str, set[str]]] = None
         self._superseded_reply_ids: set[str] = set()
@@ -965,12 +967,35 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         return stream_draft or self._use_native_streaming
 
     async def _deliver_commentary(self, commentary_text: str) -> None:
-        """Post commentary as its own message.  Cumulative transports keep the stream going —
-        resetting _accumulated would break the append-only invariant / lose text."""
+        """Buffer commentary and batch send. Accumulates messages and flushes every 2 seconds
+        or when buffer reaches 3 items, whichever comes first."""
+        self._commentary_buffer.append(commentary_text)
+        current_time = time.monotonic()
+        
+        # Flush if: 3+ items buffered OR 2+ seconds since last flush
+        should_flush = (
+            len(self._commentary_buffer) >= 3 or
+            (current_time - self._commentary_buffer_time) >= 2.0
+        )
+        
+        if should_flush:
+            await self._flush_commentary_buffer()
+    
+    async def _flush_commentary_buffer(self) -> None:
+        """Flush buffered commentary as a single message."""
+        if not self._commentary_buffer:
+            return
+        
+        # Join buffered messages with separator
+        batched_text = "\n\n".join(self._commentary_buffer)
+        self._commentary_buffer.clear()
+        self._commentary_buffer_time = time.monotonic()
+        
+        # Send as single message
         cumulative = self._cumulative_transport()
         if not cumulative:
             self._reset_segment_state()
-        await self._send_commentary(commentary_text)
+        await self._send_commentary(batched_text)
         self._last_edit_time = time.monotonic()
         if not cumulative:
             self._reset_segment_state()
