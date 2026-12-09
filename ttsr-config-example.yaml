@@ -26,8 +26,7 @@ ttsr:
     - name: dangerous_rm
       condition: "rm\\s+-rf\\s+/"
       interrupt_mode: tool-only   # Block tool calls only
-      sources: [tool]
-      globs: [terminal]
+      sources: ["tool:terminal"]   # Tool-specific rule (was: sources: [tool] + globs: [terminal])
       context_mode: discard
       repeat_mode: always
     
