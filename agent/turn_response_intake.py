@@ -63,6 +63,19 @@ def _coerce_content_text(raw: Any) -> str:
     return str(raw)
 
 
+def _fire_shadow_advisors(agent: Any, messages: list[dict[str, Any]]) -> None:
+    """B1 passive advisor: fan out the shadow preset's references over the transcript
+    after the main model responded. Notes land in the aside queue, delivered at the
+    NEXT turn's request assembly — never this turn's context. Disabled by default;
+    a failing dispatch is logged and swallowed (the advisors are a side channel)."""
+    try:
+        from agent.moa_shadow import run_shadow_advisors
+
+        run_shadow_advisors(agent, messages)
+    except Exception:
+        pass
+
+
 def _fire_post_api_request_hook(
     agent: Any, response: Any, assistant_message: Any, finish_reason: Any, *, api_messages: Any,
     api_call_count: Any, api_duration: Any, api_start_time: Any, api_request_id: Any,
@@ -190,6 +203,7 @@ def normalize_model_response(
         api_call_count=api_call_count, api_duration=api_duration, api_start_time=api_start_time,
         api_request_id=api_request_id, effective_task_id=effective_task_id, turn_id=turn_id,
     )
+    _fire_shadow_advisors(agent, messages)
     from hermes_cli.observability.shared_metrics_harness import record_reply_content
     record_reply_content(agent, response, assistant_message)
 

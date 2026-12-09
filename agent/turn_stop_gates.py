@@ -129,6 +129,19 @@ def apply_stop_gates(
     holds. Hook lookups are imported lazily from their origin modules (tests patch them
     there)."""
 
+    # B1 PASSIVE ADVISOR: at the turn's stop point, detach any still-running shadow
+    # fan-out. Its notes land in the aside queue and are delivered at the NEXT turn's
+    # request assembly (turn_request_assembly drains the queue). The current turn's
+    # answer and cached prefix are untouched.
+    try:
+        from agent.moa_shadow import detach_inflight_fanout
+
+        _session_id = str(getattr(agent, "session_id", "") or "")
+        if _session_id:
+            detach_inflight_fanout(_session_id)
+    except Exception:
+        pass  # a failing detach must never break the stop path
+
     def _continue(nudge: str, flag: str) -> StopGateVerdict:
         """Append the synthetic nudge row and hand the turn back to the loop."""
         append_message(messages, {"role": "user", "content": nudge, flag: True})

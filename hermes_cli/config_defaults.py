@@ -1526,6 +1526,13 @@ DEFAULT_CONFIG = {
         # records); the aggregator still sees raw advisor text. "full"    — additionally redact the advisor
         # text injected into the aggregator prompt (issue #59959).
         "privacy_filter": "",
+        # Passive per-turn advisor (B1): with enabled, the preset's reference models
+        # run after each main-model response, read the transcript, and their notes go
+        # to a session-scoped aside queue delivered at the NEXT turn's request
+        # assembly — the current answer and its cached prefix are never touched.
+        # "preset" names which preset's reference_models to shadow (default: the
+        # default preset). Off by default.
+        "shadow": {"enabled": False, "preset": ""},
         "presets": {
             "default": {
                 "reference_models": [
