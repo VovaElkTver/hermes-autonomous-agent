@@ -63,7 +63,13 @@ class GatewaySessionEndMixin:
         messages: list[str] = []
 
         def _call() -> None:
-            from hermes_cli.lifecycle import finalize_session, session_end_messages
+            from hermes_cli.lifecycle import finalize_session, invoke_hook, session_end_messages
+            # W3: fire on_session_finalize explicitly before the core finalize_session — same
+            # off-loop/bounded profile-scope path as on_session_reset above. Plugin observers
+            # (e.g. agent_session) get the hook even when finalize_session's own dispatch is a
+            # no-op; results are not user-facing text, so they are not merged into `messages`.
+            invoke_hook("on_session_finalize", session_id=session_id, platform=platform,
+                        reason=reason, **extra)
             messages.extend(session_end_messages(
                 finalize_session(session_id=session_id, platform=platform, reason=reason, **extra)))
 
