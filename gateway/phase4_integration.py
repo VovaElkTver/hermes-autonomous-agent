@@ -65,7 +65,7 @@ class Phase4Integration:
     
     def __init__(
         self,
-        cache_dir: str = "/home/qwen/.hermes-dev/cache",
+        cache_dir: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache"),
         selection_strategy: str = 'D_hierarchical'
     ):
         """
@@ -267,7 +267,7 @@ _phase4_integration: Optional[Phase4Integration] = None
 
 
 def init_phase4_system(
-    cache_dir: str = "/home/qwen/.hermes-dev/cache",
+    cache_dir: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache"),
     selection_strategy: str = 'D_hierarchical'
 ) -> Phase4Integration:
     """

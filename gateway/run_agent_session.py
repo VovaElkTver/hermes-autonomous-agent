@@ -62,7 +62,7 @@ class GatewayAgentSessionMixin:
 
             if session_id not in self._agent_session_memories:
                 # Create new memory store
-                lancedb_path = Path.home() / ".hermes-dev" / "agent_session_lancedb"
+                lancedb_path = Path(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")) / "agent_session_lancedb"
                 memory_store = LanceDBMemoryStore(lancedb_path)
 
                 # Create hierarchical memory instance via factory

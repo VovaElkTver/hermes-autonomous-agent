@@ -21,7 +21,7 @@ sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
 from gateway.emotional_error_detector import EmotionalErrorDetector
 
 
-def detect_errors_in_history(history_path: str = "~/.hermes-dev/emotional_history_from_state.json"):
+def detect_errors_in_history(history_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_history_from_state.json")):
     """Run error detection on emotional history."""
     
     import os

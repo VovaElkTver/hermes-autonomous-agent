@@ -14,6 +14,7 @@ import sys
 import sqlite3
 import json
 import argparse
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -22,8 +23,8 @@ sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
 from gateway.two_process_architecture import FastEmotionDetector
 
 
-def build_emotional_history(db_path: str = "~/.hermes-dev/state.db", 
-                            output_path: str = "~/.hermes-dev/emotional_history_from_state.json",
+def build_emotional_history(db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db"), 
+                            output_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_history_from_state.json"),
                             limit: int = None,
                             session_id: str = None):
     """Build emotional history from all user messages in state.db."""
@@ -122,9 +123,9 @@ def build_emotional_history(db_path: str = "~/.hermes-dev/state.db",
 
 def main():
     parser = argparse.ArgumentParser(description="Build emotional history from state.db")
-    parser.add_argument("--db-path", default="~/.hermes-dev/state.db",
+    parser.add_argument("--db-path", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db"),
                         help="Path to state.db")
-    parser.add_argument("--output", default="~/.hermes-dev/emotional_history_from_state.json",
+    parser.add_argument("--output", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_history_from_state.json"),
                         help="Output JSON file")
     parser.add_argument("--limit", type=int, default=None,
                         help="Limit number of messages")

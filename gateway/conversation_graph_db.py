@@ -42,10 +42,11 @@ class ConversationGraphDB:
         Инициализация графа.
         
         Args:
-            db_path: Путь к файлу для сохранения (по умолчанию ~/.hermes-dev/conversation_graph.json)
+            db_path: Путь к файлу для сохранения (по умолчанию $HERMES_HOME/conversation_graph.json)
         """
         if db_path is None:
-            db_path = os.path.expanduser("~/.hermes-dev/conversation_graph.json")
+            hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+            db_path = os.path.join(hermes_home, "conversation_graph.json")
         
         # Создаём директорию если нужно
         os.makedirs(os.path.dirname(db_path), exist_ok=True)

@@ -5,7 +5,7 @@
 - sessions (комнаты/сессии)
 - messages (сообщения)
 
-Граф сохраняется в отдельный файл: ~/.hermes-dev/conversation_graph_migrated.json
+Граф сохраняется в отдельный файл: $HERMES_HOME/conversation_graph_migrated.json
 """
 
 import os
@@ -227,8 +227,8 @@ class HistoryMigrator:
 
 def main():
     """Главная функция"""
-    state_db = os.path.expanduser("~/.hermes-dev/state.db")
-    output_graph = os.path.expanduser("~/.hermes-dev/conversation_graph_migrated.json")
+    state_db = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db")
+    output_graph = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "conversation_graph_migrated.json")
     
     migrator = HistoryMigrator(state_db, output_graph)
     migrator.migrate()

@@ -21,7 +21,7 @@ class AsyncEmbeddingProvider:
         self.model = config.get("embedding", {}).get("model")
         self.fallback = config.get("embedding", {}).get("fallback_to_main_model", True)
         self.delayed_log_path = Path(
-            config.get("embedding", {}).get("delayed_log", "~/.hermes-dev/agent_session_delayed.log")
+            config.get("embedding", {}).get("delayed_log", "~/.hermes/agent_session_delayed.log")
         ).expanduser()
 
         # Queue for delayed embeddings

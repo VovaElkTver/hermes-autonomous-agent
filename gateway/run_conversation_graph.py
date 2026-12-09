@@ -57,7 +57,7 @@ class GatewayConversationGraphMixin:
             # Get or create graph instance (singleton per runner)
             if not hasattr(self, "_conversation_graph"):
                 # Use HERMES_HOME from environment
-                hermes_home = os.environ.get("HERMES_HOME", str(Path.home() / ".hermes-dev"))
+                hermes_home = os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))
                 
                 # Determine backend: LadybugDB if available, else NetworkX
                 backend = "auto"  # Will use LadybugDB if available

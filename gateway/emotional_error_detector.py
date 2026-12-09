@@ -67,7 +67,7 @@ class EmotionalErrorDetector:
     Stores last N emotions per session and analyzes transitions.
     """
     
-    def __init__(self, db_path: str = "~/.hermes-dev/emotional_errors.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_errors.db")):
         self.db_path = self._expand_path(db_path)
         self._init_db()
     

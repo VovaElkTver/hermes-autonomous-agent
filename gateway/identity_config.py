@@ -29,9 +29,9 @@ def load_identity_from_config(config_path: Optional[str] = None) -> Dict[str, An
     """
     if config_path is None:
         # Пытаемся найти config.yaml в стандартных местах
+        _home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
         candidates = [
-            os.path.expanduser("~/.hermes-dev/config.yaml"),
-            os.path.expanduser("~/.hermes/config.yaml"),
+            os.path.join(_home, "config.yaml"),
             "./config.yaml",
         ]
         

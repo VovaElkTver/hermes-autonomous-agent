@@ -225,7 +225,7 @@ def main():
     print()
     
     # Создаём граф и менеджер ролей
-    graph = ConversationGraphDB('/home/qwen/.hermes-dev/conversation_graph_migrated.json')
+    graph = ConversationGraphDB(os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "conversation_graph_migrated.json"))
     role_manager = RoleManager(graph)
     
     # 1. Применяем пресет multi_agent

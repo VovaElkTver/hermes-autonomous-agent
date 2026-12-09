@@ -54,10 +54,11 @@ class ForkRegistry:
     def __init__(self, registry_path: str = None):
         """
         Args:
-            registry_path: Путь к файлу реестра (по умолчанию ~/.hermes-dev/fork_registry.json)
+            registry_path: Путь к файлу реестра (по умолчанию $HERMES_HOME/fork_registry.json)
         """
         if registry_path is None:
-            registry_path = os.path.expanduser("~/.hermes-dev/fork_registry.json")
+            hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+            registry_path = os.path.join(hermes_home, "fork_registry.json")
         
         self.registry_path = registry_path
         self.forks = {}  # {fork_id: fork_data}

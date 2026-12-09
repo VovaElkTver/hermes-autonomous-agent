@@ -98,5 +98,5 @@ def backfill_identity(graph_path: str, identity: str = "Hermes-rtx5000"):
 
 
 if __name__ == "__main__":
-    graph_path = os.path.expanduser("~/.hermes-dev/conversation_graph_migrated.json")
+    graph_path = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "conversation_graph_migrated.json")
     backfill_identity(graph_path)

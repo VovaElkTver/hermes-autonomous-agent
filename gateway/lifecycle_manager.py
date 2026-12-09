@@ -51,7 +51,7 @@ class LifecycleManager:
         'rag', 'retrieval', 'knowledge graph', 'ontology'
     ]
     
-    def __init__(self, db_path: str = "/home/qwen/.hermes-dev/cache/lifecycle_management.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "lifecycle_management.db")):
         """
         Initialize lifecycle manager.
         
@@ -550,7 +550,7 @@ def init_lifecycle_system(db_path: str = None):
     """
     global _lifecycle_manager
     if db_path is None:
-        db_path = "/home/qwen/.hermes-dev/cache/lifecycle_management.db"
+        db_path = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "lifecycle_management.db")
     _lifecycle_manager = LifecycleManager(db_path)
 
 

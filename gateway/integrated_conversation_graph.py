@@ -84,7 +84,7 @@ class IntegratedConversationGraph:
         """Инициализировать LadybugDB backend"""
         # LadybugDB использует .lbug extension
         if db_path is None:
-            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes-dev"))
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
             db_path = os.path.join(hermes_home, "conversation_graph.lbug")
         elif not db_path.endswith('.lbug'):
             # Конвертируем .json -> .lbug если нужно
@@ -96,7 +96,7 @@ class IntegratedConversationGraph:
     def _init_networkx_backend(self, db_path: Optional[str]):
         """Инициализировать NetworkX backend (fallback)"""
         if db_path is None:
-            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes-dev"))
+            hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
             db_path = os.path.join(hermes_home, "conversation_graph.json")
         elif not db_path.endswith('.json'):
             # Конвертируем .lbug -> .json если нужно
@@ -230,7 +230,7 @@ def main():
     
     # Создаём интегрированный граф
     graph = IntegratedConversationGraph(
-        db_path=os.path.expanduser("~/.hermes-dev/integrated_graph_test.json"),
+        db_path=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "integrated_graph_test.json"),
         identity_info={
             'family': 'Hermes',
             'instance': 'rtx5000',

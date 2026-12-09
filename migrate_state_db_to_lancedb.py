@@ -3,6 +3,7 @@
 
 import sqlite3
 import sys
+import os
 from pathlib import Path
 
 # Добавить путь к плагинам
@@ -165,8 +166,8 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Migrate state.db to LanceDB")
-    parser.add_argument("--state-db", default="~/.hermes-dev/state.db", help="Path to state.db")
-    parser.add_argument("--lancedb", default="~/.hermes-dev/agent_session_lancedb", help="Path to LanceDB")
+    parser.add_argument("--state-db", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db"), help="Path to state.db")
+    parser.add_argument("--lancedb", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "agent_session_lancedb"), help="Path to LanceDB")
     parser.add_argument("--embedding-url", default="http://192.168.9.100:8003/v1/embeddings", help="Embedding endpoint")
     parser.add_argument("--embedding-model", default="qwen3-vl-embedding-2b-fp8", help="Embedding model")
     parser.add_argument("--session-id", help="Migrate only this session")

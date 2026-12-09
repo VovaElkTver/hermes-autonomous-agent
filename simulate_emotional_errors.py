@@ -19,6 +19,7 @@ Usage:
 import sqlite3
 import json
 import sys
+import os
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -33,7 +34,7 @@ from gateway.emotional_error_detector import EmotionalErrorDetector, ErrorSignal
 class EmotionalErrorSimulator:
     """Simulates error detection on historical emotional data."""
     
-    def __init__(self, db_path: str = "~/.hermes-dev/emotional_context.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_context.db")):
         import os
         self.db_path = os.path.expanduser(db_path)
         self._load_history()
@@ -188,7 +189,7 @@ class EmotionalErrorSimulator:
 
 def main():
     parser = argparse.ArgumentParser(description="Simulate emotional error detection on historical data")
-    parser.add_argument("--db-path", default="~/.hermes-dev/emotional_context.db",
+    parser.add_argument("--db-path", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_context.db"),
                         help="Path to emotional_context.db")
     parser.add_argument("--window", type=int, default=5,
                         help="Window size for trajectory analysis")
