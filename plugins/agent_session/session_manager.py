@@ -82,9 +82,13 @@ class AgentSessionManager:
         )
         
         # Инициализировать memory store (LanceDB)
+        # W4: embedding config — session_manager reads embedding.endpoint with fallback
+        # Note: LanceDBMemoryStore doesn't use embedding_url; embedding is handled separately
+        embedding_cfg = config.get("embedding", {})
+        embedding_endpoint = embedding_cfg.get("endpoint", "http://127.0.0.1:8003/v1/embeddings")
+        
         self.memory_store = LanceDBMemoryStore(
             db_path=hermes_home / "agent_session_lancedb",
-            embedding_url=config.get("embedding_url", "http://192.168.9.99:8003/v1/embeddings"),
         )
         
         # Создать AgentSession (мозг)
