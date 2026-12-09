@@ -105,7 +105,7 @@ def _dump_kernel_locks(fh) -> None:
     import os as _os
     import struct as _struct
     from pathlib import Path as _P
-    home = _P.home() / ".hermes-dev"
+    home = _P.home() / ".hermes"
     _ofd_getlk = getattr(_fcntl, "F_OFD_GETLK", 37)  # Linux: value 37 when the constant is undefined
     for name in ("state.db-shm", "state.db-wal", "state.db"):
         path = home / name
@@ -137,7 +137,7 @@ def _dump_dblock_stacks(where: str, exc: Exception) -> None:
     import types
     try:
         from pathlib import Path as _P
-        log = _P.home() / ".hermes-dev" / "logs" / "dblock-trace.log"
+        log = _P.home() / ".hermes" / "logs" / "dblock-trace.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {where}: {exc}\n")

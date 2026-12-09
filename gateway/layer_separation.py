@@ -28,8 +28,8 @@ class SeparatedLayerIntegration:
     
     def __init__(
         self,
-        selection_db: str = "/home/qwen/.hermes-dev/cache/selection_evaluation.db",
-        emotion_db: str = "/home/qwen/.hermes-dev/cache/emotional_context.db"
+        selection_db: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "selection_evaluation.db"),
+        emotion_db: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "emotional_context.db")
     ):
         """
         Initialize separated layer integration.
@@ -314,9 +314,9 @@ def init_layer_separation(
     global _layer_integration
     
     if selection_db is None:
-        selection_db = "/home/qwen/.hermes-dev/cache/selection_evaluation.db"
+        selection_db = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "selection_evaluation.db")
     if emotion_db is None:
-        emotion_db = "/home/qwen/.hermes-dev/cache/emotional_context.db"
+        emotion_db = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "emotional_context.db")
     
     _layer_integration = SeparatedLayerIntegration(selection_db, emotion_db)
 

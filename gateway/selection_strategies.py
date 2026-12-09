@@ -44,7 +44,7 @@ class SelectionStrategies:
         'skill_manage': 'meta'
     }
     
-    def __init__(self, db_path: str = "/home/qwen/.hermes-dev/cache/selection_evaluation.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "selection_evaluation.db")):
         """
         Initialize selection strategies.
         
@@ -533,7 +533,7 @@ def init_selection_system(db_path: str | None = None):
     """
     global _selection_system
     if db_path is None:
-        db_path = "/home/qwen/.hermes-dev/cache/selection_evaluation.db"
+        db_path = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "selection_evaluation.db")
     _selection_system = SelectionStrategies(db_path)
 
 

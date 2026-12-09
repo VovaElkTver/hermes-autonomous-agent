@@ -152,7 +152,7 @@ class ReflectiveEmotionAnalyzer:
     and extracts insights after session completion.
     """
     
-    def __init__(self, db_path: str = "/home/qwen/.hermes-dev/cache/emotional_reflections.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "emotional_reflections.db")):
         """
         Initialize reflective analyzer.
         
@@ -486,7 +486,7 @@ class TwoProcessArchitecture:
     
     def __init__(
         self,
-        reflections_db: str = "/home/qwen/.hermes-dev/cache/emotional_reflections.db"
+        reflections_db: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "emotional_reflections.db")
     ):
         """
         Initialize two-process architecture.
@@ -578,7 +578,7 @@ def init_two_process_system(reflections_db: str | None = None):
     global _two_process_system
     
     if reflections_db is None:
-        reflections_db = "/home/qwen/.hermes-dev/cache/emotional_reflections.db"
+        reflections_db = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "emotional_reflections.db")
     
     _two_process_system = TwoProcessArchitecture(reflections_db)
 

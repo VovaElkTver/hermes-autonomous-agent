@@ -19,6 +19,7 @@ Usage:
 import sqlite3
 import json
 import sys
+import os
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -33,7 +34,7 @@ from gateway.emotional_error_detector import EmotionalErrorDetector, ErrorSignal
 class EmotionalErrorSimulator:
     """Simulates error detection on historical emotional data."""
     
-    def __init__(self, db_path: str = "~/.hermes-dev/emotional_context.db"):
+    def __init__(self, db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_context.db")):
         import os
         self.db_path = os.path.expanduser(db_path)
         self._load_history()
@@ -61,7 +62,7 @@ class EmotionalErrorSimulator:
         conn.close()
         print(f"📊 Loaded {len(self.history)} emotional records")
     
-    def simulate_error_detection(self, window_size: int = 5) -> Dict[str, Any]:
+    def simulate_error_detection(self, window_size: int = 5) -> dict[str, Any]:
         """
         Simulate error detection on historical data.
         
@@ -143,7 +144,7 @@ class EmotionalErrorSimulator:
         
         return stats
     
-    def analyze_patterns(self, stats: Dict[str, Any]):
+    def analyze_patterns(self, stats: dict[str, Any]):
         """Analyze detected patterns and correlations."""
         print("\n" + "="*70)
         print("EMOTIONAL ERROR SIMULATION RESULTS")
@@ -152,7 +153,7 @@ class EmotionalErrorSimulator:
         print(f"\n📈 Total messages analyzed: {stats['total_analyzed']}")
         print(f"🚨 Error signals detected: {stats['signals_detected']} ({stats['signals_detected']/stats['total_analyzed']*100:.1f}%)")
         
-        print(f"\n📊 Detected patterns:")
+        print("\n📊 Detected patterns:")
         for pattern, count in sorted(stats['patterns'].items(), key=lambda x: -x[1]):
             print(f"   {pattern}: {count}")
         
@@ -169,7 +170,7 @@ class EmotionalErrorSimulator:
             print("   (All detected errors were followed by negative or neutral emotions)")
         
         # Correlation analysis
-        print(f"\n🔗 Correlation insights:")
+        print("\n🔗 Correlation insights:")
         
         frustration_spikes = stats['patterns'].get('frustration_spike', 0)
         confusion_loops = stats['patterns'].get('confusion_loop', 0)
@@ -188,7 +189,7 @@ class EmotionalErrorSimulator:
 
 def main():
     parser = argparse.ArgumentParser(description="Simulate emotional error detection on historical data")
-    parser.add_argument("--db-path", default="~/.hermes-dev/emotional_context.db",
+    parser.add_argument("--db-path", default=os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_context.db"),
                         help="Path to emotional_context.db")
     parser.add_argument("--window", type=int, default=5,
                         help="Window size for trajectory analysis")
