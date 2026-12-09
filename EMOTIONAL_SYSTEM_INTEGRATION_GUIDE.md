@@ -48,8 +48,9 @@
 def __init__(self, config: Optional[GatewayConfig] = None):
     # ... существующий код ...
     
-    # Phase 4i: Emotional system initialization
-    emotional_db_path = os.path.expanduser("~/.hermes-dev/emotional_context.db")
+    # Phase 4i: Emotional system initialization (canonical: $HERMES_HOME/cache/)
+    _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+    emotional_db_path = os.path.join(_hermes_home, "cache", "emotional_context.db")
     init_emotional_system(emotional_db_path)
     logger.info("Emotional system initialized")
 ```

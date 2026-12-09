@@ -11,6 +11,7 @@ Tests:
 
 import sys
 import asyncio
+import os
 from unittest.mock import Mock, AsyncMock, patch
 from pathlib import Path
 
@@ -61,8 +62,9 @@ def test_graph_initialization():
     
     from gateway.integrated_conversation_graph import IntegratedConversationGraph
     
-    # Use a test path
-    test_db_path = Path.home() / ".hermes-dev" / "conversation_graph_test.json"
+    # Use HERMES_HOME-based test path (canonical, no dev leftovers)
+    hermes_home = Path(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"))
+    test_db_path = hermes_home / "cache" / "conversation_graph_test.json"
     
     graph = IntegratedConversationGraph(db_path=str(test_db_path))
     
@@ -78,7 +80,8 @@ def test_message_tracking():
     
     from gateway.integrated_conversation_graph import IntegratedConversationGraph
     
-    test_db_path = Path.home() / ".hermes-dev" / "conversation_graph_test.json"
+    hermes_home = Path(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"))
+    test_db_path = hermes_home / "cache" / "conversation_graph_test.json"
     graph = IntegratedConversationGraph(db_path=str(test_db_path))
     
     # Add a test message
@@ -107,7 +110,8 @@ def test_cross_context_search():
     
     from gateway.integrated_conversation_graph import IntegratedConversationGraph
     
-    test_db_path = Path.home() / ".hermes-dev" / "conversation_graph_test.json"
+    hermes_home = Path(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"))
+    test_db_path = hermes_home / "cache" / "conversation_graph_test.json"
     graph = IntegratedConversationGraph(db_path=str(test_db_path))
     
     # Search
