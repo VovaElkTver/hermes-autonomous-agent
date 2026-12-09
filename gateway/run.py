@@ -3450,7 +3450,12 @@ class GatewayRunner(
         self._init_registries_and_clocks()
         
         # Initialize emotional system integration (Phase 4i)
-        emotional_db_path = os.path.join(os.getcwd(), "emotional_context.db")
+        # Canonical location: $HERMES_HOME/cache/emotional_context.db (matches
+        # phase4_integration.py and layer_separation.py — single DB for both usages).
+        _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+        _emotion_cache_dir = os.path.join(_hermes_home, "cache")
+        os.makedirs(_emotion_cache_dir, exist_ok=True)
+        emotional_db_path = os.path.join(_emotion_cache_dir, "emotional_context.db")
         init_emotional_system(emotional_db_path)
         logger.info("Emotional system initialized")
 
