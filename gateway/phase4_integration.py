@@ -77,6 +77,10 @@ class Phase4Integration:
             selection_strategy: Default selection strategy to use
         """
         self.cache_dir = cache_dir
+        # sqlite3.connect does not create parent dirs; isolated test-home
+        # fixtures have no cache/, which crashed every GatewayRunner bootstrap
+        # (573 deploy-gate failures vs baseline 19c61364). Materialize it here.
+        os.makedirs(cache_dir, exist_ok=True)
         self.selection_strategy = selection_strategy
         
         # Database paths
