@@ -63,6 +63,8 @@ def cmd_memory(args):
         _cmd_memory_off()
     elif sub == "reset":
         _cmd_memory_reset(args)
+    elif sub == "consolidate":
+        _cmd_memory_consolidate(args)
     else:
         from hermes_cli.memory_setup import memory_command
         memory_command(args)
@@ -268,3 +270,58 @@ def _cmd_skills_trust(args):
     else:
         subdirs = " or ".join(PROJECT_SKILLS_SUBDIRS)
         print(f"No project skills found yet — add them under {subdirs}.")
+
+
+def _cmd_memory_consolidate(args):
+    """B2: Run memory consolidation cycle (dedup + decay)."""
+    import sys
+    
+    # Check if consolidation is enabled in config
+    from hermes_cli.config import load_config
+    config = load_config()
+    consolidation_cfg = config.get("memory", {}).get("consolidation", {})
+    
+    if not consolidation_cfg.get("enabled", False):
+        print("  Memory consolidation is disabled in config.")
+        print("  Enable with: memory.consolidation.enabled: true")
+        return
+    
+    # Get DB path
+    from hermes_constants import get_hermes_home
+    db_path = get_hermes_home() / "memory.sqlite"
+    
+    if not db_path.exists():
+        print(f"  No memory.sqlite found at {db_path}")
+        return
+    
+    # Build config from args + defaults
+    from agent.memory_consolidation import run_consolidation
+    consolidation_config = {
+        "dedup_threshold": getattr(args, "dedup_threshold", None) or consolidation_cfg.get("dedup_threshold", 0.95),
+        "decay_days": getattr(args, "decay_days", None) or consolidation_cfg.get("decay_days", 60),
+        "max_facts": consolidation_cfg.get("max_facts_per_pass", 1000),
+    }
+    
+    dry_run = getattr(args, "dry_run", False)
+    
+    print(f"  Memory consolidation: {db_path}")
+    print(f"  Config: dedup_threshold={consolidation_config['dedup_threshold']}, "
+          f"decay_days={consolidation_config['decay_days']}")
+    
+    if dry_run:
+        print("  DRY-RUN: no changes will be applied")
+        print("  (Dry-run preview not yet implemented — running without changes)")
+        return
+    
+    try:
+        summary = run_consolidation(db_path, consolidation_config)
+        print("\n  ✓ Consolidation complete:")
+        print(f"    Duplicates found: {summary['duplicates_found']}")
+        print(f"    Duplicates invalidated: {summary['duplicates_invalidated']}")
+        print(f"    Facts expiring: {summary['facts_expiring']}")
+        print(f"    Facts expired: {summary['facts_expired']}")
+        print(f"\n  Timestamp: {summary['timestamp']}")
+    except Exception as e:
+        print(f"  ✗ Consolidation failed: {e}", file=sys.stderr)
+        sys.exit(1)
+
