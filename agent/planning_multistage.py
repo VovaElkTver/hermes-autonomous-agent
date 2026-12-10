@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from typing import Any, Callable, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from typing_extensions import Annotated, Self
+
+logger = logging.getLogger(__name__)
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -233,7 +236,7 @@ class PlannerConfig:
     stage_timeout: float = 600.0
     # Turn-level budget (EAA Д1): wall-clock seconds across the WHOLE pipeline and a hard
     # cap on dispatched subagent calls. 0 disables the respective check.
-    budget_seconds: float = 900.0
+    budget_seconds: float = 3600.0
     max_stage_calls: int = 8
     # Per-stage modesty cap (Вл 05.12): turn budget for the stage's delegate child
     # (``max_iterations``). A planning stage is one-shot research, not a full agent
@@ -267,7 +270,7 @@ def build_planner(parent_agent: Any, planning_cfg: dict) -> MultiStagePlanner:
         max_revisions=int(planning_cfg.get("max_revisions", 2)),
         format_retries=int(planning_cfg.get("format_retries", 1)),
         stage_timeout=float(planning_cfg.get("stage_timeout", 600.0)),
-        budget_seconds=float(planning_cfg.get("budget_seconds", 900.0)),
+        budget_seconds=float(planning_cfg.get("budget_seconds", 3600.0)),
         max_stage_calls=int(planning_cfg.get("max_stage_calls", 8)),
         max_stage_tool_calls=int(planning_cfg.get("max_stage_tool_calls", 12)),
     )
@@ -417,6 +420,38 @@ def format_validation_error(exc: ValidationError) -> list[dict]:
     ]
 
 
+def _drop_extra_keys(data: Any, errors: list) -> tuple[Any, list[str]]:
+    """Strip dict keys named by extra_forbidden error `loc`s out of freshly parsed
+    JSON `data` (caller re-parses per attempt, so mutating in place is safe).
+
+    Returns (data, dropped) where dropped is the list of dotted loc-paths removed.
+    Navigation walks loc[:-1] (container path) then deletes loc[-1] (the key);
+    unreachable or already-absent keys are skipped, never fabricated. Required
+    fields and model validators still run on the stripped object — this only
+    removes out-of-schema noise the planner model hallucinates.
+    """
+    dropped: list[str] = []
+    for err in errors:
+        loc = err.get("loc") or ()
+        if not loc:
+            continue
+        obj = data
+        reachable = True
+        for part in loc[:-1]:
+            try:
+                obj = obj[part]
+            except (KeyError, IndexError, TypeError):
+                reachable = False
+                break
+        if not reachable:
+            continue
+        key = loc[-1]
+        if isinstance(obj, dict) and key in obj:
+            del obj[key]
+            dropped.append(".".join(str(p) for p in loc))
+    return data, dropped
+
+
 ArtifactT = Any  # bound at call-site by schema class
 
 
@@ -497,12 +532,48 @@ class MultiStagePlanner:
             if not isinstance(raw, str):
                 # Adapter-contract violation is not the model's format error.
                 raise TypeError(f"run_stage({role}) должен возвращать str")
+            # Persist the raw model monologue (Вл 08.12: GEPA / post-processing material).
+            # Best-effort: a store hiccup here must never break planning, and the record is
+            # written even when a later stage fails or the run parks, so the monologue survives.
+            _save_raw = getattr(self.store, "save_raw", None)
+            if _save_raw is not None:
+                try:
+                    _save_raw(role=role, text=raw, meta={"attempt": attempt})
+                except Exception as exc:  # auxiliary capture, never fatal
+                    logger.warning("planning.%s: raw monologue save failed: %s", role, exc)
             try:
                 result = schema.model_validate_json(_salvage_json(raw))
             except ValidationError as exc:
-                previous_output = raw
-                feedback = format_validation_error(exc)
-                continue
+                extra_errs = [e for e in exc.errors() if e.get("type") == "extra_forbidden"]
+                if not extra_errs:
+                    previous_output = raw
+                    feedback = format_validation_error(exc)
+                    continue
+                # The planner model persistently hallucinates out-of-schema fields on
+                # requirements (seen live: id_dup_check, description_note, id_note).
+                # Re-prompting burns the format budget on the same mistake, so strip
+                # the out-of-schema keys and validate locally instead. Required fields
+                # and the ID-uniqueness validator still run on the stripped object —
+                # stripping only removes noise, it never invents missing content.
+                data = None
+                try:
+                    data = json.loads(_salvage_json(raw))
+                except ValueError:
+                    data = None
+                if not isinstance(data, (dict, list)):
+                    previous_output = raw
+                    feedback = format_validation_error(exc)
+                    continue
+                data, dropped = _drop_extra_keys(data, extra_errs)
+                if dropped:
+                    logger.warning("planning.%s: срезаны поля вне схемы (%d): %s",
+                                   role, len(dropped), ", ".join(dropped[:12]))
+                try:
+                    result = schema.model_validate(data)
+                except ValidationError as exc2:
+                    previous_output = raw
+                    feedback = format_validation_error(exc2)
+                    continue
             if validate is not None:
                 try:
                     validate(result)
@@ -632,6 +703,24 @@ class FileArtifactStore:
             idx.write(json.dumps({"id": artifact_id, "kind": kind, "input_refs": input_refs},
                                  ensure_ascii=False) + "\n")
         return artifact_id
+
+    def save_raw(self, *, role: str, text: str, meta: dict | None = None) -> str:
+        """Persist one raw (unparsed) model monologue for a planning stage attempt.
+
+        Append-only JSONL (``raw-monologue.jsonl``) in the run dir, kept separate from the
+        structured-artifact index so post-processing / GEPA can consume it directly as
+        (role, attempt, ts, text) records. Best-effort auxiliary capture: callers wrap it so
+        a store hiccup never breaks planning. Returns the file path.
+        """
+        import os
+        import time as _time
+        path = os.path.join(self.run_dir, "raw-monologue.jsonl")
+        rec = {"role": role, "ts": _time.time(), "text": text}
+        if meta:
+            rec["meta"] = dict(meta)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return path
 
     def mark_reviewed(self, version: int, plan_ref: str, review_ref: str) -> None:
         with open(self.index_path, "a", encoding="utf-8") as idx:

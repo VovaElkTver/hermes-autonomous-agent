@@ -49,7 +49,7 @@ def test_fork_lifecycle(registry):
     assert registry.get_fork_status(fork_id)['status'] == 'active'
     
     # 2. Add participant
-    registry.add_participant(fork_id, '@observer:mx.elk.mobi', role='participant')
+    registry.add_participant(fork_id, '@observer:mx.elk.mobi')
     assert len(registry.get_fork_status(fork_id)['participants']) == 2
     
     # 3. Add topics
@@ -58,11 +58,10 @@ def test_fork_lifecycle(registry):
     assert len(registry.get_fork_status(fork_id)['topics']) == 2
     
     # 4. Record decisions
-    registry.record_decision(
+    registry.add_decision(
         fork_id,
         decision='Use NetworkX for graph',
-        rationale='Better performance and features',
-        decided_by='@vovak:mx.elk.mobi'
+        rationale='Better performance and features'
     )
     assert len(registry.get_fork_status(fork_id)['decisions']) == 1
     
@@ -164,10 +163,10 @@ if __name__ == '__main__':
         print(f"   ✅ Fork registered: {fork_id}")
         
         registry.add_topic(fork_id, 'Test Topic')
-        print(f"   ✅ Topic added")
+        print("   ✅ Topic added")
         
         registry.merge_fork(fork_id, 'Test merge', 'rtx5000')
-        print(f"   ✅ Fork merged")
+        print("   ✅ Fork merged")
         
         status = registry.get_fork_status(fork_id)
         assert status['status'] == 'merged'

@@ -21,7 +21,7 @@ class GatewayAgentSessionMixin:
     """Mixin to integrate AgentSession into GatewayRunner."""
 
     async def _hm_track_message_in_agent_session(
-        self, event: "MessageEvent", source: "SessionSource", is_internal: bool
+        self, event: MessageEvent, source: SessionSource, is_internal: bool
     ) -> None:
         """Track user message in AgentSession hierarchical memory.
 

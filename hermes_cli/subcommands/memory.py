@@ -25,6 +25,17 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
         help="Provider to configure directly (e.g. honcho), skipping the picker")
     memory_sub.add_parser("status", help="Show current memory provider config")
     memory_sub.add_parser("off", help="Disable external provider (built-in only)")
+    _consolidate_parser = memory_sub.add_parser(
+        "consolidate", help="Run memory consolidation cycle (dedup + decay)")
+    _consolidate_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Preview changes without applying them")
+    _consolidate_parser.add_argument(
+        "--dedup-threshold", type=float, default=None,
+        help="Cosine similarity threshold for dedup (default: 0.95)")
+    _consolidate_parser.add_argument(
+        "--decay-days", type=int, default=None,
+        help="Days after which facts expire (default: 60)")
     _reset_parser = memory_sub.add_parser(
         "reset", help="Erase all built-in memory (MEMORY.md and USER.md)")
     add_yes_flag(_reset_parser)

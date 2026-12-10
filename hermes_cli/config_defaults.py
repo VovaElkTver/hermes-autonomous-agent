@@ -54,6 +54,21 @@ DEFAULT_CONFIG = {
     # instruction to read/run/check first; a repeated identical question passes. OFF by
     # default: clarify behaves byte-for-byte as before. Env override: HERMES_ASK_GATE.
     "ask_gate": {"enabled": False},
+    # Conversation-graph system (feat/conversation-graph-system, merged
+    # 2026-12-08): tracks admitted user messages into a NetworkX graph under
+    # $HERMES_HOME with identity binding. OFF by default — tracking stays
+    # inert until enabled here (or HERMES_CONVERSATION_GRAPH=1) AND the
+    # agent-session extra is installed. Read once per gateway runner.
+    "conversation_graph": {"enabled": False},
+    # Hierarchical agent-session memory plugin (plugins/agent_session):
+    # multi-session abstraction with LanceDB vector memory. OFF by default;
+    # requires the agent-session extra (lancedb/pyarrow/numpy/networkx).
+    # Identity fields (family/instance/name/short_name/role/values) are read
+    # from agent.identity with built-in defaults (gateway/identity_config.py).
+    "agent_session": {"enabled": False},
+    # Embedding endpoint for agent-session vector memory. Empty endpoint =
+    # no dedicated embedder; fallback_to_main_model lets the main model in.
+    "embedding": {"endpoint": "", "model": "", "fallback_to_main_model": True},
     # M1 (TZ-memdoor-5090-v2): target-based step acceptance (mario mechanics).
     # A step may carry accept {command|file}: done sticks only when its own
     # machine check passes; an already-held target skips dispatch entirely; the
@@ -109,9 +124,17 @@ DEFAULT_CONFIG = {
     # default: the manifest only TRACKS runs the wake seam already started — it
     # never schedules (cron law). Rollback = enabled: false here.
     "overnight": {"manifest": {"enabled": True}},
+    # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
+    # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
+    # and planning artifact search. OFF by default (requires LadybugDB + LanceDB).
+    "planning": {
+        "enabled": False,
+        "auto_sync": True,  # Sync tasks on create/update
+        "forecast_model": "",  # Optional model for task duration/resource forecasting
+    },
     # Global active chat session cap across CLI, TUI/dashboard, and messaging. None/0 = unbounded.
     "max_concurrent_sessions": None,
-    # Soft LRU cap on in-memory TUI/desktop/dashboard sessions. Above it the gateway evicts the
+    # Memory consolidation cycle (B2): dedup + age-based decay. OFF by default.
     # least-recently-active DETACHED sessions (no live client); reopening re-resumes from disk.
     # 0/null disables.
     "max_live_sessions": 16,
@@ -1403,6 +1426,15 @@ DEFAULT_CONFIG = {
         # Instrumentation only: typed MemoryActivity pipeline state on the memory manager
         # (search/verify/inject/maintain steps, latency, is_processing). No behaviour change.
         "activity": {"enabled": False},
+        # Memory consolidation cycle (B2): dedup + age-based decay. OFF by default.
+        # Trigger via `hermes memory consolidate` or scheduled job (see docs/design/memory-consolidation.md).
+        "consolidation": {
+            "enabled": False,
+            "interval_days": 7,
+            "dedup_threshold": 0.95,  # cosine similarity threshold for near-duplicates
+            "decay_days": 60,  # facts older than this → soft expire
+            "max_facts_per_pass": 1000,  # safety limit per consolidation run
+        },
     },
     # Subagent delegation: `backend` = task-routing strategy ("default": keys below), `backends.<name>` = its settings.
     "delegation": {
@@ -1511,6 +1543,13 @@ DEFAULT_CONFIG = {
         # records); the aggregator still sees raw advisor text. "full"    — additionally redact the advisor
         # text injected into the aggregator prompt (issue #59959).
         "privacy_filter": "",
+        # Passive per-turn advisor (B1): with enabled, the preset's reference models
+        # run after each main-model response, read the transcript, and their notes go
+        # to a session-scoped aside queue delivered at the NEXT turn's request
+        # assembly — the current answer and its cached prefix are never touched.
+        # "preset" names which preset's reference_models to shadow (default: the
+        # default preset). Off by default.
+        "shadow": {"enabled": False, "preset": ""},
         "presets": {
             "default": {
                 "reference_models": [

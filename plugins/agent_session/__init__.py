@@ -12,13 +12,13 @@ AgentSession — это абстракция "личности" агента, к
 
 Hook points:
 - on_session_start — инициализировать AgentSession
-- on_message — собрать контекст из всех сессий
 - on_session_finalize — сохранить состояние
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -27,17 +27,24 @@ logger = logging.getLogger(__name__)
 
 def register(cli, config):
     """Register the AgentSession plugin."""
+    agent_session_cfg = config.get("agent_session", {}) if hasattr(config, "get") else {}
+    if not agent_session_cfg.get("enabled", False):
+        logger.info("AgentSession plugin disabled: agent_session.enabled is not true")
+        return {}
     from .session_manager import AgentSessionManager
     
     # Инициализировать менеджер сессий
+    # W5: hermes_home from HERMES_HOME env or config
+    hermes_home_str = os.environ.get("HERMES_HOME") or config.get("hermes_home", "~/.hermes")
+    hermes_home = Path(hermes_home_str).expanduser()
+    
     session_manager = AgentSessionManager(
-        hermes_home=Path(config.get("hermes_home", "~/.hermes")),
+        hermes_home=hermes_home,
         config=config.get("agent_session", {}),
     )
     
-    # Зарегистрировать hooks
+    # Зарегистрировать hooks (W2: on_message is not a valid hook, only session lifecycle)
     cli.register_hook("on_session_start", session_manager.on_session_start)
-    cli.register_hook("on_message", session_manager.on_message)
     cli.register_hook("on_session_finalize", session_manager.on_session_finalize)
     
     logger.info("AgentSession plugin registered")

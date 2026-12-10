@@ -9,7 +9,6 @@ Fork Registry — протоколирование параллельных ве
 """
 
 import os
-import sys
 import json
 import tempfile
 import fcntl
@@ -20,16 +19,6 @@ from enum import Enum
 
 # Настройка логирования
 logger = logging.getLogger(__name__)
-
-# Добавляем путь
-local_path = os.path.expanduser("~/.local/lib/python3.12/site-packages")
-if local_path not in sys.path:
-    sys.path.insert(0, local_path)
-
-project_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if project_path not in sys.path:
-    sys.path.insert(0, project_path)
-
 
 class ForkStatus(Enum):
     """Статус форка"""
@@ -57,6 +46,7 @@ class ForkRegistry:
             registry_path: Путь к файлу реестра (по умолчанию $HERMES_HOME/fork_registry.json)
         """
         if registry_path is None:
+            # Use HERMES_HOME from environment, fallback to ~/.hermes (canonical)
             hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
             registry_path = os.path.join(hermes_home, "fork_registry.json")
         
@@ -115,7 +105,7 @@ class ForkRegistry:
                      source_room: str,
                      fork_room: str,
                      initiator: str = "Hermes-rtx5000",
-                     metadata: Dict[str, Any] = None) -> str:
+                     metadata: dict[str, Any] = None) -> str:
         """
         Зарегистрировать создание форка.
         
@@ -256,7 +246,7 @@ class ForkRegistry:
         print(f"⚠️  Fork abandoned: {fork_id}")
         print(f"   Reason: {reason}")
     
-    def complete_fork(self, fork_id: str, outcomes: Dict[str, Any]):
+    def complete_fork(self, fork_id: str, outcomes: dict[str, Any]):
         """
         Завершить форк с фиксацией результатов.
         
@@ -277,7 +267,7 @@ class ForkRegistry:
         print(f"✅ Fork completed: {fork_id}")
         print(f"   Outcomes: {json.dumps(outcomes, ensure_ascii=False, indent=2)}")
     
-    def get_fork_status(self, fork_id: str) -> Optional[Dict[str, Any]]:
+    def get_fork_status(self, fork_id: str) -> Optional[dict[str, Any]]:
         """
         Получить статус форка.
         
@@ -289,21 +279,21 @@ class ForkRegistry:
         """
         return self.forks.get(fork_id)
     
-    def get_active_forks(self) -> List[Dict[str, Any]]:
+    def get_active_forks(self) -> list[dict[str, Any]]:
         """Получить все активные форки"""
         return [
             fork for fork in self.forks.values()
             if fork['status'] == ForkStatus.ACTIVE.value
         ]
     
-    def get_forks_by_room(self, room_id: str) -> List[Dict[str, Any]]:
+    def get_forks_by_room(self, room_id: str) -> list[dict[str, Any]]:
         """Получить форки по комнате"""
         return [
             fork for fork in self.forks.values()
             if fork['source_room'] == room_id or fork['fork_room'] == room_id
         ]
     
-    def get_registry_summary(self) -> Dict[str, Any]:
+    def get_registry_summary(self) -> dict[str, Any]:
         """Получить сводку по реестру"""
         status_counts = {}
         for fork in self.forks.values():

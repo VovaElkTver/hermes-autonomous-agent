@@ -15,7 +15,6 @@ Conversation Graph Database — дерево диалогов на NetworkX.
 """
 
 import os
-import sys
 import uuid
 import time
 import json
@@ -37,7 +36,7 @@ class ConversationGraphDB:
     - identity: имя личности (Hermes-rtx5000)
     """
     
-    def __init__(self, db_path: str = None):
+    def __init__(self, db_path: str | None = None):
         """
         Инициализация графа.
         
@@ -45,6 +44,7 @@ class ConversationGraphDB:
             db_path: Путь к файлу для сохранения (по умолчанию $HERMES_HOME/conversation_graph.json)
         """
         if db_path is None:
+            # Use HERMES_HOME from environment, fallback to ~/.hermes (canonical)
             hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
             db_path = os.path.join(hermes_home, "conversation_graph.json")
         
@@ -135,7 +135,7 @@ class ConversationGraphDB:
         print(f"✅ Message added: {msg_id} (room={room_id}, role={role})")
         return msg_id
     
-    def get_room_history(self, room_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_room_history(self, room_id: str, limit: int = 50) -> list[dict[str, Any]]:
         """
         Получить историю комнаты.
         
@@ -164,8 +164,8 @@ class ConversationGraphDB:
     
     def cross_context_search(self, 
                              query: str, 
-                             exclude_rooms: List[str] = [],
-                             limit: int = 20) -> List[Dict[str, Any]]:
+                             exclude_rooms: list[str] | None = None,
+                             limit: int = 20) -> list[dict[str, Any]]:
         """
         Поиск по всем контекстам (cross-context recall).
         
@@ -177,6 +177,8 @@ class ConversationGraphDB:
         Returns:
             Список найденных сообщений
         """
+        if exclude_rooms is None:
+            exclude_rooms = []
         results = []
         query_lower = query.lower()
         
@@ -216,7 +218,7 @@ class ConversationGraphDB:
         timestamp = int(time.time())
         
         # Получаем текст родительского сообщения
-        parent_data = self.graph.nodes[from_msg_id] if from_msg_id in self.graph else {}
+        self.graph.nodes[from_msg_id] if from_msg_id in self.graph else {}
         
         # Создаём узел форка
         self.graph.add_node(fork_id,
@@ -236,7 +238,7 @@ class ConversationGraphDB:
         print(f"✅ Context forked: {fork_id} (from={from_msg_id}, new_room={new_room_id})")
         return fork_id
     
-    def get_context_path(self, msg_id: str) -> List[Dict[str, Any]]:
+    def get_context_path(self, msg_id: str) -> list[dict[str, Any]]:
         """
         Получить путь от корня до сообщения.
         
@@ -277,7 +279,7 @@ class ConversationGraphDB:
             print(f"⚠️  Error getting path: {e}")
             return []
     
-    def get_all_rooms(self) -> List[str]:
+    def get_all_rooms(self) -> list[str]:
         """Получить список всех комнат"""
         rooms = set()
         for node_id, data in self.graph.nodes(data=True):
@@ -287,7 +289,7 @@ class ConversationGraphDB:
         
         return sorted(rooms)
     
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """Получить статистику графа"""
         rooms = self.get_all_rooms()
         
@@ -312,7 +314,7 @@ def main():
     print("1. Adding messages:")
     msg1 = db.add_message("debug_room", "user", "Привет! Как дела?")
     msg2 = db.add_message("debug_room", "assistant", "Отлично! А у тебя?", parent_id=msg1)
-    msg3 = db.add_message("work_room", "user", "Нужно сделать отчёт")
+    db.add_message("work_room", "user", "Нужно сделать отчёт")
     print()
     
     # Получаем историю комнаты
@@ -331,7 +333,7 @@ def main():
     
     # Fork context
     print("4. Forking context:")
-    fork_id = db.fork_context(msg2, "new_branch_room")
+    db.fork_context(msg2, "new_branch_room")
     print()
     
     # Статистика

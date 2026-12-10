@@ -351,6 +351,23 @@ stt-whisper = [
   "av==18.1.0; (platform_machine != 'ARM64' or sys_platform != 'win32') and (platform_machine != 'x86_64' or platform_system != 'Darwin') and sys_platform != 'android'",
 ]
 audio-io = ["sounddevice==0.5.6", "numpy==2.5.4"]
+# Conversation-graph system + hierarchical agent-session memory
+# (feat/conversation-graph-system, merged 2026-12-08). Opt-in depth: NOT in
+# [all] per the 2026-05-12 policy (memory backends live exclusively in their
+# own extra). networkx is pure-python (all platforms; requires >=3.12,
+# !=3.14.1). lancedb (cp311-abi3) and pyarrow (cp314) ship NO win_arm64
+# wheels (PyPI verified 2026-12-08), so they are excluded on Windows ARM
+# instead of failing the install there; numpy 2.5.4 has win_arm64 wheels.
+# ladybug declared 2026-12-08 (peer commits via -next; fleet-owner directive:
+# LadybugDB primary, NetworkX fallback). PyPI 0.23.1 ships cp314 wheels for
+# linux/macos/windows incl. win_arm64 (verified 2026-12-08) — no exclusions.
+agent-session = [
+  "networkx==3.7",
+  "lancedb==0.42.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+  "pyarrow==26.0.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+  "numpy==2.5.4",
+  "ladybug==0.23.1",
+]
 # WeChat voice decode (tools/transcription_tools.py self-heal path).
 silk = ["pilk==0.2.4"]
 # Wake-engine sub-extras — lazy per-engine installs so a user who only wants

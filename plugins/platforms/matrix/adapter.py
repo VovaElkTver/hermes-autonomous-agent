@@ -90,6 +90,10 @@ from plugins.platforms.matrix.session_proxy import matrix_redaction_proxy
 from plugins.platforms.matrix.voice_mention import ParkedVoices, VoiceGate, has_voice_marker, is_voice_event
 from plugins.platforms.matrix.message_shadow import note_message, observe_dropped
 from plugins.platforms.matrix import bot_roster
+from plugins.platforms.matrix.room_send_ban import (
+    ROOM_SEND_BAN_FILE, RoomSendBanStore, RoomSendBannedError,
+    bind_room_resolver, bind_room_send_ban_store, get_room_send_ban_store,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -713,6 +717,10 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self._reset_clock_skew_detector()
         self._last_sync_ts: float = 0.0
         self._dm_rooms: dict[str, bool] = {}
+        # Вл 07.12: per-room send-ban (mute) flags — fail-closed outbound gate.
+        # connect() rebinds to the profile-scoped store dir; the matrix_room_ban tool
+        # shares the bound instance.
+        self._send_bans_store: RoomSendBanStore = get_room_send_ban_store()
         self._room_identities: dict[str, MatrixRoomIdentity] = {}
         self._room_identity_cached_at: dict[str, float] = {}
         self._room_identity_ttl_seconds = _env_number("MATRIX_ROOM_IDENTITY_TTL_SECONDS", 60.0, float)
@@ -1364,6 +1372,11 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             return False
         # Resolved here, inside the profile scope, so multiplexed profiles never share it.
         self._resolve_store_dir().mkdir(parents=True, exist_ok=True)
+        # Вл 07.12: bind the profile-scoped send-ban store + room resolver so the fail-closed
+        # gate and the matrix_room_ban tool share ONE instance (bans survive restarts).
+        self._send_bans_store = RoomSendBanStore(self._store_dir / ROOM_SEND_BAN_FILE)
+        bind_room_send_ban_store(self._send_bans_store)
+        bind_room_resolver(self._resolve_room_query)
         client_session = _create_matrix_session(self._proxy_url)
         api = HTTPAPI(base_url=self._homeserver, token=self._access_token or "", client_session=client_session)
         state_store = MemoryStateStore()
@@ -1434,11 +1447,30 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             self._client = None
         logger.info("Matrix: disconnected")
 
+    def _bans(self) -> RoomSendBanStore:
+        """The send-ban store (Вл 07.12); connect() rebinds it to the profile store dir.
+
+        Stub adapters built without __init__ (test helpers) get an empty in-memory store —
+        a ban can only exist inside a store, so with no store there is nothing to ban.
+        """
+        store = getattr(self, "_send_bans_store", None)
+        if store is None:
+            store = RoomSendBanStore()
+        return store
+
+    def _guard_send_ban(self, room_id: str, operation: str) -> None:
+        """Fail-closed gate (Вл 07.12): raise BEFORE any network call when the room is send-banned."""
+        if self._bans().is_banned(room_id):
+            raise RoomSendBannedError(room_id, operation=operation)
+
     async def send(
         self, chat_id: str, content: str, reply_to: Optional[str] = None,
         metadata: Optional[dict[str, Any]] = None) -> SendResult:
         if not content:
             return SendResult(success=True)
+        if self._bans().is_banned(chat_id):
+            logger.info("Matrix: send to %s suppressed — room send-ban flag set", chat_id)
+            return SendResult(success=False, error=f"room send banned (mute flag): {chat_id}")
         # Д7(а): machinery/service forms travel as m.notice — addressed-only by client
         # convention, and the peer bot's receive side drops notices by default. Markers:
         # a gateway-side ServiceForm instance, or an explicit metadata flag on this call.
@@ -1471,6 +1503,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
 
     async def _send_room_message(self, chat_id: str, msg_content: dict[str, Any]) -> str:
         """Send one m.room.message event (45s cap) and return its event ID as str."""
+        self._guard_send_ban(chat_id, "message")
         event_id = await asyncio.wait_for(
             self._client.send_message_event(RoomID(chat_id), EventType.ROOM_MESSAGE, msg_content), timeout=45)
         self._mark_sent_event(str(event_id))
@@ -1547,6 +1580,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             "media": {"max_media_bytes": self._max_media_bytes}}
 
     async def _set_typing(self, chat_id: str, timeout: int) -> None:
+        if self._bans().is_banned(chat_id):
+            logger.debug("Matrix: typing indicator for %s suppressed — room send-ban set", chat_id)
+            return
         if self._client:
             with suppress(Exception):
                 await self._client.set_typing(RoomID(chat_id), timeout=timeout)
@@ -1870,6 +1906,11 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self, room_id: str, data: bytes, filename: str, content_type: str, msgtype: str,
         caption: Optional[str] = None, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None,
         is_voice: bool = False, voice_metadata: Optional[dict[str, Any]] = None) -> SendResult:
+        # Вл 07.12: fail-closed BEFORE the media-repository upload — a banned room must never
+        # receive bytes on the homeserver either (omp review of 9cf8ae8c1bc, finding 1).
+        if self._bans().is_banned(room_id):
+            logger.info("Matrix: media upload to %s suppressed — room send-ban set", room_id)
+            return SendResult(success=False, error=f"room send banned (mute flag): {room_id}")
         if len(data) > self._max_media_bytes:
             return self._media_too_large(len(data))
         upload_data = data
@@ -1923,6 +1964,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
     async def _send_content_event(self, room_id: str, msg_content: dict[str, Any]) -> SendResult:
         """Send a prebuilt m.room.message payload, mapping exceptions to SendResult."""
         try:
+            self._guard_send_ban(room_id, "content")
             event_id = await self._client.send_message_event(RoomID(room_id), EventType.ROOM_MESSAGE, msg_content)
             return SendResult(success=True, message_id=str(event_id))
         except Exception as exc:
@@ -2671,6 +2713,40 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                     logger.info("Matrix: declined dead invite to %s", room_id)
             return False
 
+    async def _maybe_auto_mute_joined_room(self, room_id: str) -> None:
+        """Вл 07.12: invite to a room with >2 joined members → join, listen, auto send-ban.
+
+        Member count unknown right after the join → no ban (cannot confirm >2); the operator
+        can still ban/unban via an explicit DM directive. DM invites never reach this path.
+        """
+        try:
+            count = await self._get_room_member_count(room_id)
+        except Exception as exc:
+            logger.debug("Matrix: member count unknown for %s after join: %s", room_id, exc)
+            return
+        if count is not None and count > 2:
+            self._bans().ban(room_id, source="auto_invite", set_by="system",
+                             reason=f"auto-mute on invite: {count} joined members (>2)")
+            logger.info("Matrix: auto-muted sends in %s (%s members > 2)", room_id, count)
+
+    def _resolve_room_query(self, query: str) -> list[tuple[str, str]]:
+        """Sync room lookup over CACHED identities (tool handlers are sync): exact room ID
+        first, then name substring across joined rooms. Returns [(room_id, display_name)], max 8.
+        """
+        q = (query or "").strip()
+        if not q:
+            return []
+        out: list[tuple[str, str]] = []
+        for rid in sorted(self._joined_rooms):
+            name = getattr(self._room_identities.get(rid), "display_name", None) or ""
+            if rid == q:
+                return [(rid, name or rid)]
+            if name and q.lower() in name.lower():
+                out.append((rid, name))
+                if len(out) >= 8:
+                    break
+        return out
+
     def _schedule_invite_join(self, room_id: str, *, is_direct: bool = False, inviter: str = "") -> None:
         """Schedule an invite join without blocking sync or gateway readiness."""
         existing = self._invite_join_tasks.get(room_id)
@@ -2682,6 +2758,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                 joined = await asyncio.wait_for(self._join_room_by_id(room_id), timeout=45.0)
                 if joined and is_direct and inviter:
                     await self._record_dm_room(room_id, inviter)
+                elif joined:
+                    # Вл 07.12: room invite (>2 members) → join + listen + auto send-ban.
+                    await self._maybe_auto_mute_joined_room(room_id)
             except TimeoutError:
                 logger.warning("Matrix: timed out joining invite %s", room_id)
             finally:
@@ -2766,6 +2845,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
     async def _send_reaction(self, room_id: str, event_id: str, emoji: str) -> Optional[str]:
         """Send an emoji reaction; returns the reaction event_id, or None on failure."""
         if not self._client:
+            return None
+        if self._bans().is_banned(room_id):
+            logger.debug("Matrix: reaction to %s suppressed — room send-ban set", room_id)
             return None
         content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": event_id, "key": emoji}}
         try:
@@ -3005,6 +3087,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
     async def send_read_receipt(self, room_id: str, event_id: str) -> bool:
         if not self._client:
             return False
+        if self._bans().is_banned(room_id):
+            logger.debug("Matrix: read receipt for %s suppressed — room send-ban set", room_id)
+            return False
         try:
             room, event = RoomID(room_id), EventID(event_id)
             if hasattr(self._client, "set_fully_read_marker"):
@@ -3035,6 +3120,10 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             return False
 
     async def redact_message(self, room_id: str, event_id: str, reason: str = "") -> bool:
+        # Вл 07.12: a redaction is itself a room event — silence means no deletions either.
+        if self._bans().is_banned(room_id):
+            logger.debug("Matrix: redact in %s suppressed — room send-ban set", room_id)
+            return False
         return await self._client_op(
             lambda: self._client.redact(RoomID(room_id), EventID(event_id), reason=reason or None),
             ("Matrix: redacted %s in %s", event_id, room_id), "Matrix: redact error: %s")

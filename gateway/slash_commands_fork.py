@@ -301,7 +301,7 @@ class GatewayForkCommandsMixin:
                 if strategy == "discard":
                     self._fork_registry.abandon_fork(
                         fork_id=branch["branch_id"],
-                        reason=f"Discarded via /return or /join --discard"
+                        reason="Discarded via /return or /join --discard"
                     )
                 else:
                     self._fork_registry.merge_fork(

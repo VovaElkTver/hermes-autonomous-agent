@@ -25,8 +25,8 @@ from gateway.two_process_architecture import FastEmotionDetector
 
 def build_emotional_history(db_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db"), 
                             output_path: str = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "emotional_history_from_state.json"),
-                            limit: int = None,
-                            session_id: str = None):
+                            limit: int | None = None,
+                            session_id: str | None = None):
     """Build emotional history from all user messages in state.db."""
     
     import os
@@ -114,7 +114,7 @@ def build_emotional_history(db_path: str = os.path.join(os.environ.get("HERMES_H
         dominant = record['emotion']['dominant']
         emotions_count[dominant] = emotions_count.get(dominant, 0) + 1
     
-    print(f"\n📊 Emotional distribution:")
+    print("\n📊 Emotional distribution:")
     for emotion, count in sorted(emotions_count.items(), key=lambda x: -x[1]):
         print(f"   {emotion}: {count} ({count/len(emotional_history)*100:.1f}%)")
     

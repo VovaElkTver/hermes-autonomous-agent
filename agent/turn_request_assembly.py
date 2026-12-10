@@ -197,6 +197,24 @@ def assemble_api_request(
     if _inv_note:
         api_messages.append({"role": "user", "content": _inv_note})
 
+    # B1 PASSIVE ADVISOR: drain the aside queue (notes from the previous turn's
+    # shadow fan-out) and append to the request copy only. Durable history never
+    # sees the notes; the current turn's answer and cached prefix are untouched.
+    # Placed after the investigation hook so both side-channel notes ride the same
+    # normalization/surrogate passes.
+    try:
+        from agent.moa_shadow import drain_aside_notes, format_aside_notes
+
+        _session_id = str(getattr(agent, "session_id", "") or "")
+        if _session_id:
+            _aside_notes = drain_aside_notes(_session_id)
+            if _aside_notes:
+                _formatted = format_aside_notes(_aside_notes)
+                if _formatted:
+                    api_messages.append({"role": "user", "content": _formatted})
+    except Exception:
+        pass  # a failing drain must never break the turn
+
     # Normalize whitespace and tool-call JSON for bit-perfect prefixes across turns
     # (KV-cache reuse on local servers, better cloud cache hits); API copy only.
     for am in api_messages:

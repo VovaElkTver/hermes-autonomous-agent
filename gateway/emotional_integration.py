@@ -81,7 +81,7 @@ class GatewayEmotionalIntegration:
         conn.commit()
         conn.close()
     
-    def detect_emotion(self, message: str) -> Dict:
+    def detect_emotion(self, message: str) -> dict:
         """
         Быстрая детекция эмоции в сообщении.
         
@@ -111,7 +111,7 @@ class GatewayEmotionalIntegration:
             'timestamp': datetime.now().isoformat()
         }
     
-    def get_tone_adjustment(self, emotion: str) -> Dict:
+    def get_tone_adjustment(self, emotion: str) -> dict:
         """
         Получить adjustment для tonality.
         
@@ -123,7 +123,7 @@ class GatewayEmotionalIntegration:
         """
         return self.TONE_MAP.get(emotion, self.TONE_MAP['neutral'])
     
-    def process_message(self, session_id: str, message: str) -> Dict:
+    def process_message(self, session_id: str, message: str) -> dict:
         """
         Обработать сообщение с эмоциональным анализом.
         
@@ -148,7 +148,7 @@ class GatewayEmotionalIntegration:
             'tone_adjustment': tone_adjustment
         }
     
-    def _log_emotion(self, session_id: str, message: str, emotion: Dict, tone_adjustment: Dict):
+    def _log_emotion(self, session_id: str, message: str, emotion: dict, tone_adjustment: dict):
         """Логирование эмоционального контекста"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -170,7 +170,7 @@ class GatewayEmotionalIntegration:
         conn.commit()
         conn.close()
     
-    def get_session_summary(self, session_id: str) -> Dict:
+    def get_session_summary(self, session_id: str) -> dict:
         """
         Получить summary по сессии.
         
@@ -206,7 +206,7 @@ class GatewayEmotionalIntegration:
             'total_messages': sum(d['count'] for d in distribution)
         }
     
-    def check_alerts(self, session_id: str) -> List[Dict]:
+    def check_alerts(self, session_id: str) -> list[dict]:
         """
         Проверить алерты для сессии.
         
@@ -262,7 +262,7 @@ def init_emotional_system(db_path: str):
     _emotional_integration = GatewayEmotionalIntegration(db_path)
 
 
-def process_inbound_message(session_id: str, message: str) -> Dict:
+def process_inbound_message(session_id: str, message: str) -> dict:
     """
     Обработать входящее сообщение.
     
@@ -285,7 +285,7 @@ def process_inbound_message(session_id: str, message: str) -> Dict:
     return _emotional_integration.process_message(session_id, message)
 
 
-def check_session_alerts(session_id: str) -> List[Dict]:
+def check_session_alerts(session_id: str) -> list[dict]:
     """
     Проверить алерты для сессии.
     

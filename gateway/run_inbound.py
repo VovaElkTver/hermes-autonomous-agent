@@ -756,6 +756,13 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
     ) -> None:
         """Interrupt path: redirect text-only corrections when supported, else ``agent.interrupt()``."""
         from gateway.run import _build_media_placeholder
+        
+        # Guard: running_agent may be None if session state is stale
+        if running_agent is None:
+            logger.warning("PRIORITY interrupt skipped: running_agent is None for session %s", _quick_key)
+            self._queue_or_replace_pending_event(_quick_key, event)
+            return
+        
         # Text-only corrections redirect the live turn (preserving displayed context) when the
         # runtime supports it; media/voice and older runtimes use the interrupt path below.
         _can_redirect = getattr(running_agent, "_supports_active_turn_redirect", False) is True
@@ -1380,33 +1387,9 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 logger.warning("controller router failed (turn proceeds): %s", _ctl_exc)
 
         _quick_key = self._session_key_for_source(source)
-        
-        # Emotional system integration (Phase 4i): analyze emotion and adjust tone
-        from gateway.emotional_integration import process_inbound_message
-        from gateway.phase4_integration import process_message
-        _message_text = (event.text or "").strip()
-        if _message_text and not is_internal:
-            emotion_result = process_inbound_message(_quick_key, _message_text)
-            tone = emotion_result['tone_adjustment']['tone']
-            logger.debug(f"Emotional analysis: session={_quick_key}, emotion={emotion_result['emotion']['dominant']}, tone={tone}")
-
-        # Phase 4: Full processing with unified agent identity
-        try:
-            from gateway.agent_session_integration import process_with_identity
-            phase4_result = process_with_identity(_quick_key, _message_text)
-            logger.debug(f"Phase 4 processing with identity: session={_quick_key}, result={phase4_result}")
-        except Exception as _p4_exc:
-            logger.warning(f"Phase 4 processing failed (non-fatal): {_p4_exc}")
-        
         _reply = None if is_internal else await self._hm_pending_reply_intercepts(event, source, _quick_key)
         if _reply is not None:
             return _reply
-
-        # AGENTSESSION HIERARCHICAL MEMORY TRACKING (async, non-blocking)
-        await self._hm_track_message_in_agent_session(event, source, is_internal)
-
-        # CONVERSATION GRAPH TRACKING (async, non-blocking)
-        await self._hm_track_message_in_conversation_graph(event, source, is_internal)
 
         _owned, _authority_reply = await self._hm_authority_admission(event, source, _quick_key, is_internal)
         if _owned:
@@ -1480,6 +1463,13 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 _consumed, _consumer_reply = await self._hm_post_admission_consume(event, source, _quick_key)
                 if _consumed:
                     return _consumer_reply
+            
+            # AGENTSESSION HIERARCHICAL MEMORY TRACKING (async, non-blocking)
+            await self._hm_track_message_in_agent_session(event, source, is_internal)
+
+            # CONVERSATION GRAPH TRACKING (async, non-blocking)
+            await self._hm_track_message_in_conversation_graph(event, source, is_internal)
+            
             try:
                 _agent_result = await self._handle_message_with_agent(event, source, _quick_key, _run_generation)
             except TurnLeaseTimeoutError as exc:

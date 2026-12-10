@@ -35,11 +35,11 @@ class AgentContext:
     """
     identity_name: str
     identity_role: str
-    identity_values: List[str]
+    identity_values: list[str]
     room_id: str = ""
     topic: Optional[str] = None
     
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Сериализация для передачи в Phase 4"""
         return {
             'identity_name': self.identity_name,
@@ -88,7 +88,7 @@ class AgentSessionCoordinator:
             topic=self.topic,
         )
     
-    def process_message(self, query: str) -> Dict[str, Any]:
+    def process_message(self, query: str) -> dict[str, Any]:
         """
         Обработать сообщение через полный pipeline.
         
@@ -135,7 +135,7 @@ class AgentSessionCoordinator:
 
 
 # Координаторы per-room (но identity — глобальная)
-_coordinators: Dict[str, AgentSessionCoordinator] = {}
+_coordinators: dict[str, AgentSessionCoordinator] = {}
 
 
 def get_coordinator(room_id: str = "default", topic: Optional[str] = None) -> AgentSessionCoordinator:
@@ -153,7 +153,7 @@ def get_coordinator(room_id: str = "default", topic: Optional[str] = None) -> Ag
     return _coordinators[room_id]
 
 
-def process_with_identity(room_id: str, query: str, topic: Optional[str] = None) -> Dict[str, Any]:
+def process_with_identity(room_id: str, query: str, topic: Optional[str] = None) -> dict[str, Any]:
     """
     Main API: Обработать сообщение с учётом единой личности.
     

@@ -2,6 +2,12 @@
 
 import pytest
 import asyncio
+
+# Опциональные зависимости agent_session (hierarchical memory): в свежих venv-ках
+# модуль пропускается, а не падает на импорте.
+for _mod in ("numpy", "pyarrow", "lancedb"):
+    pytest.importorskip(_mod)
+
 import numpy as np
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch

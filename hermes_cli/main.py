@@ -2270,11 +2270,21 @@ def _spawn_gateway_turn_handoff(argv):
     home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
     log_path = os.path.join(home, "update-gateway-handoff.log")
     if sys.platform == "win32":
-        from hermes_cli._subprocess_compat import windows_detach_popen_kwargs
+        from hermes_cli._subprocess_compat import (
+            windows_detach_flags_without_breakaway,
+            windows_detach_popen_kwargs,
+        )
 
         with open(log_path, "ab") as fh:
-            subprocess.Popen(argv, stdout=fh, stderr=subprocess.STDOUT,
-                             **windows_detach_popen_kwargs())
+            try:
+                subprocess.Popen(argv, stdout=fh, stderr=subprocess.STDOUT,
+                                 **windows_detach_popen_kwargs())
+            except OSError:
+                # A job object without BREAKAWAY_OK refuses CREATE_BREAKAWAY_FROM_JOB;
+                # retry without it — console detach is already secured by
+                # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW.
+                subprocess.Popen(argv, stdout=fh, stderr=subprocess.STDOUT,
+                                 creationflags=windows_detach_flags_without_breakaway())
     else:
         setsid = _shutil.which("setsid")
         script = " ".join(shlex.quote(part) for part in argv) + f" >> {shlex.quote(log_path)} 2>&1"

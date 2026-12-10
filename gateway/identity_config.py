@@ -9,12 +9,12 @@ Agent Identity Configuration — загрузка identity из config.yaml.
 """
 
 import os
-import yaml
+from utils import fast_safe_load  # fork YAML parser (ruamel-based); no pyyaml dep
 from typing import Optional, Dict, Any
 from plugins.agent_session.identity import AgentIdentity
 
 
-def load_identity_from_config(config_path: Optional[str] = None) -> Dict[str, Any]:
+def load_identity_from_config(config_path: Optional[str] = None) -> dict[str, Any]:
     """
     Загрузить конфигурацию identity из config.yaml.
     
@@ -53,7 +53,7 @@ def load_identity_from_config(config_path: Optional[str] = None) -> Dict[str, An
     
     try:
         with open(config_path, 'r', encoding='utf-8') as f:
-            config = yaml.safe_load(f) or {}
+            config = fast_safe_load(f) or {}
         
         # Ищем identity в секции agent.identity (новая структура)
         agent_config = config.get('agent', {}).get('identity', {})
@@ -109,7 +109,7 @@ def create_identity_from_config(config_path: Optional[str] = None) -> AgentIdent
     )
 
 
-def get_identity_metadata(config_path: Optional[str] = None) -> Dict[str, str]:
+def get_identity_metadata(config_path: Optional[str] = None) -> dict[str, str]:
     """
     Получить метаданные identity (family, instance, name, short_name).
     
@@ -130,19 +130,19 @@ if __name__ == "__main__":
     print()
     
     config = load_identity_from_config()
-    print(f"Loaded config:")
+    print("Loaded config:")
     for key, value in config.items():
         print(f"  {key}: {value}")
     print()
     
     identity = create_identity_from_config()
-    print(f"Created identity:")
+    print("Created identity:")
     print(f"  name: {identity.name}")
     print(f"  role: {identity.role}")
     print(f"  values: {identity.values}")
     print()
     
     metadata = get_identity_metadata()
-    print(f"Metadata:")
+    print("Metadata:")
     for key, value in metadata.items():
         print(f"  {key}: {value}")

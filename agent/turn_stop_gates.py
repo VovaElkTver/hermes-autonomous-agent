@@ -129,6 +129,19 @@ def apply_stop_gates(
     holds. Hook lookups are imported lazily from their origin modules (tests patch them
     there)."""
 
+    # B1 PASSIVE ADVISOR: at the turn's stop point, detach any still-running shadow
+    # fan-out. Its notes land in the aside queue and are delivered at the NEXT turn's
+    # request assembly (turn_request_assembly drains the queue). The current turn's
+    # answer and cached prefix are untouched.
+    try:
+        from agent.moa_shadow import detach_inflight_fanout
+
+        _session_id = str(getattr(agent, "session_id", "") or "")
+        if _session_id:
+            detach_inflight_fanout(_session_id)
+    except Exception:
+        pass  # a failing detach must never break the stop path
+
     def _continue(nudge: str, flag: str) -> StopGateVerdict:
         """Append the synthetic nudge row and hand the turn back to the loop."""
         append_message(messages, {"role": "user", "content": nudge, flag: True})
@@ -230,6 +243,57 @@ def apply_stop_gates(
             verdict = _continue(_claim_nudge, "_claim_verify_synthetic")
             logger.debug("claim-verify nudge issued (attempt %d)", agent._claim_verify_nudges)
             return verdict
+
+    # TTSR JUDGED gate (agent/ttsr_judged.py): question rules evaluated by judge model.
+    # One nudge per turn, budget enforced by registry.can_inject().
+    _judged_decision = None
+    if getattr(agent, "_ttsr_judged_nudges", 0) < 1:
+        try:
+            from agent.ttsr_judged import TtsrJudgedGate
+
+            # Get TTSR registry from tool_guardrails controller (agent_init.py:1157 sets it)
+            _tool_guardrails = getattr(agent, "_tool_guardrails", None)
+            _ttsr_registry = getattr(_tool_guardrails, "_ttsr_registry", None) if _tool_guardrails else None
+
+            if _ttsr_registry is not None:
+                # Build judged gate (judge_client=None for now, uses mock)
+                _judged_gate = TtsrJudgedGate(
+                    ttsr_registry=_ttsr_registry,
+                    judge_client=None,  # TODO: wire auxiliary judge model
+                    model=getattr(agent, "model", None),
+                )
+
+                # Get current turn number
+                _turn_number = getattr(agent, "_turn_number", 0)
+
+                # Check final response
+                _judged_decision = _judged_gate.check(
+                    final_text=final_response or "",
+                    turn=_turn_number,
+                    conversation_history=conversation_history,
+                )
+
+                if _judged_decision.should_nudge:
+                    _ttsr_nudge = _judged_gate.build_nudge_message(_judged_decision.matched_rules)
+                else:
+                    _ttsr_nudge = None
+            else:
+                _ttsr_nudge = None
+        except Exception:  # deliberate boundary — judged gate never breaks the stop path
+            logger.debug("ttsr judged gate check failed", exc_info=True)
+            _ttsr_nudge = None
+        if _ttsr_nudge:
+            agent._ttsr_judged_nudges = getattr(agent, "_ttsr_judged_nudges", 0) + 1
+            final_msg["finish_reason"] = "ttsr_judged_violation"
+            _append_interim_answer(
+                agent, final_msg, messages, conversation_history,
+                "ttsr judged stop gate interim flush failed"
+            )
+            verdict = _continue(_ttsr_nudge, "_ttsr_judged_synthetic")
+            logger.debug("ttsr judged nudge issued (matched rules: %s)", 
+                         _judged_decision.matched_rules if _judged_decision else "unknown")
+            return verdict
+
     return StopGateVerdict(
         continue_turn=False, final_response=final_response,
         pending_verification_response=pending_verification_response,

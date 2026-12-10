@@ -20,7 +20,7 @@ class HierarchicalMemoryFactory:
     @classmethod
     def create(
         cls,
-        config: Dict[str, Any],
+        config: dict[str, Any],
         memory_store: LanceDBMemoryStore,
         variant: str = "A"
     ) -> AsyncHierarchicalMemory | HierarchicalMemoryB:

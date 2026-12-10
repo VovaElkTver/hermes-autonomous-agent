@@ -5,6 +5,11 @@ from pathlib import Path
 import tempfile
 import shutil
 
+# LanceDBMemoryStore требует lancedb/pyarrow/numpy (опциональные зависимости agent_session);
+# в свежих venv-ках (deploy-gate и пр.) модуль пропускается, а не падает.
+for _mod in ("numpy", "pyarrow", "lancedb"):
+    pytest.importorskip(_mod)
+
 
 def test_identity_serialization():
     """Test AgentIdentity serialization."""
@@ -45,10 +50,7 @@ def test_memory_store_init():
     with tempfile.TemporaryDirectory() as tmpdir:
         db_path = Path(tmpdir) / "lancedb"
         
-        store = LanceDBMemoryStore(
-            db_path=db_path,
-            embedding_url="http://localhost:8003/v1/embeddings",
-        )
+        store = LanceDBMemoryStore(db_path=db_path)
         
         assert store.db_path == db_path
         assert store.table is not None

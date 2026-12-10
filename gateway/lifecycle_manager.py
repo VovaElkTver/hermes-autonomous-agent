@@ -148,7 +148,7 @@ class LifecycleManager:
         selected_skill: str,
         strategy: str,
         confidence: float,
-        session_id: str = None
+        session_id: str | None = None
     ) -> int:
         """
         Log a skill selection.
@@ -189,8 +189,8 @@ class LifecycleManager:
         self,
         selection_id: int,
         status: str,
-        error_message: str = None,
-        execution_time: float = None
+        error_message: str | None = None,
+        execution_time: float | None = None
     ):
         """
         Log selection result.
@@ -327,10 +327,10 @@ class LifecycleManager:
     def should_trigger_synthesis(
         self,
         query: str,
-        context: str = None,
-        failure_history: List[Dict] = None,
-        agent_context: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        context: str | None = None,
+        failure_history: list[dict] | None = None,
+        agent_context: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """
         Check if synthesis should be triggered, with identity awareness.
         
@@ -435,7 +435,7 @@ class LifecycleManager:
         
         return result
     
-    def _log_synthesis_trigger(self, query: str, result: Dict[str, Any]):
+    def _log_synthesis_trigger(self, query: str, result: dict[str, Any]):
         """Log synthesis trigger"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -462,7 +462,7 @@ class LifecycleManager:
         conn.commit()
         conn.close()
     
-    def _generate_skill_spec(self, query: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _generate_skill_spec(self, query: str, result: dict[str, Any]) -> dict[str, Any]:
         """Generate skill specification"""
         return {
             'name': f"synthesized_skill_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
@@ -473,7 +473,7 @@ class LifecycleManager:
             'timestamp': datetime.now().isoformat()
         }
     
-    def get_failure_statistics(self) -> Dict[str, Any]:
+    def get_failure_statistics(self) -> dict[str, Any]:
         """Get failure statistics"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -510,7 +510,7 @@ class LifecycleManager:
             'repeated_patterns': repeated_patterns
         }
     
-    def get_pending_synthesis_triggers(self) -> List[Dict[str, Any]]:
+    def get_pending_synthesis_triggers(self) -> list[dict[str, Any]]:
         """Get pending synthesis triggers"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -542,7 +542,7 @@ class LifecycleManager:
 _lifecycle_manager: Optional[LifecycleManager] = None
 
 
-def init_lifecycle_system(db_path: str = None):
+def init_lifecycle_system(db_path: str | None = None):
     """
     Initialize lifecycle management system.
     
@@ -556,7 +556,7 @@ def init_lifecycle_system(db_path: str = None):
 
 
 def log_selection_and_check(query: str, selected_skill: str, strategy: str,
-                          confidence: float, session_id: str = None) -> int:
+                          confidence: float, session_id: str | None = None) -> int:
     """
     Log selection and check if synthesis needed.
     
@@ -582,9 +582,9 @@ def log_selection_and_check(query: str, selected_skill: str, strategy: str,
 
 def check_synthesis_needed(
     query: str, 
-    context: str = None,
-    agent_context: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+    context: str | None = None,
+    agent_context: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
     """Check if synthesis is needed for query (identity-aware)"""
     if _lifecycle_manager is None:
         return {'should_synthesize': False, 'confidence': 0.0}
@@ -596,7 +596,7 @@ def check_synthesis_needed(
     )
 
 
-def get_lifecycle_statistics() -> Dict[str, Any]:
+def get_lifecycle_statistics() -> dict[str, Any]:
     """Get lifecycle statistics"""
     if _lifecycle_manager is None:
         return {'total_failures': 0, 'failures_by_skill': {}, 'repeated_patterns': 0}

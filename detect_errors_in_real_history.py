@@ -122,7 +122,7 @@ def detect_errors_in_history(history_path: str = os.path.join(os.environ.get("HE
         patterns_count[pattern] = patterns_count.get(pattern, 0) + 1
     
     if patterns_count:
-        print(f"\n📊 Detected patterns:")
+        print("\n📊 Detected patterns:")
         for pattern, count in sorted(patterns_count.items(), key=lambda x: -x[1]):
             print(f"   {pattern}: {count}")
     

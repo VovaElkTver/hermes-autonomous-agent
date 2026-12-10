@@ -22,7 +22,7 @@ Semantic search по planning artifacts — в LanceDB-слое (gateway/plannin
 import os
 import time
 import logging
-from typing import Optional, Any
+from typing import Optional, Any, Dict
 
 logger = logging.getLogger(__name__)
 

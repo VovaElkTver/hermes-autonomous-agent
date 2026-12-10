@@ -34,6 +34,8 @@ _HERMES_CORE_TOOLS = [
     "computer_use",
     # Service-gated connector account status and authorization links.
     "manage_connections",
+    # Matrix room send-ban control (Вл 07.12): mute/unmute room sends via allowed-user DM directives.
+    "matrix_room_ban",
 ]
 
 # Webhook payloads are untrusted third-party content: no file/system execution.

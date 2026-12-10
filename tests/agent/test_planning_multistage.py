@@ -6,6 +6,7 @@ honours max_revisions, and requirement coverage is checked against CONTRACT.
 """
 
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -18,7 +19,9 @@ from agent.planning_multistage import (
     FileArtifactStore,
     MultiStagePlanner,
     PlanningBudgetExhausted,
+    PlanningError,
     PlannerConfig,
+    _drop_extra_keys,
 )
 
 
@@ -451,3 +454,80 @@ def test_salvage_json_strips_fences_and_prose(tmpdir):
     prose = "Вот результат:\n{\"a\": {\"b\": 2}}\nЧто-то ещё."
     assert _salvage_json(prose) == '{"a": {"b": 2}}'
     assert _salvage_json('{"ok": true}') == '{"ok": true}'
+
+
+def test_contract_hallucinated_extra_fields_repaired_locally(tmpdir, caplog):
+    """Regression (w-0057 PlanningError): the planner model persistently appends
+    out-of-schema fields to requirements (id_dup_check / description_note / id_note).
+    extra="forbid" rejected the whole contract and re-prompting did not help (the model
+    repeats itself) -> PlanningError, plan never built. Now: out-of-schema keys are
+    stripped and validated locally (required fields + ID-uniqueness still enforced), so
+    one hallucinated field no longer kills the plan, and the strip is logged."""
+    contract_with_extras = json.dumps({
+        "goal": "add restore",
+        "requirements": [{"id": "R1", "description": "restore works",
+                          "acceptance": ["roundtrip test passes"],
+                          "id_dup_check": True, "description_note": "x", "id_note": "y"}],
+        "constraints": [], "non_goals": [], "unknowns": [],
+        "planning_meta": "hallucinated",
+    }, ensure_ascii=False)
+    calls = []
+    script = [
+        lambda r, u: contract_with_extras,   # contract: extras on first AND only attempt
+        lambda r, u: RESEARCH_OK,
+        lambda r, u: STRATEGY_OK,
+        lambda r, u: PLAN_OK,
+        lambda r, u: REVIEW_OK,
+    ]
+    store = FileArtifactStore(str(tmpdir))
+    planner = MultiStagePlanner(config=Cfg(), run_stage=make_runner(script, calls), store=store)
+    with caplog.at_level(logging.WARNING, logger="agent.planning_multistage"):
+        result = run(planner.plan(task="восстановление состояния"))
+
+    assert result["status"] == "approved", result
+    contract_calls = [c for c in calls if c["role"] == "contract"]
+    assert len(contract_calls) == 1, (
+        f"extras should be stripped locally (no re-prompt); "
+        f"contract called {len(contract_calls)} time(s)")
+    assert "срезаны поля вне схемы" in caplog.text, "strip should be logged for observability"
+
+
+def test_contract_missing_required_field_still_fails(tmpdir):
+    """The fix only strips out-of-schema keys — it does NOT make the schema lenient. A
+    contract missing a required field (acceptance) is a real error and must still fail
+    (PlanningError), not be silently accepted."""
+    bad_contract = json.dumps({
+        "goal": "g",
+        "requirements": [{"id": "R1", "description": "d"}],  # no acceptance
+        "constraints": [], "non_goals": [], "unknowns": [],
+    }, ensure_ascii=False)
+
+    def runner(*, role, model_alias, system_prompt, user_prompt):
+        return bad_contract
+
+    planner = MultiStagePlanner(config=Cfg(), run_stage=runner, store=FileArtifactStore(str(tmpdir)))
+    with pytest.raises(PlanningError):
+        run(planner.plan(task="x"))
+
+
+def test_drop_extra_keys_strips_by_loc():
+    """Unit: the helper removes keys named by extra_forbidden locs (nested + top-level)
+    and returns their dotted paths; legit/required keys are left intact."""
+    data = {
+        "goal": "g",
+        "requirements": [{"id": "R1", "description": "d", "acceptance": ["a"],
+                          "id_dup_check": True, "description_note": "x"}],
+        "extra_top": 1,
+    }
+    errors = [
+        {"loc": ("extra_top",), "type": "extra_forbidden"},
+        {"loc": ("requirements", 0, "id_dup_check"), "type": "extra_forbidden"},
+        {"loc": ("requirements", 0, "description_note"), "type": "extra_forbidden"},
+    ]
+    cleaned, dropped = _drop_extra_keys(data, errors)
+    assert cleaned == {
+        "goal": "g",
+        "requirements": [{"id": "R1", "description": "d", "acceptance": ["a"]}],
+    }
+    assert set(dropped) == {"extra_top", "requirements.0.id_dup_check",
+                            "requirements.0.description_note"}

@@ -77,6 +77,10 @@ class Phase4Integration:
             selection_strategy: Default selection strategy to use
         """
         self.cache_dir = cache_dir
+        # sqlite3.connect does not create parent dirs; isolated test-home
+        # fixtures have no cache/, which crashed every GatewayRunner bootstrap
+        # (573 deploy-gate failures vs baseline 19c61364). Materialize it here.
+        os.makedirs(cache_dir, exist_ok=True)
         self.selection_strategy = selection_strategy
         
         # Database paths
@@ -120,9 +124,9 @@ class Phase4Integration:
         self,
         session_id: str,
         message: str,
-        context: str = None,
-        agent_context: Dict[str, Any] = None
-    ) -> Dict[str, Any]:
+        context: str | None = None,
+        agent_context: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """
         Process inbound message with full Phase 4 pipeline.
         
@@ -209,7 +213,7 @@ class Phase4Integration:
         
         return result
     
-    def analyze_session(self, session_id: str) -> Dict[str, Any]:
+    def analyze_session(self, session_id: str) -> dict[str, Any]:
         """
         Perform post-hoc session analysis with System 2.
         
@@ -238,7 +242,7 @@ class Phase4Integration:
                 'error': str(e)
             }
     
-    def get_statistics(self) -> Dict[str, Any]:
+    def get_statistics(self) -> dict[str, Any]:
         """
         Get comprehensive statistics from all Phase 4 subsystems.
         
@@ -294,9 +298,9 @@ def get_phase4_integration() -> Optional[Phase4Integration]:
 def process_message(
     session_id: str, 
     message: str, 
-    context: str = None,
-    agent_context: Dict[str, Any] = None
-) -> Dict[str, Any]:
+    context: str | None = None,
+    agent_context: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """
     Process message with Phase 4 pipeline.
     
@@ -328,7 +332,7 @@ def process_message(
     )
 
 
-def analyze_session(session_id: str) -> Dict[str, Any]:
+def analyze_session(session_id: str) -> dict[str, Any]:
     """Analyze session with Phase 4"""
     if _phase4_integration is None:
         return {'session_id': session_id, 'error': 'System not initialized'}
@@ -336,7 +340,7 @@ def analyze_session(session_id: str) -> Dict[str, Any]:
     return _phase4_integration.analyze_session(session_id)
 
 
-def get_phase4_statistics() -> Dict[str, Any]:
+def get_phase4_statistics() -> dict[str, Any]:
     """Get Phase 4 statistics"""
     if _phase4_integration is None:
         return {'error': 'System not initialized'}

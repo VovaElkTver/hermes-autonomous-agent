@@ -1,0 +1,10 @@
+# Conversation Graph System — packaged as the pyproject extra `agent-session`
+# (see [project.optional-dependencies] in pyproject.toml).
+#
+# ladybug restored 2026-12-08 (peer commits 66da2e9c8b9 + ace96c8b255 via -next;
+# fleet-owner directive: LadybugDB = primary graph storage, NetworkX = fallback).
+# The earlier removal note was factually wrong: PyPI ladybug 0.23.1 ships cp314
+# wheels (manylinux x86_64/aarch64, musllinux, win_amd64/win_arm64, macOS) —
+# verified against PyPI 2026-12-08. Install path: pip install ".[agent-session]".
+networkx>=3.0
+ladybug>=0.23.1

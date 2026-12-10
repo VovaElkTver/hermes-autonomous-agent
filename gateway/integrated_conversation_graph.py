@@ -13,7 +13,7 @@
 
 import os
 import sys
-from typing import List, Dict, Optional, Any
+from typing import Optional, Any
 
 # Добавляем путь проекта
 project_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,10 +23,13 @@ if project_path not in sys.path:
 from gateway.global_identity import get_identity_info
 from gateway.conversation_graph_db import ConversationGraphDB
 
-# LadybugDB backend (primary)
+# LadybugDB backend (primary). Detection reflects the ladybug PACKAGE
+# availability (the wrapper module imports cleanly even without it and keeps
+# its own LADYBUG_AVAILABLE=False), so backend="auto" falls back to NetworkX
+# instead of crashing when the extra is not installed.
 try:
-    from gateway.ladybug_graph_db import LadybugGraphDB
-    LADYBUG_BACKEND = True
+    from gateway.ladybug_graph_db import LadybugGraphDB, LADYBUG_AVAILABLE as _LB_PKG_AVAILABLE
+    LADYBUG_BACKEND = bool(_LB_PKG_AVAILABLE)
 except ImportError:
     LADYBUG_BACKEND = False
     LadybugGraphDB = None
@@ -42,7 +45,7 @@ class IntegratedConversationGraph:
     - Единообразную личность во всех комнатах
     """
     
-    def __init__(self, db_path: str = None, identity_info: Dict[str, str] = None,
+    def __init__(self, db_path: str | None = None, identity_info: dict[str, str] | None = None,
                  backend: str = "auto"):
         """
         Args:
@@ -134,8 +137,8 @@ class IntegratedConversationGraph:
     def cross_context_search_with_identity(self,
                                           query: str,
                                           require_same_identity: bool = True,
-                                          exclude_rooms: List[str] = [],
-                                          limit: int = 20) -> List[Dict[str, Any]]:
+                                          exclude_rooms: list[str] | None = None,
+                                          limit: int = 20) -> list[dict[str, Any]]:
         """
         Поиск по всем контекстам с учётом identity.
         
@@ -148,6 +151,7 @@ class IntegratedConversationGraph:
         Returns:
             Список найденных сообщений
         """
+        exclude_rooms = exclude_rooms or []
         results = self.graph.cross_context_search(
             query=query,
             exclude_rooms=exclude_rooms,
@@ -163,7 +167,7 @@ class IntegratedConversationGraph:
         
         return results[:limit]
     
-    def get_room_context_with_identity(self, room_id: str) -> Dict[str, Any]:
+    def get_room_context_with_identity(self, room_id: str) -> dict[str, Any]:
         """
         Получить контекст комнаты с information об identity.
         
@@ -184,7 +188,7 @@ class IntegratedConversationGraph:
             'message_count': len(history)
         }
     
-    def get_identity_summary(self) -> Dict[str, Any]:
+    def get_identity_summary(self) -> dict[str, Any]:
         """
         Получить сводку по identity и графу.
 
@@ -208,7 +212,7 @@ class IntegratedConversationGraph:
             }
         }
     
-    def get_fork_branches(self, msg_id: str) -> List[Dict[str, Any]]:
+    def get_fork_branches(self, msg_id: str) -> list[dict[str, Any]]:
         """
         Получить все ветки форков от сообщения (только LadybugDB backend).
 

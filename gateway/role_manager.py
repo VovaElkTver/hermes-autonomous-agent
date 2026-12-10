@@ -8,17 +8,7 @@
 """
 
 import os
-import sys
 from typing import List, Dict, Optional, Any
-
-# Добавляем путь
-local_path = os.path.expanduser("~/.local/lib/python3.12/site-packages")
-if local_path not in sys.path:
-    sys.path.insert(0, local_path)
-
-project_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if project_path not in sys.path:
-    sys.path.insert(0, project_path)
 
 from gateway.global_identity import get_identity_info
 from gateway.conversation_graph_db import ConversationGraphDB
@@ -46,7 +36,7 @@ class RoleManager:
         'collaboration': ['user', 'assistant', 'reviewer', 'approver']
     }
     
-    def __init__(self, graph: ConversationGraphDB, identity_info: Dict[str, str] = None):
+    def __init__(self, graph: ConversationGraphDB, identity_info: dict[str, str] | None = None):
         """
         Args:
             graph: Граф диалогов
@@ -86,7 +76,7 @@ class RoleManager:
             identity=identity
         )
     
-    def set_room_roles(self, room_id: str, roles: List[str]):
+    def set_room_roles(self, room_id: str, roles: list[str]):
         """
         Установить допустимые роли для комнаты.
         
@@ -108,7 +98,7 @@ class RoleManager:
         self.identity_roles[identity_name] = role
         print(f"✅ Identity {identity_name} role set: {role}")
     
-    def apply_preset(self, preset_name: str, room_id: str = None):
+    def apply_preset(self, preset_name: str, room_id: str | None = None):
         """
         Применить пресет ролей.
         
@@ -131,7 +121,7 @@ class RoleManager:
             for room in all_rooms:
                 self.set_room_roles(room, roles)
     
-    def get_role_stats(self, room_id: str = None) -> Dict[str, int]:
+    def get_role_stats(self, room_id: str | None = None) -> dict[str, int]:
         """
         Получить статистику по ролям.
         
@@ -179,8 +169,8 @@ class RoleManager:
     
     def get_messages_by_role(self, 
                             role: str, 
-                            room_id: str = None,
-                            limit: int = 50) -> List[Dict[str, Any]]:
+                            room_id: str | None = None,
+                            limit: int = 50) -> list[dict[str, Any]]:
         """
         Получить сообщения по роли.
         
@@ -235,10 +225,10 @@ def main():
     
     # 2. Добавляем сообщения с разными ролями
     print("2. Adding messages with different roles:")
-    msg1 = role_manager.add_message_with_role("debug_room", "user", "Вопрос от пользователя")
-    msg2 = role_manager.add_message_with_role("debug_room", "assistant", "Ответ ассистента")
-    msg3 = role_manager.add_message_with_role("debug_room", "observer", "Наблюдение observers")
-    msg4 = role_manager.add_message_with_role("debug_room", "moderator", "Модерация")
+    role_manager.add_message_with_role("debug_room", "user", "Вопрос от пользователя")
+    role_manager.add_message_with_role("debug_room", "assistant", "Ответ ассистента")
+    role_manager.add_message_with_role("debug_room", "observer", "Наблюдение observers")
+    role_manager.add_message_with_role("debug_room", "moderator", "Модерация")
     print()
     
     # 3. Статистика по ролям

@@ -54,7 +54,7 @@ class FastEmotionDetector:
         ]
     }
     
-    def detect(self, message: str) -> Dict[str, Any]:
+    def detect(self, message: str) -> dict[str, Any]:
         """
         Fast emotion detection.
         
@@ -88,8 +88,8 @@ class FastEmotionDetector:
     def get_tone_adjustment(
         self, 
         dominant_emotion: str,
-        agent_context: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, str]:
+        agent_context: Optional[dict[str, Any]] = None
+    ) -> dict[str, str]:
         """
         Get tone adjustment based on dominant emotion and agent identity.
         
@@ -212,8 +212,8 @@ class ReflectiveEmotionAnalyzer:
     def analyze_session(
         self,
         session_id: str,
-        messages: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
+        messages: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         """
         Analyze emotional timeline for a session.
         
@@ -275,7 +275,7 @@ class ReflectiveEmotionAnalyzer:
         
         return reflection
     
-    def _analyze_evolution(self, timeline: List[Dict]) -> Dict[str, Any]:
+    def _analyze_evolution(self, timeline: list[dict]) -> dict[str, Any]:
         """
         Analyze emotional evolution and detect trends.
         
@@ -319,7 +319,7 @@ class ReflectiveEmotionAnalyzer:
             'last_emotion': last_emotion
         }
     
-    def _generate_narrative(self, evolution: Dict, timeline: List[Dict]) -> str:
+    def _generate_narrative(self, evolution: dict, timeline: list[dict]) -> str:
         """
         Generate narrative from emotional evolution.
         
@@ -343,7 +343,7 @@ class ReflectiveEmotionAnalyzer:
         else:
             return f"Эмоции менялись в течение сессии ({first} → {last})"
     
-    def _extract_insights(self, evolution: Dict, timeline: List[Dict]) -> List[str]:
+    def _extract_insights(self, evolution: dict, timeline: list[dict]) -> list[str]:
         """
         Extract insights from emotional analysis.
         
@@ -375,7 +375,7 @@ class ReflectiveEmotionAnalyzer:
         
         return insights
     
-    def _calculate_satisfaction(self, timeline: List[Dict]) -> float:
+    def _calculate_satisfaction(self, timeline: list[dict]) -> float:
         """Calculate satisfaction score"""
         if not timeline:
             return 0.0
@@ -383,7 +383,7 @@ class ReflectiveEmotionAnalyzer:
         satisfaction_msgs = sum(1 for t in timeline if t['dominant'] == 'satisfaction')
         return satisfaction_msgs / len(timeline)
     
-    def _calculate_frustration_peak(self, timeline: List[Dict]) -> float:
+    def _calculate_frustration_peak(self, timeline: list[dict]) -> float:
         """Calculate peak frustration"""
         if not timeline:
             return 0.0
@@ -395,7 +395,7 @@ class ReflectiveEmotionAnalyzer:
         
         return max(frustration_intensities) if frustration_intensities else 0.0
     
-    def _calculate_resolution_quality(self, timeline: List[Dict]) -> float:
+    def _calculate_resolution_quality(self, timeline: list[dict]) -> float:
         """Calculate resolution quality based on final emotions"""
         if not timeline:
             return 0.0
@@ -412,7 +412,7 @@ class ReflectiveEmotionAnalyzer:
         else:
             return 0.2
     
-    def _log_reflection(self, reflection: Dict[str, Any]):
+    def _log_reflection(self, reflection: dict[str, Any]):
         """Log reflection to database"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -437,7 +437,7 @@ class ReflectiveEmotionAnalyzer:
         conn.commit()
         conn.close()
     
-    def get_session_reflection(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_session_reflection(self, session_id: str) -> Optional[dict[str, Any]]:
         """
         Get reflection for a session.
         
@@ -503,8 +503,8 @@ class TwoProcessArchitecture:
         self, 
         session_id: str, 
         message: str,
-        agent_context: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        agent_context: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """
         Process message with System 1 (fast emotions), identity-aware.
         
@@ -540,7 +540,7 @@ class TwoProcessArchitecture:
             'tone_adjustment': tone_adjustment
         }
     
-    def analyze_session_post_hoc(self, session_id: str) -> Dict[str, Any]:
+    def analyze_session_post_hoc(self, session_id: str) -> dict[str, Any]:
         """
         Analyze session with System 2 (reflective analysis).
         
@@ -560,7 +560,7 @@ class TwoProcessArchitecture:
         
         return reflection
     
-    def get_session_reflection(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_session_reflection(self, session_id: str) -> Optional[dict[str, Any]]:
         """Get stored reflection for session"""
         return self.reflective_analyzer.get_session_reflection(session_id)
 
@@ -569,7 +569,7 @@ class TwoProcessArchitecture:
 _two_process_system: Optional[TwoProcessArchitecture] = None
 
 
-def init_two_process_system(reflections_db: str = None):
+def init_two_process_system(reflections_db: str | None = None):
     """
     Initialize two-process emotional system.
     
@@ -587,8 +587,8 @@ def init_two_process_system(reflections_db: str = None):
 def process_message_with_two_process(
     session_id: str, 
     message: str,
-    agent_context: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+    agent_context: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
     """
     Process message using two-process architecture.
     
@@ -613,7 +613,7 @@ def process_message_with_two_process(
     )
 
 
-def analyze_session_with_two_process(session_id: str) -> Dict[str, Any]:
+def analyze_session_with_two_process(session_id: str) -> dict[str, Any]:
     """
     Analyze session using reflective analysis.
     
@@ -634,7 +634,7 @@ def analyze_session_with_two_process(session_id: str) -> Dict[str, Any]:
     return _two_process_system.analyze_session_post_hoc(session_id)
 
 
-def get_session_reflection_from_two_process(session_id: str) -> Optional[Dict[str, Any]]:
+def get_session_reflection_from_two_process(session_id: str) -> Optional[dict[str, Any]]:
     """Get session reflection from two-process system"""
     if _two_process_system is None:
         return None

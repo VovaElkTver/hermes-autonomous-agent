@@ -15,7 +15,7 @@ Usage:
 
 import sys
 import os
-sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from gateway.selection_strategies import SelectionStrategies, init_selection_system, select_skill
 from gateway.lifecycle_manager import LifecycleManager, init_lifecycle_system, check_synthesis_needed
@@ -204,7 +204,7 @@ def test_two_process_architecture():
         ]
         
         reflection = analyzer.analyze_session("test_session_123", session_messages)
-        print(f"\nSystem 2 (Reflective Analysis):")
+        print("\nSystem 2 (Reflective Analysis):")
         print(f"  Narrative: {reflection['narrative']}")
         print(f"  Insights: {reflection['insights']}")
         print(f"  Satisfaction: {reflection['satisfaction_score']:.2f}")
@@ -243,7 +243,7 @@ def test_phase4_integration():
             context="пользователь хочет выполнить задачу"
         )
         
-        print(f"Message processing result:")
+        print("Message processing result:")
         print(f"  Emotion: {result['emotion']['dominant'] if result['emotion'] else 'N/A'}")
         print(f"  Tone: {result['tone_adjustment']['tone'] if result['tone_adjustment'] else 'N/A'}")
         print(f"  Selection: {result['selection']['skill'] if result['selection'] else 'N/A'}")
@@ -255,13 +255,13 @@ def test_phase4_integration():
         
         # Test session analysis
         reflection = phase4.analyze_session("integration_test_session")
-        print(f"\nSession analysis:")
+        print("\nSession analysis:")
         print(f"  Narrative: {reflection.get('narrative', 'N/A')}")
         print(f"  Layer summary: {reflection.get('layer_summary', 'N/A')}")
         
         # Test statistics
         stats = phase4.get_statistics()
-        print(f"\nStatistics:")
+        print("\nStatistics:")
         print(f"  Selection stats: {stats.get('selection', {})}")
         print(f"  Lifecycle stats: {stats.get('lifecycle', {})}")
         
@@ -275,7 +275,7 @@ def test_database_creation():
     print("="*60)
     
     with tempfile.TemporaryDirectory() as tmpdir:
-        phase4 = init_phase4_system(tmpdir)
+        init_phase4_system(tmpdir)
         
         # Check that all databases were created
         expected_dbs = [

@@ -101,7 +101,7 @@ class SeparatedLayerIntegration:
         selected_skill: str,
         strategy: str,
         confidence: float,
-        session_id: str = None
+        session_id: str | None = None
     ) -> int:
         """
         Log selection to selection database (stable layer).
@@ -141,8 +141,8 @@ class SeparatedLayerIntegration:
     def log_emotional_context(
         self,
         query: str,
-        signals: Dict[str, Any],
-        session_id: str = None
+        signals: dict[str, Any],
+        session_id: str | None = None
     ) -> int:
         """
         Log emotional context to emotional database (unstable layer).
@@ -183,7 +183,7 @@ class SeparatedLayerIntegration:
         
         return emotion_id
     
-    def _calculate_stability(self, signals: Dict[str, Any]) -> float:
+    def _calculate_stability(self, signals: dict[str, Any]) -> float:
         """
         Calculate stability score for emotional signals.
         
@@ -215,8 +215,8 @@ class SeparatedLayerIntegration:
     def should_warn(
         self,
         selection_confidence: float,
-        emotional_signals: Dict[str, Any]
-    ) -> Optional[List[str]]:
+        emotional_signals: dict[str, Any]
+    ) -> Optional[list[str]]:
         """
         Check if warning should be issued (non-blocking).
         
@@ -250,7 +250,7 @@ class SeparatedLayerIntegration:
         
         return warnings if warnings else None
     
-    def get_session_summary(self, session_id: str) -> Dict[str, Any]:
+    def get_session_summary(self, session_id: str) -> dict[str, Any]:
         """
         Get summary for a session from both databases.
         
@@ -302,8 +302,8 @@ _layer_integration: Optional[SeparatedLayerIntegration] = None
 
 
 def init_layer_separation(
-    selection_db: str = None,
-    emotion_db: str = None
+    selection_db: str | None = None,
+    emotion_db: str | None = None
 ):
     """
     Initialize layer separation system.
@@ -327,9 +327,9 @@ def log_selection_with_layers(
     selected_skill: str,
     strategy: str,
     confidence: float,
-    emotional_signals: Dict[str, Any] = None,
-    session_id: str = None
-) -> Dict[str, Any]:
+    emotional_signals: dict[str, Any] | None = None,
+    session_id: str | None = None
+) -> dict[str, Any]:
     """
     Log selection and emotional context with separated layers.
     
@@ -375,7 +375,7 @@ def log_selection_with_layers(
     }
 
 
-def get_layer_session_summary(session_id: str) -> Dict[str, Any]:
+def get_layer_session_summary(session_id: str) -> dict[str, Any]:
     """Get session summary from separated layers"""
     if _layer_integration is None:
         return {'session_id': session_id, 'selections': 0, 'emotional_logs': 0}

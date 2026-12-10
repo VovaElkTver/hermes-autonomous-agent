@@ -40,7 +40,7 @@ class HistoryMigrator:
         print(f"📊 Output graph: {output_graph_path}")
         print()
     
-    def migrate(self) -> Dict[str, Any]:
+    def migrate(self) -> dict[str, Any]:
         """Выполнить миграцию"""
         conn = sqlite3.connect(self.state_db_path)
         conn.row_factory = sqlite3.Row
@@ -79,7 +79,7 @@ class HistoryMigrator:
         finally:
             conn.close()
     
-    def _load_sessions(self, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    def _load_sessions(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
         """Загрузить сессии"""
         cursor = conn.execute("""
             SELECT id, source, chat_id, display_name, started_at, ended_at
@@ -100,7 +100,7 @@ class HistoryMigrator:
         
         return sessions
     
-    def _load_messages(self, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    def _load_messages(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
         """Загрузить сообщения"""
         cursor = conn.execute("""
             SELECT id, session_id, role, content, timestamp, tool_name
@@ -122,7 +122,7 @@ class HistoryMigrator:
         
         return messages
     
-    def _build_graph(self, sessions: List[Dict[str, Any]], messages: List[Dict[str, Any]]):
+    def _build_graph(self, sessions: list[dict[str, Any]], messages: list[dict[str, Any]]):
         """Построить граф"""
         # Создаём узлы для сессий (комнат)
         for session in sessions:
@@ -207,7 +207,7 @@ class HistoryMigrator:
         with open(self.output_graph_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     
-    def _get_stats(self) -> Dict[str, Any]:
+    def _get_stats(self) -> dict[str, Any]:
         """Получить статистику"""
         rooms = []
         messages_count = 0
@@ -227,8 +227,9 @@ class HistoryMigrator:
 
 def main():
     """Главная функция"""
-    state_db = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "state.db")
-    output_graph = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "conversation_graph_migrated.json")
+    _home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+    state_db = os.path.join(_home, "state.db")
+    output_graph = os.path.join(_home, "conversation_graph_migrated.json")
     
     migrator = HistoryMigrator(state_db, output_graph)
     migrator.migrate()

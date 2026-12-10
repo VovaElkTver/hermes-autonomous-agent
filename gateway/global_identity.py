@@ -37,7 +37,7 @@ def init_global_identity(config_path: Optional[str] = None) -> AgentIdentity:
         _global_identity = create_identity_from_config(config_path)
         _identity_metadata = get_identity_metadata(config_path)
         
-        print(f"✅ Global AgentIdentity initialized from config:")
+        print("✅ Global AgentIdentity initialized from config:")
         print(f"   Family: {_identity_metadata['family']}")
         print(f"   Instance: {_identity_metadata['instance']}")
         print(f"   Name: {_global_identity.name}")

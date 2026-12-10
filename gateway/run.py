@@ -2184,8 +2184,10 @@ from gateway.run_shutdown import GatewayShutdownMixin, _resolve_gateway_exit_ver
 from gateway.run_busy import GatewayBusySessionMixin
 from gateway.run_config_loaders import GatewayConfigLoadersMixin
 # Phase 4i: Emotional system integration
-from gateway.emotional_integration import init_emotional_system, process_inbound_message, check_session_alerts
-from gateway.phase4_integration import init_phase4_system, process_message
+from gateway.emotional_integration import init_emotional_system
+from gateway.phase4_integration import init_phase4_system
+from gateway.run_conversation_graph import GatewayConversationGraphMixin
+from gateway.run_planning_integration import initialize_planning_bridge, should_initialize_planning_bridge
 from gateway.run_startup import GatewayStartupMixin, _own_policy_envs
 from gateway.run_watchers import GatewaySessionWatchersMixin
 from gateway.run_notifications import GatewayNotificationsMixin
@@ -2195,7 +2197,6 @@ from gateway.run_agent_cache import GatewayAgentCacheMixin
 from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
 from gateway.run_plugin_rewire import GatewayPluginRewireMixin
 from gateway.run_agent_session import GatewayAgentSessionMixin
-from gateway.run_conversation_graph import GatewayConversationGraphMixin
 from gateway.platforms.base import (
     BasePlatformAdapter,
     _reply_anchor_for_event,
@@ -3449,7 +3450,7 @@ class GatewayRunner(
         self._init_session_db()
         self._init_registries_and_clocks()
         
-        # Initialize emotional system integration (Phase 4i)
+                # Initialize emotional system integration (Phase 4i)
         # Canonical location: $HERMES_HOME/cache/emotional_context.db (matches
         # phase4_integration.py and layer_separation.py — single DB for both usages).
         _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")

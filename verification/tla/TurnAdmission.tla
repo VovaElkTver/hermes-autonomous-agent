@@ -23,7 +23,8 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
  Sessions, \* finite set of session ids
- MaxWait \* wait budget in ticks (e.g. 2)
+ MaxWait, \* wait budget in ticks (e.g. 2)
+ MaxPending \* queue-length bound: finite abstraction for TLC; the production queue is unbounded, and the mutual-exclusion invariants below are bound-independent
 
 VARIABLES
  pending, \* [s \in Sessions -> Nat] waiters currently queued
@@ -48,9 +49,14 @@ Init ==
  * RequestTurn(s): a message arrives for session s — it joins the queue.
  * Mirrors SessionTurnLeaseRegistry.acquire() incrementing pending_acquires
  * before awaiting the asyncio lock.
+ * The queue length is bounded by MaxPending — a finite-abstraction bound for
+ * TLC (an unbounded Nat counter makes the state space infinite and the model
+ * check non-terminating). Mutual exclusion does not depend on the bound.
  ***)
 RequestTurn(s) ==
- pending' = [pending EXCEPT ![s] = @ + 1]
+ /\ pending[s] < MaxPending
+ /\ pending' = [pending EXCEPT ![s] = @ + 1]
+ /\ UNCHANGED <<holder, timer>>
 
 (***
  * GrantTurn(s): the lease slot is free and waiters are queued -> one waiter is

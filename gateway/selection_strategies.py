@@ -122,7 +122,7 @@ class SelectionStrategies:
         conn.close()
     
     # === STRATEGY A: Random Baseline ===
-    def select_random(self, query: str, available_skills: List[str]) -> Dict[str, Any]:
+    def select_random(self, query: str, available_skills: list[str]) -> dict[str, Any]:
         """
         Random selection (baseline control).
         
@@ -147,7 +147,7 @@ class SelectionStrategies:
         }
     
     # === STRATEGY B: Category Matching ===
-    def select_by_category(self, query: str, available_skills: List[str]) -> Dict[str, Any]:
+    def select_by_category(self, query: str, available_skills: list[str]) -> dict[str, Any]:
         """
         Category-based matching.
         
@@ -198,7 +198,7 @@ class SelectionStrategies:
         }
     
     # === STRATEGY C: Naive Semantic (placeholder) ===
-    def select_semantic(self, query: str, available_skills: List[str]) -> Dict[str, Any]:
+    def select_semantic(self, query: str, available_skills: list[str]) -> dict[str, Any]:
         """
         Semantic matching using embeddings (placeholder).
         
@@ -216,7 +216,7 @@ class SelectionStrategies:
         return result
     
     # === STRATEGY D: Hierarchical ===
-    def select_hierarchical(self, query: str, available_skills: List[str]) -> Dict[str, Any]:
+    def select_hierarchical(self, query: str, available_skills: list[str]) -> dict[str, Any]:
         """
         Hierarchical selection: domain → category → specific skill.
         
@@ -282,9 +282,9 @@ class SelectionStrategies:
         self, 
         query: str, 
         context: str, 
-        available_skills: List[str],
-        agent_context: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        available_skills: list[str],
+        agent_context: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """
         Context-aware hierarchical selection with identity adaptation.
         
@@ -367,12 +367,12 @@ class SelectionStrategies:
     def select_skill(
         self,
         query: str,
-        available_skills: List[str],
+        available_skills: list[str],
         strategy: str = 'D_hierarchical',
-        context: str = None,
-        session_id: str = None,
-        agent_context: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        context: str | None = None,
+        session_id: str | None = None,
+        agent_context: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         """
         Unified skill selection API with identity context.
         
@@ -421,8 +421,8 @@ class SelectionStrategies:
         self,
         query: str,
         context: str,
-        result: Dict[str, Any],
-        session_id: str = None
+        result: dict[str, Any],
+        session_id: str | None = None
     ):
         """Log selection to database"""
         conn = sqlite3.connect(self.db_path)
@@ -451,9 +451,9 @@ class SelectionStrategies:
         self,
         selection_id: int,
         status: str,
-        quality: float = None,
-        execution_time: float = None,
-        error_message: str = None
+        quality: float | None = None,
+        execution_time: float | None = None,
+        error_message: str | None = None
     ):
         """
         Log selection result.
@@ -478,7 +478,7 @@ class SelectionStrategies:
         conn.commit()
         conn.close()
     
-    def get_statistics(self) -> Dict[str, Any]:
+    def get_statistics(self) -> dict[str, Any]:
         """Get selection statistics"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -525,7 +525,7 @@ class SelectionStrategies:
 _selection_system: Optional[SelectionStrategies] = None
 
 
-def init_selection_system(db_path: str = None):
+def init_selection_system(db_path: str | None = None):
     """
     Initialize selection system.
     
@@ -540,12 +540,12 @@ def init_selection_system(db_path: str = None):
 
 def select_skill(
     query: str,
-    available_skills: List[str],
+    available_skills: list[str],
     strategy: str = 'D_hierarchical',
-    context: str = None,
-    session_id: str = None,
-    agent_context: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+    context: str | None = None,
+    session_id: str | None = None,
+    agent_context: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
     """
     Select skill using configured strategy.
     
@@ -575,7 +575,7 @@ def select_skill(
     )
 
 
-def get_selection_statistics() -> Dict[str, Any]:
+def get_selection_statistics() -> dict[str, Any]:
     """Get selection statistics"""
     if _selection_system is None:
         return {'total_selections': 0, 'strategy_stats': {}, 'success_rate': 0.0}

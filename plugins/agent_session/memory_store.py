@@ -7,9 +7,15 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-import lancedb
-import numpy as np
-import pyarrow as pa
+try:  # agent-session extra may be absent — store stays inert until installed
+    import lancedb
+    import numpy as np
+    import pyarrow as pa
+except ImportError as _exc:
+    lancedb = None
+    np = None
+    pa = None
+    _IMPORT_ERROR = _exc
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +32,12 @@ class LanceDBMemoryStore:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.mkdir(parents=True, exist_ok=True)
+
+        if lancedb is None:
+            raise RuntimeError(
+                "agent_session: lancedb/pyarrow/numpy not installed — "
+                'install the agent-session extra (pip install ".[agent-session]")'
+            ) from _IMPORT_ERROR
 
         # Подключиться к LanceDB
         self.db = lancedb.connect(str(self.db_path))

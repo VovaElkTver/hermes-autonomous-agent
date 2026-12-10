@@ -447,20 +447,27 @@ class ToolCallGuardrailController:
         Returns:
             True if rule applies.
         """
-        # Check sources
+        # Check sources — OR semantics: rule applies if ANY source matches
+        # (was: AND — first non-matching tool:X returned False, rejecting
+        #  rules like sources: ["tool:terminal", "tool:file_write"])
         tool_sources = [s for s in rule.sources if s == "tool" or s.startswith("tool:")]
         if not tool_sources:
             return False
 
-        # Check if rule specifies tool name
+        any_match = False
         for source in tool_sources:
-            if source.startswith("tool:"):
+            if source == "tool":
+                # "tool" matches all tools
+                any_match = True
+                break
+            elif source.startswith("tool:"):
                 # Rule specifies exact tool name
-                if source.split(":", 1)[1] != tool_name:
-                    return False
-            elif source == "tool":
-                # Rule applies to all tools
-                pass
+                if source.split(":", 1)[1] == tool_name:
+                    any_match = True
+                    break
+
+        if not any_match:
+            return False
 
         # Check path globs (if any)
         if rule.globs:

@@ -340,7 +340,6 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
     checkpoint_parts = [_INTERRUPT_SCAFFOLD_MARKER]
     
     # TTSR text-pattern check (optional, non-blocking)
-    ttsr_triggered = False
     ttsr_rules = []
     if TTSR_AVAILABLE and hasattr(agent, '_ttsr_engine') and agent._ttsr_engine:
         try:
@@ -372,7 +371,6 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
                     
                     # If interrupt_mode is 'interrupt', add to checkpoint
                     if cond.rule.interrupt_mode == "interrupt":
-                        ttsr_triggered = True
                         checkpoint_parts.append(f"TTSR interrupt: {cond.rule.name} ({source_type})")
         except Exception as e:
             # Non-blocking: log but don't crash

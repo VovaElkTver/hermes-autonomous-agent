@@ -28,7 +28,7 @@ def test_emotional_tone_adaptation():
     
     # Test 1a: No identity context (baseline)
     result_baseline = process_message_with_two_process("test_session", message)
-    print(f"\nBaseline (no identity):")
+    print("\nBaseline (no identity):")
     print(f"  Emotion: {result_baseline['emotion']['dominant']}")
     print(f"  Tone: {result_baseline['tone_adjustment']['tone']}")
     print(f"  Verbosity: {result_baseline['tone_adjustment']['verbosity']}")
@@ -47,7 +47,7 @@ def test_emotional_tone_adaptation():
         message,
         agent_context=expert_context
     )
-    print(f"\nExpert role:")
+    print("\nExpert role:")
     print(f"  Emotion: {result_expert['emotion']['dominant']}")
     print(f"  Tone: {result_expert['tone_adjustment']['tone']}")
     print(f"  Verbosity: {result_expert['tone_adjustment']['verbosity']}")
@@ -68,7 +68,7 @@ def test_emotional_tone_adaptation():
         message,
         agent_context=empathetic_context
     )
-    print(f"\nEmpathetic role:")
+    print("\nEmpathetic role:")
     print(f"  Emotion: {result_empathetic['emotion']['dominant']}")
     print(f"  Tone: {result_empathetic['tone_adjustment']['tone']}")
     print(f"  Empathy level: {result_empathetic['tone_adjustment'].get('empathy_level', 'N/A')}")
@@ -88,7 +88,7 @@ def test_emotional_tone_adaptation():
         message,
         agent_context=direct_context
     )
-    print(f"\nValues ['direct', 'respectful']:")
+    print("\nValues ['direct', 'respectful']:")
     print(f"  Directness: {result_direct['tone_adjustment'].get('directness', 'N/A')}")
     print(f"  Formality: {result_direct['tone_adjustment'].get('formality', 'N/A')}")
     
@@ -122,7 +122,7 @@ def test_skill_selection_with_identity():
         strategy='E_context_aware',
         agent_context=expert_context
     )
-    print(f"\nExpert role (prefers ops, file):")
+    print("\nExpert role (prefers ops, file):")
     print(f"  Selected: {result_expert['skill']}")
     print(f"  Category: {result_expert.get('category', 'N/A')}")
     print(f"  Confidence: {result_expert['confidence']}")
@@ -145,7 +145,7 @@ def test_skill_selection_with_identity():
         strategy='E_context_aware',
         agent_context=creative_context
     )
-    print(f"\nCreative role (prefers file, web):")
+    print("\nCreative role (prefers file, web):")
     print(f"  Selected: {result_creative['skill']}")
     print(f"  Category: {result_creative.get('category', 'N/A')}")
     print(f"  Confidence: {result_creative['confidence']}")
@@ -158,7 +158,7 @@ def test_skill_selection_with_identity():
         available_skills, 
         strategy='E_context_aware'
     )
-    print(f"\nBaseline (no identity):")
+    print("\nBaseline (no identity):")
     print(f"  Selected: {result_baseline['skill']}")
     print(f"  Confidence: {result_baseline['confidence']}")
     print(f"  Identity context: {result_baseline.get('identity_context', False)}")
@@ -181,7 +181,7 @@ def test_synthesis_triggers_with_identity():
     
     # Test 3a: Baseline (default threshold = 1.0)
     result_baseline = check_synthesis_needed(query)
-    print(f"\nBaseline (default threshold 1.0):")
+    print("\nBaseline (default threshold 1.0):")
     print(f"  Should synthesize: {result_baseline['should_synthesize']}")
     print(f"  Complexity: {result_baseline['complexity_score']}")
     print(f"  Identity aware: {result_baseline.get('identity_aware', False)}")
@@ -194,7 +194,7 @@ def test_synthesis_triggers_with_identity():
         'session_id': 'test_expert'
     }
     result_expert = check_synthesis_needed(query, agent_context=expert_context)
-    print(f"\nExpert role (threshold 0.7):")
+    print("\nExpert role (threshold 0.7):")
     print(f"  Should synthesize: {result_expert['should_synthesize']}")
     print(f"  Complexity: {result_expert['complexity_score']}")
     print(f"  Threshold: {result_expert['complexity_threshold']}")
@@ -211,7 +211,7 @@ def test_synthesis_triggers_with_identity():
         'session_id': 'test_assistant'
     }
     result_assistant = check_synthesis_needed(query, agent_context=assistant_context)
-    print(f"\nAssistant role (threshold 1.2):")
+    print("\nAssistant role (threshold 1.2):")
     print(f"  Should synthesize: {result_assistant['should_synthesize']}")
     print(f"  Complexity: {result_assistant['complexity_score']}")
     print(f"  Threshold: {result_assistant['complexity_threshold']}")
@@ -226,7 +226,7 @@ def test_synthesis_triggers_with_identity():
         'session_id': 'test_thorough'
     }
     result_thorough = check_synthesis_needed(query, agent_context=thorough_context)
-    print(f"\nValues ['thorough', 'analytical'] (threshold 1.2 - 0.2 = 1.0):")
+    print("\nValues ['thorough', 'analytical'] (threshold 1.2 - 0.2 = 1.0):")
     print(f"  Should synthesize: {result_thorough['should_synthesize']}")
     print(f"  Complexity: {result_thorough['complexity_score']}")
     print(f"  Threshold: {result_thorough['complexity_threshold']}")
@@ -267,7 +267,7 @@ def test_full_pipeline_with_identity():
         agent_context=expert_context
     )
     
-    print(f"\nFull pipeline with expert identity:")
+    print("\nFull pipeline with expert identity:")
     print(f"  Session: {result['session_id']}")
     print(f"  Emotion: {result['emotion']['dominant']}")
     print(f"  Tone: {result['tone_adjustment']['tone']}")

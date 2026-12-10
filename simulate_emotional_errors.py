@@ -62,7 +62,7 @@ class EmotionalErrorSimulator:
         conn.close()
         print(f"📊 Loaded {len(self.history)} emotional records")
     
-    def simulate_error_detection(self, window_size: int = 5) -> Dict[str, Any]:
+    def simulate_error_detection(self, window_size: int = 5) -> dict[str, Any]:
         """
         Simulate error detection on historical data.
         
@@ -144,7 +144,7 @@ class EmotionalErrorSimulator:
         
         return stats
     
-    def analyze_patterns(self, stats: Dict[str, Any]):
+    def analyze_patterns(self, stats: dict[str, Any]):
         """Analyze detected patterns and correlations."""
         print("\n" + "="*70)
         print("EMOTIONAL ERROR SIMULATION RESULTS")
@@ -153,7 +153,7 @@ class EmotionalErrorSimulator:
         print(f"\n📈 Total messages analyzed: {stats['total_analyzed']}")
         print(f"🚨 Error signals detected: {stats['signals_detected']} ({stats['signals_detected']/stats['total_analyzed']*100:.1f}%)")
         
-        print(f"\n📊 Detected patterns:")
+        print("\n📊 Detected patterns:")
         for pattern, count in sorted(stats['patterns'].items(), key=lambda x: -x[1]):
             print(f"   {pattern}: {count}")
         
@@ -170,7 +170,7 @@ class EmotionalErrorSimulator:
             print("   (All detected errors were followed by negative or neutral emotions)")
         
         # Correlation analysis
-        print(f"\n🔗 Correlation insights:")
+        print("\n🔗 Correlation insights:")
         
         frustration_spikes = stats['patterns'].get('frustration_spike', 0)
         confusion_loops = stats['patterns'].get('confusion_loop', 0)

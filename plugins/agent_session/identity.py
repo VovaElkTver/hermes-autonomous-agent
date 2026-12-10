@@ -38,7 +38,7 @@ class AgentIdentity:
             json.dump(self.to_dict(), f, indent=2)
     
     @classmethod
-    def load(cls, path: Path) -> "AgentIdentity":
+    def load(cls, path: Path) -> AgentIdentity:
         """Загрузить из файла."""
         if not path.exists():
             return cls(name="agent", role="assistant")
