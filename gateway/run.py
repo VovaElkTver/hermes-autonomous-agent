@@ -2196,6 +2196,7 @@ from gateway.run_goals import GatewayGoalsMixin
 from gateway.run_agent_cache import GatewayAgentCacheMixin
 from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
 from gateway.run_plugin_rewire import GatewayPluginRewireMixin
+from gateway.run_agent_session import GatewayAgentSessionMixin
 from gateway.platforms.base import (
     BasePlatformAdapter,
     _reply_anchor_for_event,
@@ -3325,7 +3326,7 @@ class GatewayRunner(
     GatewayShutdownMixin, GatewayBusySessionMixin, GatewayConfigLoadersMixin, GatewayStartupMixin,
     GatewaySessionWatchersMixin, GatewayNotificationsMixin, GatewayInboundMixin, GatewayGoalsMixin,
     GatewayAgentCacheMixin, GatewayRuntimeInitMixin, GatewayProfileReconcileMixin, GatewayPluginRewireMixin,
-    GatewayPlanningForkMixin, GatewayConversationGraphMixin):
+    GatewayPlanningForkMixin, GatewayAgentSessionMixin, GatewayConversationGraphMixin):
     """Main gateway controller: manages adapter lifecycles, routes messages to/from the agent."""
 
     def _adapter_for_source(self, source):
@@ -3448,8 +3449,8 @@ class GatewayRunner(
         self._init_runtime_caches()
         self._init_session_db()
         self._init_registries_and_clocks()
-
-        # Initialize emotional system integration (Phase 4i)
+        
+                # Initialize emotional system integration (Phase 4i)
         # Canonical location: $HERMES_HOME/cache/emotional_context.db (matches
         # phase4_integration.py and layer_separation.py — single DB for both usages).
         _hermes_home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
@@ -5019,6 +5020,16 @@ def main():
     os.environ.setdefault("AI_AGENT", "hermes-agent")
     os.environ.setdefault("HERMES_AGENT", "true")
 
+    def _init_global_identity() -> None:
+        """Initialize global agent identity from config (family/instance model)."""
+        try:
+            from gateway.global_identity import init_global_identity, get_identity_info
+            init_global_identity()
+            info = get_identity_info()
+            print(f"✅ Agent identity initialized: {info['name']} (family: {info['family']}, instance: {info['instance']})")
+        except Exception as e:
+            print(f"⚠️  Failed to initialize global identity: {e}")
+
     def _register_identity() -> None:
         # Ledger registration + Windows job-object attach so update-time reapers can identify this gateway.
         from hermes_cli.process_identity import attach_self_to_kill_on_close_job, register_self
@@ -5036,7 +5047,7 @@ def main():
         from hermes_cli.stdio import configure_windows_stdio
         configure_windows_stdio()
 
-    for _step in (apply_malloc_arena_max, _register_identity, _arm_watchdog, _utf8_stdio):
+    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio):
         _best_effort(_step)
 
     # pm startup contract (PATH provisioning for the store's tools), then the post-update bootstrap: the

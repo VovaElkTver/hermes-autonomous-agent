@@ -1464,6 +1464,9 @@ class GatewayInboundMixin(GatewayInboundHooksMixin, GatewayInboundTranscriptionM
                 if _consumed:
                     return _consumer_reply
             
+            # AGENTSESSION HIERARCHICAL MEMORY TRACKING (async, non-blocking)
+            await self._hm_track_message_in_agent_session(event, source, is_internal)
+
             # CONVERSATION GRAPH TRACKING (async, non-blocking)
             await self._hm_track_message_in_conversation_graph(event, source, is_internal)
             

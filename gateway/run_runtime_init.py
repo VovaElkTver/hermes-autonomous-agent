@@ -241,3 +241,18 @@ class GatewayRuntimeInitMixin:
         self._scale_to_zero_cooldown_until: float = 0.0
         self._scale_to_zero_no_suspend_logged: bool = False
         self._scale_to_zero_direct_platform_logged: bool = False
+        
+        # ForkRegistry для протоколирования параллельных веток /fork
+        try:
+            from gateway.fork_registry import ForkRegistry
+            self._fork_registry = ForkRegistry()
+            logger.info("✅ ForkRegistry initialized")
+            
+            # Cleanup старых форков при старте
+            if self._fork_registry:
+                removed = self._fork_registry.cleanup_old_forks(max_age_days=30)
+                if removed > 0:
+                    logger.info(f"🧹 Cleaned up {removed} old forks (>{30} days)")
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to initialize ForkRegistry: {e}")
+            self._fork_registry = None

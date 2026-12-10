@@ -371,6 +371,18 @@ class GatewayGoalsMixin:
         except Exception as exc:
             logger.debug("post-turn session resolution failed: %s", exc)
             return
+
+        # AGENTSESSION FLUSH (non-blocking)
+        try:
+            session_id = self._session_key_for_source(source)
+            if hasattr(self, "_agent_session_memories") and session_id in self._agent_session_memories:
+                memory = self._agent_session_memories[session_id]
+                import asyncio
+                asyncio.create_task(memory.flush())
+                logger.debug("AgentSession: flushed memory for session %s", session_id)
+        except Exception as e:
+            logger.debug("AgentSession flush failed: %s", e)
+
         # Empty interrupted/errored responses must not drive /goal, but an in-flight /loop tick
         # still needs to be released and rescheduled. A failed turn with text (a refusal: its
         # folder is gone) is no evidence either (the TUI's hook skips it the same way): the tick is
