@@ -32,6 +32,16 @@ from agent.prompt_caching import (
 )
 from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, is_runaway_repetition
 
+# TTSR config gate (default: OFF per fork convention)
+def _ttsr_enabled():
+    """Check if TTSR is enabled in config."""
+    try:
+        from hermes_cli.config import load_config
+        config = load_config()
+        return config.get("ttsr", {}).get("enabled", False)
+    except Exception:
+        return False
+
 # TTSR engine integration (optional)
 try:
     from agent.ttsr_engine import TtsrEngine
@@ -341,7 +351,7 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
     
     # TTSR text-pattern check (optional, non-blocking)
     ttsr_rules = []
-    if TTSR_AVAILABLE and hasattr(agent, '_ttsr_engine') and agent._ttsr_engine:
+    if TTSR_AVAILABLE and _ttsr_enabled() and hasattr(agent, '_ttsr_engine') and agent._ttsr_engine:
         try:
             engine = agent._ttsr_engine
             
@@ -1885,7 +1895,7 @@ def run_conversation(
     agent._turn_user_intervened = False
     
     # Mount TTSR engine (if available and not already mounted)
-    if TTSR_AVAILABLE and not hasattr(agent, '_ttsr_engine'):
+    if TTSR_AVAILABLE and _ttsr_enabled() and not hasattr(agent, '_ttsr_engine'):
         try:
             from agent.ttsr_engine import get_engine
             agent._ttsr_engine = get_engine()
