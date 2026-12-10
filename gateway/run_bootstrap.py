@@ -887,6 +887,15 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
                 from gateway.dialogue_watcher import ensure_started as _dw_ensure_started
                 _dw_ensure_started()
 
+            # Planning controller bridge: sync controller tasks to LadybugDB graph.
+            # Only initializes when planning.enabled = true in config.yaml.
+            from gateway.run_planning_integration import should_initialize_planning_bridge, initialize_planning_bridge
+            if should_initialize_planning_bridge(runner):
+                try:
+                    await initialize_planning_bridge(runner)
+                except Exception as exc:
+                    logger.warning("Planning bridge initialization failed: %s", exc)
+
             async def _sweep_planning_forks() -> None:
                 with contextlib.suppress(Exception):
                     await runner.sweep_orphaned_planning_forks()

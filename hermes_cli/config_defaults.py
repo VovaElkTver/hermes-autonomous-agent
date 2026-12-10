@@ -124,9 +124,17 @@ DEFAULT_CONFIG = {
     # default: the manifest only TRACKS runs the wake seam already started — it
     # never schedules (cron law). Rollback = enabled: false here.
     "overnight": {"manifest": {"enabled": True}},
+    # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
+    # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
+    # and planning artifact search. OFF by default (requires LadybugDB + LanceDB).
+    "planning": {
+        "enabled": False,
+        "auto_sync": True,  # Sync tasks on create/update
+        "forecast_model": "",  # Optional model for task duration/resource forecasting
+    },
     # Global active chat session cap across CLI, TUI/dashboard, and messaging. None/0 = unbounded.
     "max_concurrent_sessions": None,
-    # Soft LRU cap on in-memory TUI/desktop/dashboard sessions. Above it the gateway evicts the
+    # Memory consolidation cycle (B2): dedup + age-based decay. OFF by default.
     # least-recently-active DETACHED sessions (no live client); reopening re-resumes from disk.
     # 0/null disables.
     "max_live_sessions": 16,
@@ -1418,6 +1426,15 @@ DEFAULT_CONFIG = {
         # Instrumentation only: typed MemoryActivity pipeline state on the memory manager
         # (search/verify/inject/maintain steps, latency, is_processing). No behaviour change.
         "activity": {"enabled": False},
+        # Memory consolidation cycle (B2): dedup + age-based decay. OFF by default.
+        # Trigger via `hermes memory consolidate` or scheduled job (see docs/design/memory-consolidation.md).
+        "consolidation": {
+            "enabled": False,
+            "interval_days": 7,
+            "dedup_threshold": 0.95,  # cosine similarity threshold for near-duplicates
+            "decay_days": 60,  # facts older than this → soft expire
+            "max_facts_per_pass": 1000,  # safety limit per consolidation run
+        },
     },
     # Subagent delegation: `backend` = task-routing strategy ("default": keys below), `backends.<name>` = its settings.
     "delegation": {

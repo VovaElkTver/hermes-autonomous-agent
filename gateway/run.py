@@ -2187,6 +2187,7 @@ from gateway.run_config_loaders import GatewayConfigLoadersMixin
 from gateway.emotional_integration import init_emotional_system
 from gateway.phase4_integration import init_phase4_system
 from gateway.run_conversation_graph import GatewayConversationGraphMixin
+from gateway.run_planning_integration import initialize_planning_bridge, should_initialize_planning_bridge
 from gateway.run_startup import GatewayStartupMixin, _own_policy_envs
 from gateway.run_watchers import GatewaySessionWatchersMixin
 from gateway.run_notifications import GatewayNotificationsMixin
