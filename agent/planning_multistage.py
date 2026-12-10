@@ -385,27 +385,66 @@ class HermesSubagentRunner:
 
 
 def _salvage_json(raw: str) -> str:
-    """Best-effort repair of near-JSON model output (Qwen fences / prose prefix).
+    """Best-effort recovery of one JSON object/array from raw model output.
 
-    Tries, in order: code-fence strip; first balanced {...} block. Returns the
-    original when nothing helps - schema validation will produce the real error."""
+    The planner stages demand a single JSON object (SCHEMA_RULE), but the model
+    sometimes wraps it in prose, fences it, or truncates a long ``facts`` array.
+    This recovers what it can: Markdown fences are stripped; a string-aware scan
+    finds the first balanced ``{...}`` (brackets inside JSON strings no longer
+    fool the counter, which the old version did); a top-level ``[...]`` is
+    accepted as a fallback; and a truncated container is closed as far as it got,
+    so pydantic reports the real missing fields (actionable for the format retry)
+    instead of a bare json_invalid. Returns the original text when nothing
+    JSON-like is found.
+    """
     t = raw.strip()
     if t.startswith("```"):
-        t = t.strip("`")
-        t = t.removeprefix("json")
+        nl = t.find("\n")
+        t = t[nl + 1:] if nl != -1 else t[3:]
+        t = t.rstrip()
+        t = t.removesuffix("```")
         t = t.strip()
-    if t.startswith("{"):
-        return t
-    start = t.find("{")
-    if start >= 0:
-        depth = 0
+        if t[:4].lower() == "json":
+            t = t[4:].strip()
+
+    def _balanced(open_ch: str, close_ch: str):
+        start = t.find(open_ch)
+        if start < 0:
+            return None
+        stack = []
+        in_str = False
+        esc = False
         for i in range(start, len(t)):
-            if t[i] == "{":
-                depth += 1
-            elif t[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    return t[start:i + 1]
+            ch = t[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "{" or ch == "[":
+                stack.append(ch)
+            elif ch == "}" or ch == "]":
+                if stack:
+                    stack.pop()
+                    if not stack:
+                        return t[start:i + 1]
+        frag = t[start:]
+        if in_str:
+            frag += '"'
+        for opener in reversed(stack):
+            frag += "}" if opener == "{" else "]"
+        return frag
+
+    obj = _balanced("{", "}")
+    if obj is not None:
+        return obj
+    arr = _balanced("[", "]")
+    if arr is not None:
+        return arr
     return raw
 
 

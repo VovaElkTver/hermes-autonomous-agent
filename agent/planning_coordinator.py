@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import shutil
 import subprocess
 import threading
@@ -162,6 +163,7 @@ class PlanningCoordinator:
             return PrepareResult(status="prepared", work_id=work_id, work_package=pkg)
         except Exception as exc:
             self._event("planning.failed", work_id=work_id, error=f"{type(exc).__name__}: {exc}")
+            logging.getLogger(__name__).exception("planning.failed work_id=%s: %s", work_id, exc)
             self._record_work(work_id, request_text, session_key, {"status": "failed"})
             note = f"[планирование не удалось: {type(exc).__name__}: {exc}; исполнение без плана]"
             self._defer_note(defer_note_dir, work_id, note, defer_notify_target)
