@@ -96,8 +96,8 @@ class HybridSearchEngine:
                 from pathlib import Path
                 from hermes_constants import get_hermes_home
                 
-                lancedb_path = get_hermes_home() / "agent_session_lancedb" / "episodes.lance"
-                if lancedb_path.exists():
+                lancedb_path = get_hermes_home() / "agent_session_lancedb"
+                if (lancedb_path / "episodes.lance").exists():
                     self._lancedb_store = LanceDBMemoryStore(lancedb_path)
                     logger.debug("LanceDB store loaded")
                 else:

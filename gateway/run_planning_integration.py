@@ -99,8 +99,9 @@ async def initialize_planning_bridge(runner: GatewayRunner) -> None:
         raise RuntimeError("PlanningControllerBridge not available (LadybugDB missing)")
     
     try:
-        # Determine paths from HERMES_HOME
-        hermes_home = os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))
+        # Determine paths via get_hermes_home() (profile-scoped; HX001/HX002)
+        from hermes_constants import get_hermes_home
+        hermes_home = str(get_hermes_home())
         state_db_path = os.path.join(hermes_home, "state.db")
         ladybug_path = os.path.join(hermes_home, "planning_graph.lbug")
         lancedb_path = os.path.join(hermes_home, "planning_lancedb")
