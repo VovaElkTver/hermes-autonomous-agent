@@ -3,6 +3,17 @@
 
 ttsr:
   enabled: true
+
+  # Judged-gate judge model (evaluates the question rules below). Default
+  # disabled = judged gate INERT (deterministic regex rules still run; the
+  # model judge layer stays silent). Endpoint is the fleet judge, NOT localhost:
+  # qwen4-35b @ 192.168.9.100:8002.
+  judge:
+    enabled: false
+    base_url: http://192.168.9.100:8002/v1
+    model: qwen4-35b
+    timeout_s: 30
+    max_tokens: 1024  # reasoning model: budget must cover hidden reasoning + the JSON answer
   
   engine:
     # Use RE2 for hard linear-time guarantee (requires: pip install google-re2)

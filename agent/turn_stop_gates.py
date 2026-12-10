@@ -250,16 +250,17 @@ def apply_stop_gates(
     if getattr(agent, "_ttsr_judged_nudges", 0) < 1:
         try:
             from agent.ttsr_judged import TtsrJudgedGate
+            from agent.ttsr_judge_client import judge_client_from_config
 
             # Get TTSR registry from tool_guardrails controller (agent_init.py:1157 sets it)
             _tool_guardrails = getattr(agent, "_tool_guardrails", None)
             _ttsr_registry = getattr(_tool_guardrails, "_ttsr_registry", None) if _tool_guardrails else None
 
             if _ttsr_registry is not None:
-                # Build judged gate (judge_client=None for now, uses mock)
+                # Build judged gate with the configured judge client (None = INERT).
                 _judged_gate = TtsrJudgedGate(
                     ttsr_registry=_ttsr_registry,
-                    judge_client=None,  # TODO: wire auxiliary judge model
+                    judge_client=judge_client_from_config(),
                     model=getattr(agent, "model", None),
                 )
 
