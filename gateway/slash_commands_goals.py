@@ -7,6 +7,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -218,18 +219,27 @@ class GatewayGoalCommandsMixin:
         return quick_key, agent, None
 
     async def _handle_dream_command(self, event: MessageEvent) -> str:
-        """Handle /dream — thin gateway adapter to the outer dream0 contour.
+        """Handle /dream — thin gateway adapter to the dream0 contour (vendored in-repo).
 
-        The contour lives OUTSIDE the agent repo (outer-contour, DESIGN caveat #0); this
-        command only spawns its CLI and reads its artifacts: ledger + need2write.md.
+        The contour code lives in-repo (contours/dream0/dream0.py); runtime data stays
+        OUTSIDE the repo (DREAM_DATA_DIR / legacy ~/projects/outer-contour / HERMES_HOME).
+        This command spawns its CLI and reads its artifacts: ledger + need2write.md.
         """
         args = (event.get_command_args() or "").strip()
         verb, _, rest = args.partition(" ")
         verb = verb.strip().lower() or "status"
         rest = rest.strip()
 
-        ledger = Path.home() / "projects" / "outer-contour" / "dream0" / "data" / "dream-ledger.jsonl"
-        script = Path.home() / "projects" / "outer-contour" / "dream0" / "dream0.py"
+        # Contour vendored in-repo; script resolves relative to repo root.
+        script = Path(__file__).resolve().parents[1] / "contours" / "dream0" / "dream0.py"
+        # Data home mirrors the contour's resolution (DREAM_DATA_DIR -> legacy -> node-local).
+        _dd = os.environ.get("DREAM_DATA_DIR", "").strip()
+        if _dd:
+            _data_dir = Path(_dd)
+        else:
+            _legacy = Path.home() / "projects/outer-contour/dream0/data"
+            _data_dir = _legacy if _legacy.is_dir() else (Path.home() / ".hermes" / "dream0-data")
+        ledger = _data_dir / "dream-ledger.jsonl"
         pid_file = Path.home() / ".hermes" / "cache" / "scratch" / "dream_run.json"
 
         def _tail_ledger(n=6):
