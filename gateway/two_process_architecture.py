@@ -10,11 +10,40 @@ Date: 2026-12-08
 """
 
 import os
+import re
 import sqlite3
 import json
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from pathlib import Path
+
+
+# Technical tokens that mark a message as infra/ops chatter. A message
+# containing any of them (as a whole word) is treated as neutral: these tokens
+# historically produced substring false positives ("когда" contains "да",
+# "окно"/"пока" contain "ок", ...).
+TECHNICAL_STOP_TOKENS = frozenset({'когда', 'токен', 'invoke', 'пока', 'окно'})
+
+# \w under re.UNICODE already covers Cyrillic; а-яё is kept explicit so the
+# boundary class is obvious and does not depend on locale/Unicode version.
+_WORD_BOUNDARY = r"(?<![\wа-яё])%s(?![\wа-яё])"
+
+_compiled_pattern_cache: dict[str, re.Pattern] = {}
+
+
+def _word_boundary_pattern(text: str) -> re.Pattern:
+    """Compile ``text`` as a case-insensitive, whole-word (unicode-aware) regex."""
+    cached = _compiled_pattern_cache.get(text)
+    if cached is None:
+        cached = re.compile(
+            _WORD_BOUNDARY % re.escape(text), re.IGNORECASE | re.UNICODE
+        )
+        _compiled_pattern_cache[text] = cached
+    return cached
+
+
+def _contains_stop_token(message: str) -> bool:
+    return any(_word_boundary_pattern(token).search(message) for token in TECHNICAL_STOP_TOKENS)
 
 
 class FastEmotionDetector:
@@ -30,11 +59,14 @@ class FastEmotionDetector:
     - 'creative' role: more expressive language
     """
     
-    # Emotion patterns (Russian + English)
+    # Emotion patterns (Russian + English), matched at WORD BOUNDARIES only
+    # (see _word_boundary_pattern). Generic English fragments that fire on
+    # technical chatter ("try again", "still running") were removed:
+    # 'again', 'still', 'yet another'.
     EMOTION_PATTERNS = {
         'frustration': [
             'снова', 'опять', 'не работает', 'очередной', 'чертова',
-            'again', 'still', 'not working', 'another', 'yet another'
+            'not working', 'another'
         ],
         'agreement': [
             'да', 'согласен', 'ок', 'хорошо', 'понятно',
@@ -57,21 +89,26 @@ class FastEmotionDetector:
     def detect(self, message: str) -> dict[str, Any]:
         """
         Fast emotion detection.
-        
+
+        Patterns match at word boundaries only (case-insensitive, unicode-aware);
+        messages containing a technical stop token are classified as neutral.
+
         Args:
             message: User message
-            
+
         Returns:
             Dict with emotions, dominant emotion, intensity, timestamp
         """
-        message_lower = message.lower()
-        
         emotions = {}
-        for emotion, patterns in self.EMOTION_PATTERNS.items():
-            count = sum(1 for pattern in patterns if pattern in message_lower)
-            if count > 0:
-                emotions[emotion] = min(count / 2.0, 1.0)
-        
+        if not _contains_stop_token(message):
+            for emotion, patterns in self.EMOTION_PATTERNS.items():
+                count = sum(
+                    1 for pattern in patterns
+                    if _word_boundary_pattern(pattern).search(message)
+                )
+                if count > 0:
+                    emotions[emotion] = min(count / 2.0, 1.0)
+
         if not emotions:
             emotions['neutral'] = 1.0
         
