@@ -12,12 +12,12 @@ import sqlite3
 import sys
 import time
 
+import pytest
+
 # Опциональная зависимость numpy — пропускаем тест, если модуль недоступен
-pytest = pytest.importorskip("pytest")
 pytest.importorskip("numpy")
 
 import numpy as np
-import pytest
 
 sys.path.insert(0, "/home/qwen/hermes-autonomous-agent")
 
