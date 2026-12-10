@@ -8,7 +8,6 @@ Tests three dimensions:
 """
 
 import sys
-sys.path.insert(0, '/home/qwen/hermes-autonomous-agent-next')
 
 from gateway.phase4_integration import init_phase4_system, process_message
 from gateway.selection_strategies import init_selection_system, select_skill
