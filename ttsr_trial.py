@@ -7,13 +7,14 @@ Run this to verify TTSR works before enabling in production.
 
 import logging
 import sys
+from pathlib import Path
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("ttsr_trial")
 
-# Add checkout to path
-sys.path.insert(0, "/home/qwen/hermes-autonomous-agent-next")
+# Add repo root (this script's own checkout) to path - portable, no hardcoded local path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gateway.ttsr_integration import create_ttsr_integration
 from agent.ttsr_stream import TtsrStreamFeed
