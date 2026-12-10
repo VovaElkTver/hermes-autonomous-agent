@@ -23,6 +23,7 @@ Usage:
         handle_error_signal(error_signal)
 """
 
+import os
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, asdict
 from datetime import datetime

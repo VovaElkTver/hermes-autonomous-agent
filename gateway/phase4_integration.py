@@ -13,6 +13,7 @@ Version: 1.0
 Date: 2026-12-08
 """
 
+import os
 import logging
 from typing import Dict, List, Optional, Any
 from pathlib import Path
