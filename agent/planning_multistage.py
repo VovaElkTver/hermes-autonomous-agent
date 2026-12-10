@@ -384,18 +384,66 @@ class HermesSubagentRunner:
         return summary
 
 
+def _repair_structure(s: str) -> str:
+    """Bounded structural repair for JSON that is nearly right but carries a
+    misplaced or transposed closer (e.g. a trailing ']' '}' written as '}' ']').
+
+    Rebuilds the string, dropping any closer that does not match the innermost
+    open container and closing containers left open at the end. Valid input is
+    reproduced byte-for-byte (there is nothing to drop or close), so this only
+    ever changes output that already failed json.loads - it cannot corrupt a
+    document that parsed.
+    """
+    out = []
+    stack = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch == "{" or ch == "[":
+            stack.append(ch)
+            out.append(ch)
+        elif ch == "}" or ch == "]":
+            matched = stack and (
+                (ch == "}" and stack[-1] == "{") or (ch == "]" and stack[-1] == "[")
+            )
+            if matched:
+                stack.pop()
+                out.append(ch)
+            # else: mismatched closer -> drop it
+        else:
+            out.append(ch)
+    res = "".join(out)
+    if in_str:
+        res += '"'
+    for opener in reversed(stack):
+        res += "}" if opener == "{" else "]"
+    return res
+
+
 def _salvage_json(raw: str) -> str:
     """Best-effort recovery of one JSON object/array from raw model output.
 
     The planner stages demand a single JSON object (SCHEMA_RULE), but the model
-    sometimes wraps it in prose, fences it, or truncates a long ``facts`` array.
-    This recovers what it can: Markdown fences are stripped; a string-aware scan
-    finds the first balanced ``{...}`` (brackets inside JSON strings no longer
-    fool the counter, which the old version did); a top-level ``[...]`` is
-    accepted as a fallback; and a truncated container is closed as far as it got,
-    so pydantic reports the real missing fields (actionable for the format retry)
-    instead of a bare json_invalid. Returns the original text when nothing
-    JSON-like is found.
+    sometimes wraps it in prose, fences it, truncates a long ``facts`` array, or
+    transposes a trailing closer. This recovers what it can so schema validation
+    reports the real missing fields (actionable for the format retry) instead of
+    a bare json_invalid. Pipeline: strip Markdown fences; a string-aware balanced
+    scan pulls the first ``{...}`` (arrays as a fallback) and closes truncated
+    containers; if the result still fails json.loads, ``_repair_structure`` drops
+    misplaced closers and closes open containers. Returns the original text when
+    nothing JSON-like is found.
     """
     t = raw.strip()
     if t.startswith("```"):
@@ -440,12 +488,20 @@ def _salvage_json(raw: str) -> str:
         return frag
 
     obj = _balanced("{", "}")
-    if obj is not None:
-        return obj
-    arr = _balanced("[", "]")
-    if arr is not None:
-        return arr
-    return raw
+    cand = obj if obj is not None else _balanced("[", "]")
+    if cand is None:
+        return raw
+    try:
+        json.loads(cand)
+        return cand
+    except ValueError:
+        pass
+    repaired = _repair_structure(cand)
+    try:
+        json.loads(repaired)
+        return repaired
+    except ValueError:
+        return cand
 
 
 def format_validation_error(exc: ValidationError) -> list[dict]:

@@ -69,3 +69,18 @@ def test_bracket_in_prose_before_json_does_not_win():
 def test_no_json_returns_original():
     raw = 'just prose, no json at all'
     assert _salvage_json(raw) == raw
+
+
+def test_transposed_trailing_closers_repaired():
+    # run-0074 pattern: a trailing ']}' written as '}' ']'. The salvaged
+    # output must parse (misplaced closer dropped, open container closed).
+    raw = '{"facts": [{"claim": "x"}], "blocking": ["q"}]'
+    parsed = json.loads(_salvage_json(raw))
+    assert parsed["blocking"] == ["q"]
+    assert parsed["facts"][0]["claim"] == "x"
+
+
+def test_valid_json_with_brace_in_string_is_byte_identical():
+    # Repair must never touch output that already parses.
+    raw = '{"a": [1, 2], "b": {"c": "}"}}'
+    assert _salvage_json(raw) == raw
