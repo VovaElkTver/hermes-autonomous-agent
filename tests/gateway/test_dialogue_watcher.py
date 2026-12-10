@@ -12,6 +12,10 @@ import sqlite3
 import sys
 import time
 
+# Опциональная зависимость numpy — пропускаем тест, если модуль недоступен
+pytest = pytest.importorskip("pytest")
+pytest.importorskip("numpy")
+
 import numpy as np
 import pytest
 
