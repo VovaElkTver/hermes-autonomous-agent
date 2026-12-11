@@ -67,8 +67,10 @@ class GatewayAgentSessionMixin:
                 memory_store = LanceDBMemoryStore(lancedb_path)
 
                 # Create hierarchical memory instance via factory
+                # Pass FULL config (not just agent_session section) so embedding provider
+                # can find top-level embedding.endpoint
                 memory = HierarchicalMemoryFactory.create(
-                    agent_session_config,
+                    config,  # Full config, not scoped section
                     memory_store,
                     variant=variant
                 )
