@@ -394,10 +394,14 @@ def _start_gateway_periodic_threads(runner):
     else:
         try:
             from hermes_events import Clock, EventProcessor, EventStore, Registry
+            from hermes_events.handlers import register_code_owned_handlers
 
             _ev_clock = Clock()
             _ev_registry = Registry(_ev_clock, store=EventStore())
             _rearmed = _ev_registry.load()
+            # Code-owned periodic handlers (A7): memory_consolidation rides this
+            # ticker; the handler's own config gate keeps disabled behavior identical.
+            register_code_owned_handlers(_ev_registry)
             _ev_journal_dir = get_hermes_home() / "events"
             _ev_journal_dir.mkdir(parents=True, exist_ok=True)
             _events_processor = EventProcessor(
