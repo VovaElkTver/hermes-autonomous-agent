@@ -1,7 +1,7 @@
 # Реестр намерений форка — v3 (2026-12-11)
 
 **База:** origin/main `556a208a5d7` (VovaElkTver/hermes-autonomous-agent) + коммиты ветки исполнения
-(`8a27d95fad4` MoA-дефолты, `407dcc9db57` контент-гейт заметок).
+(`8a27d95fad4` MoA-дефолты, `407dcc9db57` контент-гейт заметок, `14a19a3db1`+`456d8757ac` A7-wiring).
 **Источник:** отчёт исследования `cbdecb6012` (schaefer + omp-делегат, 10.12.2026), §7 (12 пунктов) и §3 (9 новых позиций).
 **Метод:** КАЖДЫЙ file:line-пин перепроверен grep'ом по дереву 11.12 (не скопирован из отчёта). Дрейф
 `cbdecb6012 → 556a208a5d7` отмечен как «дрейф» с новым пином. Пины, не подтверждённые в текущем дереве,
@@ -23,14 +23,29 @@
    Default-off: judge-клиент берётся из конфига, при отсутствии ключа гейт INERT; пример конфига
    `ttsr-config-example.yaml:12` — `enabled: false`. Вывод: ложная уверенность «P1 закрыт» устранена (заглушки
    нет, INERT виден в логах), но гейт по-прежнему НЕ задвинет, пока judge не включён явно.
-3. **A7 консолидация+RRF — 🟡 «написано ≠ подключено» (wiring — пункт 3 брифа 11.12, в работе на момент записи).**
+3. **A7 консолидация+RRF — 🟢 WIRED (гейты default-off), коммиты `14a19a3db1` (3a) + `456d8757ac` (3b), 11.12.**
    `agent/memory_consolidation.py:11` «All operations are soft (marking, not deletion)» ✓; supersession
    `:124` (отчёт :123-127 ✓), decay `:189` (отчёт :188-192 ✓); дефолты `hermes_cli/config_defaults.py:1434`
-   (interval_days) / `:1436` (decay_days), enabled False (диапазон отчёта :1429-1437 ✓). Диспетч ТОЛЬКО CLI:
-   `hermes_cli/main_agent_cmds.py:275` (`def _cmd_memory_consolidate`, диапазон отчёта :275-326 ✓), диспатч :67;
-   `hermes_cli/subcommands/memory.py:28` ✓. `agent/recall_hybrid.py:23` RRF_K=60 ✓, 3 голоса sqlite/lancedb/graph
-   `:5-7` и `:65-66` ✓; прод-потребителей НОЛЬ (grep `from agent.recall_hybrid|import recall_hybrid` по всему
-   дереву вне tests — пусто, перепроверено 11.12).
+   (interval_days) / `:1436` (decay_days), enabled False (диапазон отчёта :1429-1437 ✓).
+   3a — периодический диспатч: `hermes_events/handlers.py:32` `memory_consolidation(ts)` (гейт
+   `memory.consolidation.enabled` default False → return БЕЗ state-файла и БЕЗ DB; interval-gate
+   `~/.hermes/events/memory_consolidation.state` = ts последнего успешного прохода; период
+   interval_days*86400; db_path = get_hermes_home()/"memory.sqlite" — та же деривация, что CLI),
+   регистрация `register_code_owned_handlers` (kind=periodic + period_s, идемпотентна между
+   рестартами) — call site `gateway/run_bootstrap.py:397,404`. CLI-диспетч сохранён:
+   `hermes_cli/main_agent_cmds.py:275` (диапазон отчёта :275-326 ✓), диспатч :67;
+   `hermes_cli/subcommands/memory.py:28` ✓.
+   3b — recall_hybrid в реальном пути recall: `agent/recall_hybrid.py:340` `hybrid_recall_rows`
+   (гейт `agent.hybrid_recall.enabled` default False, сид `hermes_cli/config_defaults.py:398`;
+   3 голоса sqlite/lancedb/graph — docstring `:5-7`, sources `:66`; RRF_K=60 `:23` ✓; отсутствие
+   источника в рантайме = logger.warning + fallback на встроенный путь — страховка, не деградация).
+   Точка fusion — `_prefetch_worker` L1-провайдера (`plugins/memory/sqlite/__init__.py:525` через
+   `_recall_rows:505`, публичный seam `recall_hook:138`); установка core-side
+   `agent/memory_manager.py:357` `_wire_recall_hook` (add_provider :327) — plugin НЕ может
+   импортировать agent.recall_hybrid (вне published plugin API — boundary lint, новых crossings НОЛЬ).
+   Прод-потребитель: MemoryManager prefetch-путь (`run_agent.py:933` → `turn_context.py:1082`);
+   живой профиль memory.provider=sqlite → wiring эффективен. Вердикт/evidence — отчёт
+   `omp-report-a7-20261211.md`.
 4. **A8 planning — цитата исправлена (подтверждение отчёта).** Диспетч встарта: `gateway/run_bootstrap.py:892-895`
    (`should_initialize_planning_bridge` → `initialize_planning_bridge`; отчёт :891-897, дрейф +1). Гейт:
    `gateway/run_planning_integration.py:77` `return bool(config.get("enabled", False))` — точный пин ✓;
@@ -141,8 +156,11 @@
   - Пункт 2 (санитайзер заметок советника) — ЗАКРЫТ, коммит `407dcc9db57`
     (`agent/advisor_note_gate.py`, гейты на стороне producer `agent/moa_shadow.py:append_aside_note` и delivery
     `agent/turn_request_assembly.py` aside-путь).
-  - Пункт 3 (A7: wiring консолидации + RRF) — В РАБОТЕ на момент записи (последний по директиве приоритетов);
-    вердикт и/или коммит — в отчёте исполнения `omp-report-v3-moa-20261211.md`.
+  - Пункт 3 (A7: wiring консолидации + RRF) — ЗАКРЫТ 11.12, коммиты `14a19a3db1` (3a: periodic
+    memory_consolidation + code-owned registration) и `456d8757ac` (3b: hybrid RRF recall в путь
+    prefetch L1-провайдера); гейты default-off (`memory.consolidation.enabled`,
+    `agent.hybrid_recall.enabled`); docs-секция Scheduling `8a7aaec59d`; вердикт — в отчёте
+    исполнения `omp-report-a7-20261211.md`.
 - **Журнал дрейфа пинов (cbdecb6012 → 556a208a5d7+), сводно:** ttsr_judged.py:168-177 (stub) → удалён
   (73fb2c30a16); slash_commands_session.py /undo :725→:712, /retry :566→:517; run_busy.py /qnext,/qskip
   →/next :1212,/skip :1228; task_tools.py «10 тулов» → 1 тул (:78,:181); prepared_compaction hook →
