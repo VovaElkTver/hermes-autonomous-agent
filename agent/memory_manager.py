@@ -32,6 +32,7 @@ from agent.memory_activity import (
     memory_activity_enabled,
 )
 from agent.memory_provider import MemoryProvider, PRE_COMPRESS_CHECKPOINT_API_VERSION, ctx_bound, spawn_context_thread
+from agent.recall_hybrid import hybrid_recall_rows
 from agent.skill_commands import extract_user_instruction_from_skill_message
 from hermes_constants import hermes_home_key
 from tools.hook_output_spill import get_spill_config, spill_if_oversized
@@ -323,6 +324,7 @@ class MemoryManager:
             self._has_external = True
 
         self._providers.append(provider)
+        self._wire_recall_hook(provider)
 
         # Core tool names are reserved: built-ins always win at agent init, so a shadowing
         # provider tool would linger in ``_tool_to_provider`` and hijack dispatch.
@@ -351,6 +353,21 @@ class MemoryManager:
                 self._tool_to_provider[tool_name] = provider
 
         logger.info("Memory provider '%s' registered (%d tools)", provider.name, len(schemas))
+
+    def _wire_recall_hook(self, provider: MemoryProvider) -> None:
+        """Install the hybrid RRF recall hook on providers exposing the seam.
+
+        The gate (``agent.hybrid_recall.enabled``, default off) lives inside
+        :func:`agent.recall_hybrid.hybrid_recall_rows` — read per prefetch —
+        so this wiring is unconditional and flipping the config needs no
+        restart. Core-side by design: the sqlite plugin cannot import
+        ``agent.recall_hybrid`` (not published plugin API — boundary lint),
+        ``recall_hook`` is the provider's public attribute. Providers without
+        the seam are untouched.
+        """
+        if not hasattr(provider, "recall_hook"):
+            return
+        provider.recall_hook = lambda query, top_k: hybrid_recall_rows(provider, query, top_k)
 
     @property
     def providers(self) -> list[MemoryProvider]:

@@ -61,12 +61,15 @@ def reciprocal_rank_fusion(
 class HybridSearchEngine:
     """Orchestrates hybrid search across multiple memory sources."""
     
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None, *, sqlite_provider: Any | None = None):
         self._config = config or {}
         self._sources_enabled = self._config.get('sources', ['sqlite', 'lancedb', 'graph'])
         
-        # Lazy-load providers
-        self._sqlite_provider = None
+        # Lazy-load providers. ``sqlite_provider`` — the injection seam for the
+        # MemoryManager recall wiring (A7 3b): a live, initialized, profile-bound
+        # provider instead of the lazy bare construction (whose ``_conn`` is None
+        # and whose sqlite voice would therefore never return rows).
+        self._sqlite_provider = sqlite_provider
         self._lancedb_store = None
         self._graph_db = None
     
@@ -311,3 +314,84 @@ def hybrid_search(
     
     engine = HybridSearchEngine(config)
     return engine.hybrid_search(query_text, query_vector=query_vector, top_k=top_k)
+
+
+# -- provider recall wiring (A7 brief 3b) --------------------------------------
+
+
+def _provider_row(result: HybridSearchResult) -> dict:
+    """Map a fused result onto the sqlite provider's ``_search`` row shape
+    ({"id", "text", "kind", "score"}) so the existing prefetch formatting and
+    recall indicator stay untouched. Levels (Вл: «память коррелирующая с
+    контекстом на разных level»): sqlite facts / lancedb episodes / graph links.
+    """
+    if result.source == 'sqlite':
+        kind = result.metadata.get('kind') or 'fact'
+    elif result.source == 'lancedb':
+        kind = 'episode'
+    elif result.source == 'graph':
+        kind = 'graph'
+    else:
+        kind = result.source
+    return {'id': result.id, 'text': result.text, 'kind': kind,
+            'score': round(result.rrf_score, 6)}
+
+
+def hybrid_recall_rows(provider: Any, query: str, top_k: int) -> list[dict] | None:
+    """Gate-wired hybrid RRF recall for a provider's context-recall path.
+
+    Installed by ``MemoryManager._wire_recall_hook`` onto providers that expose
+    the ``recall_hook`` seam (plugins/memory/sqlite). The wiring is core-side
+    by design: the plugin cannot import this module (not in the published
+    plugin API — boundary lint), so the gate and the fusion live here.
+
+    Gate: ``agent.hybrid_recall.enabled`` (default False) — off returns None
+    and the caller keeps its built-in path; behaviour does not change. The
+    query is the provider caller's current-context query (the turn text that
+    reached ``queue_prefetch``/``prefetch``), never a synthesized one.
+
+    None (logger.warning + caller falls back to its built-in recall path —
+    insurance, not degradation semantics; Вл 11.12: lancedb + ladybug are
+    deployed, so all three voices work, and a source missing at runtime is a
+    deployment fault to surface, not a branch to design around):
+    any of the three sources unavailable; query embed failure; engine
+    exception; empty fusion result.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = (load_config_readonly().get('agent') or {}).get('hybrid_recall') or {}
+    except Exception:  # health: allow BLE001 -- a config read must never kill recall
+        cfg = {}
+    if not cfg.get('enabled', False):
+        return None
+
+    engine = HybridSearchEngine(cfg, sqlite_provider=provider)
+    if (engine._load_sqlite_provider() is None
+            or engine._load_lancedb_store() is None
+            or engine._load_graph_db() is None):
+        logger.warning(
+            "hybrid recall: a source is unavailable at runtime — "
+            "falling back to the built-in recall path")
+        return None
+
+    try:
+        query_vector = provider._embed(query)
+    except Exception as e:
+        logger.warning(
+            "hybrid recall: query embed failed (%s) — "
+            "falling back to the built-in recall path", e)
+        return None
+
+    try:
+        results = engine.hybrid_search(query, query_vector=query_vector, top_k=top_k)
+    except Exception as e:
+        logger.warning(
+            "hybrid recall: engine failed (%s) — falling back to the "
+            "built-in recall path", e)
+        return None
+
+    if not results:
+        logger.warning(
+            "hybrid recall: empty fusion — falling back to the built-in recall path")
+        return None
+    return [_provider_row(r) for r in results]

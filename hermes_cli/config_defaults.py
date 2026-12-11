@@ -389,6 +389,13 @@ DEFAULT_CONFIG = {
         # timeout_s <= 0 disables; poll_s = sampling interval. Invalid values (NaN, Inf,
         # non-positive poll) warn and fall back to defaults. See agent/turn_liveness.py.
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
+        # Hybrid RRF recall (A7 wiring, engine B3): fuse sqlite facts + lancedb
+        # episodes + ladybug graph links into the sqlite provider's context
+        # recall (agent/recall_hybrid.py, RRF_K=60). OFF by default; the gate is
+        # read per prefetch — flipping enabled: true needs no restart. A source
+        # missing at runtime = warning + built-in fallback (Вл 11.12: lancedb +
+        # ladybug are deployed; no degradation branch is designed).
+        "hybrid_recall": {"enabled": False, "sources": ["sqlite", "lancedb", "graph"]},
     },
 
     "terminal": {

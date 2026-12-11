@@ -32,7 +32,7 @@ import threading
 import uuid
 from datetime import datetime, timezone, UTC
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.memory_provider import (PRE_COMPRESS_CHECKPOINT_API_VERSION, MemoryProvider,
                            spawn_context_thread)
@@ -130,6 +130,12 @@ class SqliteMemoryProvider(MemoryProvider):
         self._profile = ""
         self._prefetch_cache: dict[str, str] = {}
         self._last_recall_count = 0
+        # Core-side wiring seam (A7 3b): MemoryManager installs the hybrid RRF
+        # recall callable (query, top_k) -> rows|None here at registration. The
+        # plugin cannot import agent.recall_hybrid (not published plugin API —
+        # boundary lint), so gate + fusion live core-side. None = built-in
+        # vector+FTS recall path, absolutely unchanged.
+        self.recall_hook: Optional[Callable[[str, int], Optional[list[dict]]]] = None
 
     # -- identity / availability ---------------------------------------------
 
@@ -496,11 +502,27 @@ class SqliteMemoryProvider(MemoryProvider):
         spawn_context_thread(self._prefetch_worker, name="sqlite-mem-prefetch",
                              args=(query,)).start()
 
+    def _recall_rows(self, query: str) -> list[dict]:
+        """Recall rows for the prefetch cache: the wired hybrid hook (RRF over
+        sqlite facts + lancedb episodes + graph links, A7 3b) when it returns
+        rows, else the built-in vector+FTS path. A hook failure degrades to the
+        built-in path (insurance, not degradation semantics — Вл 11.12)."""
+        top_k = int(self._cfg("recall_top_k", 5))
+        if self.recall_hook is not None:
+            try:
+                rows = self.recall_hook(query, top_k)
+            except Exception as e:  # health: allow BLE001 -- recall must survive a broken hook
+                logger.warning("recall hook failed: %s — built-in recall path", e)
+                rows = None
+            if rows:
+                return rows
+        return self._search(query, top_k)
+
     def _prefetch_worker(self, query: str) -> None:
         try:
             if self._conn is None:  # provider shut down between spawn and run
                 return
-            rows = self._search(query, int(self._cfg("recall_top_k", 5)))
+            rows = self._recall_rows(query)
             if rows:
                 lines = "\n".join(f"- ({r['kind']}) {r['text']}" for r in rows)
                 self._prefetch_cache[query] = "## Recalled from local memory\n" + lines
