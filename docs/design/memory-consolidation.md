@@ -32,6 +32,18 @@ hermes memory consolidate
 hermes memory consolidate --dedup-threshold 0.98 --decay-days 30
 ```
 
+## Scheduling
+
+Besides the CLI, consolidation runs on the `hermes_events` ticker (cron is banned —
+Вл 29.10): `hermes_events/handlers.py::memory_consolidation` registers as a periodic
+event at gateway boot (`gateway/run_bootstrap.py` → `register_code_owned_handlers`),
+gated by the same `memory.consolidation.enabled` flag and an interval gate over
+`~/.hermes/events/memory_consolidation.state` (timestamp of the last successful run;
+period = `interval_days * 86400`). With the flag off (default) the handler returns
+without touching the state file or the DB, so disabled behavior is identical to
+before the wiring. A failed pass leaves the state untouched and retries on the next
+re-arm (at-least-once).
+
 ## Testing
 
 ```bash
