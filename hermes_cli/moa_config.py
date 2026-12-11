@@ -1,4 +1,13 @@
-"""Mixture-of-Agents configuration and slash-command helpers."""
+"""Mixture-of-Agents configuration and slash-command helpers.
+
+Egress: the shipped defaults (``DEFAULT_MOA_REFERENCE_MODELS`` / ``DEFAULT_MOA_AGGREGATOR``) point at
+the LAN endpoint ``MOA_LOCAL_BASE_URL`` — advisor and aggregator traffic never leaves the network.
+External providers (``openai-codex``, ``openrouter``, …) are an explicit opt-in only: naming one in a
+slot sends every advisor prompt and the aggregator transcript to that provider's cloud (fork
+investigation §4.1 risk). A slot's optional ``base_url`` routes ``provider: custom`` straight at a
+given endpoint with no provider config at all — the runtime resolves it through the bare-custom
+direct-alias rung (``hermes_cli.runtime_provider``), keyless-local servers included.
+"""
 
 from __future__ import annotations
 
@@ -11,12 +20,18 @@ from typing import Any
 MOA_MARKER_PREFIX = "__HERMES_MOA_TURN_V1__"
 DEFAULT_MOA_PRESET_NAME = "default"
 
+# Local MoE endpoint (directive 11.12: «дефолтом MoE ставим 192.168.9.100:8012»). One-name constants:
+# switching endpoint or model is a one-line change. The endpoint also serves glm-5.3-flash-dealign
+# and glm53; a second advisor is one more entry in DEFAULT_MOA_REFERENCE_MODELS.
+MOA_LOCAL_PROVIDER = "custom"  # bare custom + slot base_url => direct-alias rung, zero provider config
+MOA_LOCAL_BASE_URL = "http://192.168.9.100:8012/v1"
+MOA_LOCAL_MODEL = "glm-5.3-flash-libert"
+
 DEFAULT_MOA_REFERENCE_MODELS: list[dict[str, str]] = [
-    {"provider": "openai-codex", "model": "gpt-5.5"},
-    {"provider": "openrouter", "model": "deepseek/deepseek-v4-pro"}]
+    {"provider": MOA_LOCAL_PROVIDER, "model": MOA_LOCAL_MODEL, "base_url": MOA_LOCAL_BASE_URL}]
 
 DEFAULT_MOA_AGGREGATOR: dict[str, str] = {
-    "provider": "openrouter", "model": "anthropic/claude-opus-4.8"}
+    "provider": MOA_LOCAL_PROVIDER, "model": MOA_LOCAL_MODEL, "base_url": MOA_LOCAL_BASE_URL}
 
 DEFAULT_MOA_REFERENCE_TIMEOUT: float | None = None
 
@@ -141,6 +156,9 @@ def _slot_problem(slot: Any) -> str | None:
     # would create a recursive MoA tree that the runtime guards only catch mid-turn.
     if provider.lower() == "moa":
         return "the Mixture of Agents provider cannot be used inside a preset (recursive MoA)"
+    base_url = slot.get("base_url")
+    if base_url is not None and (not isinstance(base_url, str) or not base_url.strip()):
+        return "base_url must be a non-empty string when set"
     return None
 
 
@@ -149,6 +167,9 @@ def _clean_slot(slot: Any, *, include_enabled: bool = False) -> dict[str, Any] |
     if _slot_problem(slot) is not None:
         return None
     clean: dict[str, Any] = {"provider": str(slot["provider"]).strip(), "model": str(slot["model"]).strip()}
+    base_url = str(slot.get("base_url") or "").strip()
+    if base_url:
+        clean["base_url"] = base_url
     effort = _clean_reasoning_effort(slot.get("reasoning_effort"))
     if effort:
         clean["reasoning_effort"] = effort
@@ -243,7 +264,7 @@ _FLAT_PRESET_KEYS = (
 # is dropped by the normalizer and the default aggregator applies. The ``fanout`` mapping keys keep the
 # notice: ``n`` only takes effect beside ``mode: every_n`` (either one alone normalizes to ``user_turn``),
 # and ``fanout every_n:N`` sets the cadence in one write.
-_AGGREGATOR_SLOT_FIELDS = frozenset({"provider", "model", "reasoning_effort"})
+_AGGREGATOR_SLOT_FIELDS = frozenset({"provider", "model", "reasoning_effort", "base_url"})
 
 
 def is_preset_field_path(parts: list[str]) -> bool:

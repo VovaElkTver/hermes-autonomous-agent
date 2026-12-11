@@ -697,7 +697,7 @@ def test_slot_runtime_anthropic_oauth_routes_through_provider_branch(monkeypatch
     from agent import moa_loop
     from agent.auxiliary_client import _resolve_task_provider_model
 
-    def fake_resolve(*, requested, target_model=None):
+    def fake_resolve(*, requested, target_model=None, explicit_base_url=None):
         return {
             "provider": requested,
             "base_url": "https://resolved.example/v1",

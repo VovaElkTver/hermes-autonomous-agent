@@ -5,6 +5,7 @@ docs of config.yaml.
 """
 
 from hermes_cli.config_defaults_auxiliary import _aux
+from hermes_cli.moa_config import MOA_LOCAL_BASE_URL, MOA_LOCAL_MODEL, MOA_LOCAL_PROVIDER
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
 #: user pins one. LEGACY_SANDBOX_IMAGES are the plain defaults that preceded the desktop stack
@@ -1552,11 +1553,13 @@ DEFAULT_CONFIG = {
         "shadow": {"enabled": False, "preset": ""},
         "presets": {
             "default": {
+                # Directive 11.12: MoE default is the LAN endpoint — same constants as
+                # hermes_cli.moa_config (single source; switching is a one-line change there).
                 "reference_models": [
-                    {"provider": "openai-codex", "model": "gpt-5.5"},
-                    {"provider": "openrouter", "model": "deepseek/deepseek-v4-pro"},
+                    {"provider": MOA_LOCAL_PROVIDER, "model": MOA_LOCAL_MODEL, "base_url": MOA_LOCAL_BASE_URL},
                 ],
-                "aggregator": {"provider": "openrouter", "model": "anthropic/claude-opus-4.8"},
+                "aggregator": {"provider": MOA_LOCAL_PROVIDER, "model": MOA_LOCAL_MODEL,
+                               "base_url": MOA_LOCAL_BASE_URL},
 
                 "enabled": True,
             }

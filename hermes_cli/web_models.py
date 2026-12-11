@@ -135,6 +135,8 @@ class MoaModelSlot(BaseModel):
     model: str = ""
     # Declared so a GET round-trip doesn't strip and wipe it.
     reasoning_effort: Optional[str] = None
+    # Local-endpoint routing (MoA defaults: bare custom + base_url). Same round-trip protection.
+    base_url: Optional[str] = None
     enabled: bool = True
 
 class _MoaReferenceControls(BaseModel):

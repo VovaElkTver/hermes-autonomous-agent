@@ -65,6 +65,9 @@ def _pick_slot(current: dict[str, str] | None = None) -> dict[str, str]:
 
 def _format_slot(slot: dict[str, Any]) -> str:
     label = f"{slot['provider']}:{slot['model']}"
+    base_url = str(slot.get("base_url") or "").strip()
+    if base_url:
+        label += f" @ {base_url}"
     effort = str(slot.get("reasoning_effort") or "").strip()
     return f"{label} [reasoning={effort}]" if effort else label
 

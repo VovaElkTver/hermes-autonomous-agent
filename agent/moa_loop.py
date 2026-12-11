@@ -254,10 +254,12 @@ def _slot_runtime(slot: dict[str, Any]) -> dict[str, Any]:
     """
     provider = str(slot.get("provider") or "").strip()
     model = str(slot.get("model") or "").strip()
+    base_url = str(slot.get("base_url") or "").strip()
     # hermes_home_key() in the key: the resolved api_key/base_url are per-profile, and under a
     # multiplex gateway two profiles can share (provider, model) with different accounts.
+    # base_url too: the same (provider, model) on two endpoints is two runtimes.
     from hermes_constants import hermes_home_key
-    cache_key = (hermes_home_key(), provider, model)
+    cache_key = (hermes_home_key(), provider, model, base_url)
     now = time.monotonic()
     with _runtime_cache_lock:
         entry = _runtime_cache.get(cache_key)
@@ -266,7 +268,8 @@ def _slot_runtime(slot: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"provider": provider, "model": model}
     try:
         from hermes_cli.runtime_provider import resolve_runtime_provider
-        rt = resolve_runtime_provider(requested=provider, target_model=model)
+        rt = resolve_runtime_provider(requested=provider, target_model=model,
+                                      explicit_base_url=base_url or None)
         out.update({k: rt[k] for k in ("base_url", "api_key", "api_mode") if rt.get(k)})
         overrides = rt.get("request_overrides")
         extra_body = overrides.get("extra_body") if isinstance(overrides, dict) else None
