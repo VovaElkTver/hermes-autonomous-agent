@@ -201,13 +201,17 @@ def assemble_api_request(
     # shadow fan-out) and append to the request copy only. Durable history never
     # sees the notes; the current turn's answer and cached prefix are untouched.
     # Placed after the investigation hook so both side-channel notes ride the same
-    # normalization/surrogate passes.
+    # normalization/surrogate passes. The delivery-side content gate
+    # (agent.advisor_note_gate) drops degenerate notes — raw tool-call text, broken
+    # JSON, mush — before they reach the request copy; the producer gates at queue
+    # entry, this is the last gate.
     try:
+        from agent.advisor_note_gate import filter_deliverable_notes
         from agent.moa_shadow import drain_aside_notes, format_aside_notes
 
         _session_id = str(getattr(agent, "session_id", "") or "")
         if _session_id:
-            _aside_notes = drain_aside_notes(_session_id)
+            _aside_notes = filter_deliverable_notes(drain_aside_notes(_session_id))
             if _aside_notes:
                 _formatted = format_aside_notes(_aside_notes)
                 if _formatted:

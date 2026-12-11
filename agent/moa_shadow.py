@@ -25,6 +25,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from agent.advisor_note_gate import validate_advisor_note
+
 logger = logging.getLogger(__name__)
 
 # One fan-out at a time per session: a streaming retry or a fast follow-up must not
@@ -40,8 +42,18 @@ def _queue(session_id: str) -> list[dict[str, Any]]:
 
 
 def append_aside_note(session_id: str, advisor_label: str, note: str) -> None:
-    """Queue one advisor note for delivery at the next turn's request assembly."""
+    """Queue one advisor note for delivery at the next turn's request assembly.
+
+    Content-gated (``agent.advisor_note_gate``): a degenerate note — raw tool-call
+    text, broken/whole JSON, control-char mush, oversized dump — is dropped with a
+    warning and never queued (10.12 live-tick incident). The delivery side gates
+    again; this is the producer-side gate at queue entry.
+    """
     if not session_id or not note:
+        return
+    ok, reason = validate_advisor_note(note)
+    if not ok:
+        logger.warning("advisor note from %s rejected (%s); not queued", advisor_label or "?", reason)
         return
     with _queue_lock:
         _aside_queues.setdefault(session_id, []).append(
