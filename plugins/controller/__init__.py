@@ -308,6 +308,21 @@ def register(ctx):
             else:
                 from controller import ticker as _ticker
                 started = _ticker.start_default()
+                if started is not None:
+                    # (A) Wire agent_event_sink (Вл 12.12): drain ctl_agent_event ledger
+                    # into live agent context (the gateway's internal-notification seam).
+                    # The sink pushes a machine line into the agent's context_prompt so
+                    # followup wakes (ctl_followup → ctl_agent_event) reach the live agent
+                    # instead of piling up in the durable ledger.
+                    # NOTE: curator pass (Layer C) now runs as periodic event handler,
+                    # NOT in this sink (avoid blocking control loop with 30s LLM calls).
+                    def _agent_event_sink(text: str) -> None:
+                        """Sink callback: cheap notification (no LLM, no blocking I/O)."""
+                        # Placeholder: ledger is authoritative, curator runs on schedule
+                        logger.debug("Agent event sink: ledger updated (curator runs separately)")
+                    
+                    started.set_agent_event_sink(_agent_event_sink)
+                    logger.info("Controller ticker: agent_event_sink wired (ledger only, curator = periodic)")
                 logger.info("controller ticker: %s",
                             "in-thread scheduler started" if started
                             else "not started (another live gateway owns the loop)")

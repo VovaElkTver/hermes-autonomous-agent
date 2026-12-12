@@ -1,0 +1,26 @@
+# Skill Health Loop Configuration
+# Copy this section to ~/.hermes/config.yaml to enable skill health monitoring
+
+skill_health:
+  # Master gate: enables/disables the entire skill health subsystem
+  enabled: false
+  
+  # Curator gate: enables LLM-based analysis of failure patterns
+  # When false: dispatcher logs events but skips LLM analysis
+  curator_enabled: false
+  
+  # Thresholds for triggering curator analysis
+  # failure_rate_threshold: 0.7  # Curator triggered when failure rate > 70%
+  # min_samples: 10  # Minimum number of selections before analysis
+  # cooldown_hours: 24  # Minimum hours between curator passes for same skill
+  
+  # Event kinds to monitor
+  # - "followup-wake": periodic wake events from controller ticker
+  # - "decide-digest": skill selection decisions logged by aggregator
+  monitored_kinds:
+    - "followup-wake"
+    - "decide-digest"
+  
+  # Retention policy (currently disabled)
+  # retention_days: 7  # Keep events for 7 days
+  # retention_cap: 50  # Max events to ack per retention run
