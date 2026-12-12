@@ -199,11 +199,15 @@ def run_curator_pass(state_db_path: str, selection_db_path: str) -> int:
     conn.row_factory = sqlite3.Row
     
     # Find pending ctl_agent_event (kind=followup-wake)
+    # Cap: max 10 per pass to prevent LLM avalanche on backlog (prevents 100+ sequential calls)
+    MAX_EVENTS_PER_PASS = 10
+    
     events = conn.execute("""
         SELECT msg_id, payload FROM ctl_agent_event
         WHERE state='pending' AND kind='followup-wake'
         ORDER BY created_at ASC
-    """).fetchall()
+        LIMIT ?
+    """, (MAX_EVENTS_PER_PASS,)).fetchall()
     
     if not events:
         logger.info("Curator pass: no pending events")
