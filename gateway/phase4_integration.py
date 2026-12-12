@@ -50,6 +50,8 @@ from gateway.two_process_architecture import (
     get_session_reflection_from_two_process
 )
 
+from tools.skills_tool import _skill_catalog
+
 logger = logging.getLogger(__name__)
 
 
@@ -165,8 +167,10 @@ class Phase4Integration:
             result['tone_adjustment'] = emotion_result.get('tone_adjustment')
             
             # Step 2: Skill selection with identity context
-            # Note: In real gateway, available_skills would come from skill catalog
-            available_skills = ['terminal', 'read_file', 'write_file', 'web_search']
+            # Real skill catalog (was a hardcoded tool list): unique-status rows only,
+            # so shadowed/ambiguous copies never enter the selection pool.
+            catalog = _skill_catalog(skip_disabled=True)
+            available_skills = [s["name"] for s in catalog if s.get("status") == "unique"]
             selection_result = select_skill(
                 query=message,
                 available_skills=available_skills,

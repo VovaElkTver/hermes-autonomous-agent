@@ -407,13 +407,16 @@ class SelectionStrategies:
             # Default to hierarchical
             result = self.select_hierarchical(query, available_skills)
         
-        # Log selection
-        self._log_selection(
+        # Log selection; expose the row id so the finished turn can write its
+        # outcome back via log_result (closes the selection -> outcome loop).
+        selection_id = self._log_selection(
             query=query,
             context=context,
             result=result,
             session_id=session_id
         )
+        if selection_id is not None:
+            result['selection_id'] = selection_id
         
         return result
     
@@ -423,8 +426,8 @@ class SelectionStrategies:
         context: str,
         result: dict[str, Any],
         session_id: str | None = None
-    ):
-        """Log selection to database"""
+    ) -> int | None:
+        """Log selection to database. Returns the selection_log row id (for outcome write-back)."""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
@@ -445,7 +448,9 @@ class SelectionStrategies:
         ))
         
         conn.commit()
+        selection_id = cursor.lastrowid
         conn.close()
+        return selection_id
     
     def log_result(
         self,
@@ -460,7 +465,7 @@ class SelectionStrategies:
         
         Args:
             selection_id: Selection log ID
-            status: Result status (success/failed/partial)
+            status: Result status (success/error/timeout)
             quality: Quality score (0.0-1.0)
             execution_time: Execution time in seconds
             error_message: Error message if failed
@@ -581,3 +586,31 @@ def get_selection_statistics() -> dict[str, Any]:
         return {'total_selections': 0, 'strategy_stats': {}, 'success_rate': 0.0}
     
     return _selection_system.get_statistics()
+
+
+def log_result(
+    selection_id: int,
+    status: str,
+    quality: float | None = None,
+    execution_time: float | None = None,
+    error_message: str | None = None
+) -> bool:
+    """Write the execution outcome of a logged selection back to selection_evaluation.db.
+
+    Closes the selection -> outcome loop: ``select_skill`` logs the row, the turn
+    result lands here so the curator can learn which selections actually worked.
+
+    Returns:
+        False when the selection system was never initialized (no row to update).
+    """
+    if _selection_system is None:
+        return False
+    
+    _selection_system.log_result(
+        selection_id,
+        status,
+        quality=quality,
+        execution_time=execution_time,
+        error_message=error_message
+    )
+    return True
