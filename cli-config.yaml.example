@@ -2424,3 +2424,28 @@ updates:
 #   # This runs ONCE per process at startup, so it cannot replace a credential
 #   # that expires mid-session. For a single provider whose token needs
 #   # re-minting during a session, use `providers.<name>.key_cmd` instead.
+
+# =============================================================================
+# Skill Health Loop Configuration
+# =============================================================================
+# Monitoring and curator analysis for skill selection outcomes.
+# All gates default-off for safe merge. Enable in production config.yaml only
+# after verifying isolated smoke tests.
+skill_health:
+  # Dispatcher gate: enables/disables skill-health event routing
+  # When false: events are logged but not routed to curator
+  dispatcher:
+    enabled: false
+  
+  # Curator gate: enables LLM-based failure pattern analysis
+  # When false: dispatcher logs events but skips LLM analysis
+  # LLM endpoint: qwen435 on .100:8002 (see curator_llm_pass.py)
+  curator:
+    enabled: false
+  
+  # Monitored event kinds (read by dispatcher_handlers.py)
+  # - "followup-wake": periodic wake events from controller ticker
+  # - "decide-digest": skill selection decisions logged by aggregator
+  monitored_kinds:
+    - "followup-wake"
+    - "decide-digest"
