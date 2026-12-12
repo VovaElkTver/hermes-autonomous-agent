@@ -39,6 +39,13 @@ __all__ = [
     "resolve_columns",
 ]
 
+# Record keys produced by compute_dialogue_chain; extra_columns clashing
+# with these are skipped so records stay unambiguous.
+_CORE_RECORD_KEYS = frozenset({
+    "message_uid", "prev_message_uid", "session_id", "display_order",
+    "role", "timestamp", "content",
+})
+
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     """Return the set of column names for *table* (empty if absent)."""
@@ -92,6 +99,8 @@ def compute_dialogue_chain(
     include_content: bool = False,
     content_limit: int = 500,
     limit_per_session: Optional[int] = None,
+    extra_columns: Optional[Iterable[str]] = None,
+    require_content: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the canonical dialogue chain, newest schema-drift tolerant.
 
@@ -121,6 +130,15 @@ def compute_dialogue_chain(
     limit_per_session:
         Optional cap of canonical messages per session (most recent first is
         *not* implied; the cap is applied after ordering, from the head).
+    extra_columns:
+        Additional ``messages`` columns to carry on each record under their
+        own name (e.g. ``["tool_name"]``). Columns missing from the schema
+        degrade to ``None``; names clashing with core record keys are
+        skipped.
+    require_content:
+        Skip rows whose content is NULL/'' (when a content column exists) so
+        the chain links only meaningful messages; ``prev_message_uid`` then
+        points at the previous *kept* message.
     """
     resolved = resolve_columns(conn)
     uid_col = resolved["uid"]
@@ -131,6 +149,14 @@ def compute_dialogue_chain(
     ts_col = resolved["timestamp"]
     role_col = resolved["role"]
     content_col = resolved["content"]
+
+    raw_cols = _table_columns(conn, "messages")
+    requested_extras = [
+        name for name in (extra_columns or ())
+        if name not in _CORE_RECORD_KEYS
+    ]
+    extra_cols = [name for name in requested_extras if name in raw_cols]
+    extra_set = set(extra_cols)
 
     # Build a defensive SELECT over only the columns that exist.
     select_parts: list[str] = []
@@ -150,24 +176,29 @@ def compute_dialogue_chain(
         select_parts.append(f"{role_col} AS role_raw")
     if include_content and content_col:
         select_parts.append(f"substr({content_col}, 1, ?) AS content_raw")
+    for name in extra_cols:
+        select_parts.append(f"{name} AS extra_{name}")
 
     if not select_parts:
         raise RuntimeError("state.db: no readable columns on 'messages'")
 
     sql = f"SELECT {', '.join(select_parts)} FROM messages"
+    # Bind order follows SQL text order: SELECT-list placeholders first,
+    # then WHERE placeholders.
     params: list[Any] = []
+    if include_content and content_col:
+        params.append(content_limit)
     where: list[str] = []
     if session_id is not None and sess_col:
         where.append(f"{sess_col} = ?")
         params.append(session_id)
+    if require_content and content_col:
+        where.append(f"{content_col} IS NOT NULL AND {content_col} != ''")
     if where:
         sql += " WHERE " + " AND ".join(where)
     # Stable physical order as a deterministic base; we re-sort explicitly.
     if id_col:
         sql += f" ORDER BY {id_col}"
-
-    if include_content and content_col:
-        params.append(content_limit)
 
     try:
         rows = conn.execute(sql, params).fetchall()
@@ -193,6 +224,8 @@ def compute_dialogue_chain(
         idx["role_raw"] = pos; pos += 1
     if include_content and content_col:
         idx["content_raw"] = pos; pos += 1
+    for name in extra_cols:
+        idx[f"extra_{name}"] = pos; pos += 1
 
     def get(row: tuple, key: str) -> Any:
         i = idx.get(key)
@@ -254,6 +287,8 @@ def compute_dialogue_chain(
             }
             if include_content:
                 rec["content"] = get(row, "content_raw")
+            for name in requested_extras:
+                rec[name] = get(row, f"extra_{name}") if name in extra_set else None
             records.append(rec)
             prev_uid = uid
 

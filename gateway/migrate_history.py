@@ -22,18 +22,28 @@ if local_path not in sys.path:
 
 import networkx as nx
 
+try:  # package context
+    from gateway.dialogue_chain import compute_dialogue_chain
+except ImportError:  # script context (python gateway/migrate_history.py)
+    from dialogue_chain import compute_dialogue_chain
+
 
 class HistoryMigrator:
     """Мигратор истории из state.db в граф"""
     
-    def __init__(self, state_db_path: str, output_graph_path: str):
+    def __init__(self, state_db_path: str, output_graph_path: str,
+                 include_inactive: bool = False):
         """
         Args:
             state_db_path: Путь к state.db
             output_graph_path: Путь для сохранения графа
+            include_inactive: True — включать также не-канонические строки
+                (active=0: слитые компакцией версии/ревизии). По умолчанию
+                граф строится только по канонической цепочке active=1.
         """
         self.state_db_path = state_db_path
         self.output_graph_path = output_graph_path
+        self.include_inactive = include_inactive
         self.graph = nx.DiGraph()
         
         print(f"📦 Migrating history from: {state_db_path}")
@@ -80,46 +90,58 @@ class HistoryMigrator:
             conn.close()
     
     def _load_sessions(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
-        """Загрузить сессии"""
-        cursor = conn.execute("""
-            SELECT id, source, chat_id, display_name, started_at, ended_at
-            FROM sessions
-            ORDER BY started_at
-        """)
-        
+        """Загрузить сессии (schema-устойчиво: отсутствующие колонки → None)."""
+        want = ['id', 'source', 'chat_id', 'display_name', 'started_at', 'ended_at']
+        try:
+            have = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+        except sqlite3.Error:
+            have = set()
+        selected = [c for c in want if c in have]
+        if 'id' not in selected:
+            return []
+        order = " ORDER BY started_at" if 'started_at' in have else ""
+        cursor = conn.execute(f"SELECT {', '.join(selected)} FROM sessions{order}")
+
         sessions = []
         for row in cursor:
-            sessions.append({
-                'id': row['id'],
-                'source': row['source'],
-                'chat_id': row['chat_id'],
-                'display_name': row['display_name'],
-                'started_at': row['started_at'],
-                'ended_at': row['ended_at']
-            })
-        
+            item = {c: None for c in want}
+            for i, c in enumerate(selected):
+                item[c] = row[i]
+            sessions.append(item)
+
         return sessions
     
     def _load_messages(self, conn: sqlite3.Connection) -> list[dict[str, Any]]:
-        """Загрузить сообщения"""
-        cursor = conn.execute("""
-            SELECT id, session_id, role, content, timestamp, tool_name
-            FROM messages
-            WHERE content IS NOT NULL AND content != ''
-            ORDER BY timestamp
-        """)
-        
+        """Загрузить каноническую цепочку сообщений (schema-устойчиво).
+
+        Ядро ``gateway.dialogue_chain``: ключ — ``message_uid``, канон —
+        ``active=1`` с дедупом версий, ``prev_message_uid`` — указатель на
+        предыдущую запись цепочки. Прямого SELECT с фиксированными колонками
+        больше нет: при смене схемы state.db колонки резолвятся через PRAGMA
+        с фолбэками (требование owner 2026-12-12).
+        """
+        records = compute_dialogue_chain(
+            conn,
+            active_only=not self.include_inactive,
+            include_content=True,
+            content_limit=500,
+            require_content=True,
+            extra_columns=["tool_name"],
+        )
+
         messages = []
-        for row in cursor:
+        for rec in records:
             messages.append({
-                'id': row['id'],
-                'session_id': row['session_id'],
-                'role': row['role'],
-                'content': row['content'][:500],  # Обрезаем для графа
-                'timestamp': row['timestamp'],
-                'tool_name': row['tool_name']
+                'message_uid': rec['message_uid'],
+                'prev_message_uid': rec['prev_message_uid'],
+                'session_id': rec['session_id'],
+                'role': rec['role'],
+                'content': rec.get('content'),
+                'timestamp': rec['timestamp'],
+                'tool_name': rec.get('tool_name'),
+                'display_order': rec['display_order'],
             })
-        
+
         return messages
     
     def _build_graph(self, sessions: list[dict[str, Any]], messages: list[dict[str, Any]]):
@@ -155,10 +177,10 @@ class HistoryMigrator:
             if not room_node:
                 continue
             
-            # Добавляем сообщения
-            prev_msg_id = None
+            # Добавляем сообщения: ключ узла — message_uid (ремэп-цель),
+            # ребро FOLLOWS строится по prev_message_uid из цепочки.
             for msg in session_messages:
-                msg_id = f"msg_{msg['id']}"
+                msg_id = f"msg_{msg['message_uid']}"
                 
                 # GAP 5: Маппинг tool → assistant
                 role = msg['role']
@@ -178,16 +200,18 @@ class HistoryMigrator:
                                   content=msg['content'],  # Оставляем для совместимости
                                   timestamp=msg['timestamp'],
                                   tool_name=msg['tool_name'],
-                                  identity='Hermes-rtx5000')  # GAP 2: добавляем identity
+                                  identity='Hermes-rtx5000',  # GAP 2: добавляем identity
+                                  message_uid=msg['message_uid'],
+                                  prev_message_uid=msg['prev_message_uid'],
+                                  display_order=msg['display_order'])
                 
                 # Связь с комнатой
                 self.graph.add_edge(room_node, msg_id, relation='CONTAINS')
                 
-                # Связь с предыдущим сообщением
-                if prev_msg_id:
-                    self.graph.add_edge(prev_msg_id, msg_id, relation='FOLLOWS')
-                
-                prev_msg_id = msg_id
+                # Связь с предыдущим сообщением цепочки (back-pointer)
+                prev_uid = msg.get('prev_message_uid')
+                if prev_uid:
+                    self.graph.add_edge(f"msg_{prev_uid}", msg_id, relation='FOLLOWS')
     
     def _save_graph(self):
         """Сохранить граф (dict формат для совместимости с _load)"""
