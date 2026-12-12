@@ -105,6 +105,62 @@ def is_context_overflow_failure_result(agent_result: dict, history_len: int) -> 
     return any(p in err for p in _CONTEXT_OVERFLOW_ERROR_PHRASES) or ("400" in err and history_len > 50)
 
 
+# Setup/prefix rows rather than conversation: the agent rebuilds its own system prompt, and a
+# transcript meta row is logging-only — neither reaches the model, but both are the head a
+# fail-closed payload keeps.
+_HYGIENE_SETUP_ROLES = ("system", "session_meta")
+
+
+def bound_model_input_without_hygiene(history: list[Any], limit: int) -> list[Any]:
+    """Fail-closed in-context bound for a turn where hygiene has not landed (#111988).
+
+    Keeps the leading ``system``/``session_meta`` setup rows plus the newest tail, total <= ``limit``.
+    Deterministic (the same transcript always yields the same cut) and payload-only: the stored
+    transcript is never touched, so the agent's durable-prefix slice (``history_offset``) is
+    unaffected. Returns ``history`` unchanged — same object — when nothing needs dropping, so the
+    landed-compression and below-the-limit paths stay byte-identical.
+    """
+    if len(history) <= limit:
+        return history
+    head_end = 0
+    while (head_end < len(history) and isinstance(history[head_end], dict)
+           and history[head_end].get("role") in _HYGIENE_SETUP_ROLES):
+        head_end += 1
+    # Always leave room for the newest row: a setup-only payload would answer nothing.
+    head_end = min(head_end, limit - 1)
+    tail_start = len(history) - (limit - head_end)
+    # Never start the kept tail on a tool result: its parent assistant(tool_calls) row is dropped
+    # with it, and an orphaned tool result is an invalid sequence for every provider.
+    while (tail_start < len(history) and isinstance(history[tail_start], dict)
+           and history[tail_start].get("role") == "tool"):
+        tail_start += 1
+    return history[:head_end] + history[tail_start:]
+
+
+def hygiene_no_commit_reason(agent) -> str:
+    """Name WHY a hygiene compression left the session id unchanged with no in-place commit.
+    The terminal ``else`` used to blame "no session_db on the hygiene agent" for every route into it,
+    but that is one of several causes (#71097): an attempt that ABORTED before any commit boundary
+    (lock skip, transient cooldown, summary timeout, codex thread interrupted) leaves
+    ``_last_compression_attempt_in_place`` at ``None``; a DB-less agent is only the case when
+    ``_session_db`` really is missing. Read the per-attempt signals the compressor sets, in that order."""
+    if not bool(getattr(agent, "_last_compression_attempt_recorded", False)):
+        return "compression did not run"
+    lock_skip = getattr(agent, "_compression_skipped_due_to_lock", None)
+    if lock_skip is True or isinstance(lock_skip, str):
+        return "attempt skipped: compression lease held by another process"
+    blocked = getattr(agent, "_compression_blocked_transient", None)
+    if blocked:
+        return f"attempt blocked: {blocked}"
+    if getattr(agent, "_last_compression_attempt_in_place", None) is None:
+        detail = "summary timed out" if getattr(agent, "_last_compression_timed_out", False) else "aborted before commit"
+        warning = getattr(agent, "_last_compression_summary_warning", None)
+        return f"attempt {detail}" + (f": {warning}" if warning else "")
+    if getattr(agent, "_session_db", None) is None:
+        return "no session_db on the hygiene agent"
+    return "in-place commit did not complete"
+
+
 from gateway.run_turn_prepare import GatewayTurnPrepareMixin
 from gateway.run_background import GatewayBackgroundMixin
 from gateway.run_turn_hygiene import GatewayTurnHygieneMixin
@@ -291,10 +347,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             )
             _turn_seconds = time.monotonic() - _turn_started_monotonic
 
-            # Outcome side of skill selection: persist whether this turn's selection worked
-            # (selection_evaluation.db), before any stale-run discard — the work happened.
-            self._log_selection_outcome(session_key, agent_result, _turn_seconds)
-
             # A queued (/queue) chain answered the LAST message of the chain, so the outer final
             # send (bracketed by the adapter against this event) must be ledgered under that
             # message's id or it collides with an earlier turn's row carrying the same text. Reply
@@ -357,39 +409,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         finally:
             # Restore session context variables to their pre-handler state
             self._clear_session_env(_session_env_tokens)
-
-    def _log_selection_outcome(self, session_key: str, agent_result, turn_seconds: float) -> None:
-        """Write a finished turn's outcome onto its skill-selection row (selection_evaluation.db).
-
-        Phase 4 logs the selection; this closes the loop so the curator can learn which selected
-        skills actually worked. Best-effort: outcome logging never breaks a delivered turn.
-        No-op when the turn had no logged selection (Phase 4 gate off) or an unclassifiable
-        result shape (cancelled/legacy non-dict).
-        """
-        try:
-            from gateway import selection_strategies
-
-            phase4_result = (getattr(self, "_phase4_context", None) or {}).get(session_key) or {}
-            selection_id = (phase4_result.get("selection") or {}).get("selection_id")
-            if selection_id is None or not isinstance(agent_result, dict):
-                return
-
-            error_message = str(agent_result.get("error") or "") or None
-            if not agent_result.get("failed"):
-                status = "success"
-                quality = 0.5 if agent_result.get("partial") else 1.0
-            else:
-                quality = 0.0
-                outcome_text = " ".join(
-                    str(agent_result.get(key) or "") for key in ("failure_reason", "turn_exit_reason")
-                ).lower() + (error_message or "").lower()
-                status = "timeout" if "timeout" in outcome_text else "error"
-            selection_strategies.log_result(
-                selection_id, status, quality=quality, execution_time=turn_seconds,
-                error_message=error_message[:1000] if error_message else None,
-            )
-        except Exception as e:
-            logger.warning(f"Selection outcome logging failed (non-blocking): {e}", exc_info=True)
 
     def _profile_scope_for_source(self, source: SessionSource):
         """``_profile_runtime_scope`` for ``source``'s profile when a secret scope is required.
