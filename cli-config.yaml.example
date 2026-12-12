@@ -2446,6 +2446,3 @@ skill_health:
   # Monitored event kinds (read by dispatcher_handlers.py)
   # - "followup-wake": periodic wake events from controller ticker
   # - "decide-digest": skill selection decisions logged by aggregator
-  monitored_kinds:
-    - "followup-wake"
-    - "decide-digest"
