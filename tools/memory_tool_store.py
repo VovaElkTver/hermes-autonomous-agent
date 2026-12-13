@@ -865,6 +865,29 @@ class MemoryStore:
             atomic_write_text(path, ENTRY_DELIMITER.join(entries), tmp_prefix=".mem_")
         except OSError as e:
             raise RuntimeError(f"Failed to write memory file {path}: {e}")
+        MemoryStore._ledger_append(path, len(entries))
+
+    @staticmethod
+    def _ledger_append(path: Path, n_entries: int) -> None:
+        """Writer lineage sidecar (Вл 13.12): who/when/generation wrote memory.
+        Append-only JSONL next to the memory file; never raises (memory write
+        must not fail because the sidecar did)."""
+        try:
+            import json as _json
+            from datetime import UTC as _UTC, datetime as _dt
+            from hermes_cli.identity import identity_generation, node_identity
+            led = path.parent / "memory_ledger.jsonl"
+            rec = {
+                "ts": _dt.now(_UTC).isoformat(),
+                "file": path.name,
+                "n_entries": n_entries,
+                "writer_identity": node_identity(),
+                "writer_generation": identity_generation(),
+            }
+            with open(led, "a", encoding="utf-8") as fh:
+                fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
 
     def _has_oversized_entry(self, target: str, raw: str) -> bool:
         """True when one entry in *raw* is longer than the whole-file limit. A tool write

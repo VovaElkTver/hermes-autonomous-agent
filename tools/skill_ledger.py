@@ -36,6 +36,23 @@ _ARCHIVE_TS_SUFFIX_RE = re.compile(r"^(.+)-\d{14}$")
 # support files first, so a disk-only capture would restore a hollow skill.
 _PACKAGE_RESTORE_ACTIONS = frozenset({"delete", "archive", "purge"})
 _VALID_ACTORS = {"curator", "agent", "user"}
+
+
+def _writer_identity() -> str:
+    """Node lineage stamp (Вл 13.12): which node made this skill change."""
+    try:
+        from hermes_cli.identity import node_identity
+        return node_identity()
+    except Exception:
+        return ""
+
+
+def _writer_generation() -> int:
+    try:
+        from hermes_cli.identity import identity_generation
+        return identity_generation()
+    except Exception:
+        return 0
 _DEFAULT_LEDGER_MAX_BYTES = 5 * 1024 * 1024  # skills.ledger_max_bytes default (5 MB)
 _BLOB_GC_GRACE_SECS = 3600  # blobs younger than this may belong to an in-flight capture: never GC them
 _NON_PACKAGE_TOPS = {".curator_backups", ".hub", ".archive", ".locks"}
@@ -310,7 +327,11 @@ def append_entry(
             "id": uuid.uuid4().hex[:12], "ts": datetime.now(UTC).isoformat(),
             "actor": actor if actor in _VALID_ACTORS else derive_actor(),
             "action": action, "skill": skill, "evidence": evidence or {},
-            "before": before or [], "after": after or []}
+            "before": before or [], "after": after or [],
+            # Writer lineage (Вл 13.12): additive — node + generation that
+            # made this change; readers can separate own from not-own edits.
+            "writer_identity": _writer_identity(),
+            "writer_generation": _writer_generation()}
         path = ledger_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with _ledger_lock():
