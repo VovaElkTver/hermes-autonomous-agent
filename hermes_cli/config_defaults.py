@@ -57,16 +57,18 @@ DEFAULT_CONFIG = {
     "ask_gate": {"enabled": False},
     # Conversation-graph system (feat/conversation-graph-system, merged
     # 2026-12-08): tracks admitted user messages into a NetworkX graph under
-    # $HERMES_HOME with identity binding. OFF by default — tracking stays
-    # inert until enabled here (or HERMES_CONVERSATION_GRAPH=1) AND the
-    # agent-session extra is installed. Read once per gateway runner.
-    "conversation_graph": {"enabled": False},
+    # $HERMES_HOME with identity binding. ON by default (primary toolkit,
+    # Vovak 2026-12-13) — active in the gateway; disable here or with
+    # HERMES_CONVERSATION_GRAPH=0. Backends (networkx/ladybug/lancedb) are
+    # now core deps. Read once per gateway runner.
+    "conversation_graph": {"enabled": True},
     # Hierarchical agent-session memory plugin (plugins/agent_session):
-    # multi-session abstraction with LanceDB vector memory. OFF by default;
-    # requires the agent-session extra (lancedb/pyarrow/numpy/networkx).
+    # multi-session abstraction with LanceDB vector memory. ON by default
+    # (primary toolkit, Vovak 2026-12-13); backends (lancedb/pyarrow/numpy/
+    # networkx) are now core deps.
     # Identity fields (family/instance/name/short_name/role/values) are read
     # from agent.identity with built-in defaults (gateway/identity_config.py).
-    "agent_session": {"enabled": False},
+    "agent_session": {"enabled": True},
     # Embedding endpoint for agent-session vector memory. Empty endpoint =
     # no dedicated embedder; fallback_to_main_model lets the main model in.
     "embedding": {"endpoint": "", "model": "", "fallback_to_main_model": True},
@@ -127,9 +129,10 @@ DEFAULT_CONFIG = {
     "overnight": {"manifest": {"enabled": True}},
     # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
     # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
-    # and planning artifact search. OFF by default (requires LadybugDB + LanceDB).
+    # and planning artifact search. ON by default (primary toolkit, Vovak 2026-12-13);
+    # LadybugDB + LanceDB backends are now core deps.
     "planning": {
-        "enabled": False,
+        "enabled": True,
         "auto_sync": True,  # Sync tasks on create/update
         "forecast_model": "",  # Optional model for task duration/resource forecasting
     },
@@ -391,11 +394,11 @@ DEFAULT_CONFIG = {
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
         # Hybrid RRF recall (A7 wiring, engine B3): fuse sqlite facts + lancedb
         # episodes + ladybug graph links into the sqlite provider's context
-        # recall (agent/recall_hybrid.py, RRF_K=60). OFF by default; the gate is
-        # read per prefetch — flipping enabled: true needs no restart. A source
-        # missing at runtime = warning + built-in fallback (Вл 11.12: lancedb +
-        # ladybug are deployed; no degradation branch is designed).
-        "hybrid_recall": {"enabled": False, "sources": ["sqlite", "lancedb", "graph"]},
+        # recall (agent/recall_hybrid.py, RRF_K=60). ON by default (primary
+        # toolkit, Vovak 2026-12-13); the gate is read per prefetch — no restart
+        # needed. Backends (lancedb/ladybug) are now core deps, so all three
+        # sources are present at runtime (no degradation branch; Вл 11.12).
+        "hybrid_recall": {"enabled": True, "sources": ["sqlite", "lancedb", "graph"]},
     },
 
     "terminal": {

@@ -219,7 +219,21 @@ dependencies = [
   # 738 CPython reports sys_platform == 'android' and never matched.) Pre-GKI
   # devices can still slip through; they get the same resolution failure as
   # before, worked around by installing with `--no-deps` or an older release.
-  "nemo-relay>=0.11,<0.12; ((sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and platform_machine == 'x86_64' and 'android' not in platform_release) or (sys_platform == 'linux' and platform_machine == 'aarch64' and 'android' not in platform_release) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64')) and python_version >= '3.14'",]
+  "nemo-relay>=0.11,<0.12; ((sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and platform_machine == 'x86_64' and 'android' not in platform_release) or (sys_platform == 'linux' and platform_machine == 'aarch64' and 'android' not in platform_release) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64')) and python_version >= '3.14'",
+  # Memory / conversation-graph backends — PRIMARY toolkit (Vovak 2026-12-13:
+  # "не опциональный, основной инструментарий"). Moved from the opt-in
+  # agent-session extra into core deps, superseding the 2026-05-12 policy that
+  # kept memory backends exclusively in opt-in extras so one quarantined wheel
+  # can't break a fresh install. Markers keep the universal install safe:
+  # win_arm64 excluded (lancedb/pyarrow ship no win_arm64 wheels); networkx
+  # needs py>=3.12; ladybug 0.23.1 ships cp314 wheels only. The opt-in
+  # agent-session extra below is retained for back-compat (now redundant).
+  "networkx==3.7; python_version >= '3.12'",
+  "lancedb==0.42.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+  "pyarrow==26.0.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+  "numpy==2.5.4",
+  "ladybug==0.23.1; python_version >= '3.14'",
+]
 
 [project.optional-dependencies]
 # High-performance event loop — uvloop replaces the stdlib asyncio loop with
