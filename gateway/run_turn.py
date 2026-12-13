@@ -384,6 +384,10 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             agent_failed_early, hidden_reasoning_incomplete, is_context_overflow_failure = (
                 self._hmwa_classify_turn_failure(agent_result, history, session_entry)
             )
+            self._log_selection_outcome(
+                session_key, agent_result, _turn_seconds,
+                failed=agent_failed_early or is_context_overflow_failure,
+            )
             if agent_failed_early and not is_context_overflow_failure and automatic_notices_allowed(source):
                 response = self._hmwa_add_failed_turn_notice(response, self._hmwa_failed_turn_notice(agent_result))
             response, session_entry = await self._hmwa_compression_exhaustion_reset(
@@ -403,12 +407,39 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 event, source, session_entry, session_key, run_generation,
                 agent_result, agent_messages, response, _footer_line, _intentional_silence,
             )
-
         except Exception as e:
+            self._log_selection_outcome(
+                session_key, None,
+                time.monotonic() - _turn_started_monotonic if "_turn_started_monotonic" in locals() else None,
+                failed=True, error_message=str(e),
+            )
             return await self._hmwa_agent_error_reply(e, event, source, session_entry, session_key, prepared)
         finally:
             # Restore session context variables to their pre-handler state
             self._clear_session_env(_session_env_tokens)
+
+    def _log_selection_outcome(self, session_key, agent_result, turn_seconds, *, failed, error_message=None):
+        """Write the finished turn's outcome back to the skill-selection log, closing the
+        selection -> outcome loop (``select_skill`` logs the row; this lands its result so the
+        curator can learn which selections worked). Non-blocking: a logging failure never
+        affects the turn (same posture as the Phase 4 block above)."""
+        try:
+            phase4_entry = (getattr(self, "_phase4_context", None) or {}).get(session_key) or {}
+            selection = phase4_entry.get("selection") or {}
+            selection_id = selection.get("selection_id") if isinstance(selection, dict) else None
+            if selection_id is None:
+                return
+            from gateway.selection_strategies import log_result
+            if failed or (isinstance(agent_result, dict) and (agent_result.get("failed") or agent_result.get("error"))):
+                status = "error"
+            else:
+                status = "success"
+            log_result(
+                selection_id, status, quality=None,
+                execution_time=turn_seconds, error_message=error_message,
+            )
+        except Exception as e:
+            logger.debug(f"Selection outcome logging failed (non-blocking): {e}")
 
     def _profile_scope_for_source(self, source: SessionSource):
         """``_profile_runtime_scope`` for ``source``'s profile when a secret scope is required.
