@@ -5036,7 +5036,13 @@ def main():
         from hermes_cli.stdio import configure_windows_stdio
         configure_windows_stdio()
 
-    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio):
+    def _record_generation_meta() -> None:
+        # Generation/build marker for behaviour-vs-generation tracking (Вл 13.12,
+        # identity-map Part 3). Best-effort: never blocks startup.
+        from gateway.generation_meta import record_generation_meta
+        record_generation_meta()
+
+    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio, _record_generation_meta):
         _best_effort(_step)
 
     # pm startup contract (PATH provisioning for the store's tools), then the post-update bootstrap: the
