@@ -30,13 +30,37 @@ from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
-# LadybugDB import
+# LadybugDB import (re-checkable — a boot-time transient import failure must
+# not latch 'unavailable' for the process life; see ladybug_available())
 try:
     import ladybug as lb
     LADYBUG_AVAILABLE = True
-except ImportError:
+except Exception:
     LADYBUG_AVAILABLE = False
     lb = None
+
+
+def ladybug_available(retry: bool = True) -> bool:
+    """Re-checkable ladybug availability.
+
+    A boot-time import failure (transient, e.g. native-lib load race) must not
+    latch 'unavailable' for the process life: re-attempt the import on a
+    negative result so the graph source self-heals once the import works. A
+    successful import latches True (fast path, no re-attempt). Python's import
+    machinery is GIL-safe, so the re-attempt needs no extra lock.
+    """
+    global LADYBUG_AVAILABLE, lb
+    if LADYBUG_AVAILABLE:
+        return True
+    if not retry:
+        return False
+    try:
+        import ladybug as _lb
+        lb = _lb
+        LADYBUG_AVAILABLE = True
+        return True
+    except Exception:
+        return False
 
 # NetworkX for algorithms (optional)
 try:
@@ -62,7 +86,7 @@ class LadybugGraphDB:
         Args:
             db_path: Путь к .lbug файлу (по умолчанию $HERMES_HOME/conversation_graph.lbug)
         """
-        if not LADYBUG_AVAILABLE:
+        if not ladybug_available(retry=True):
             raise ImportError("ladybug not installed. Install: pip install ladybug>=0.23.1")
 
         if db_path is None:

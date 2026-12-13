@@ -111,22 +111,28 @@ class HybridSearchEngine:
         return self._lancedb_store
     
     def _load_graph_db(self):
-        """Load Ladybug graph database."""
+        """Load Ladybug graph database.
+
+        Re-checks ladybug availability each call (a boot-time import failure
+        must not latch 'unavailable' for the process life — self-heal once the
+        import works). On a load failure the handle stays None so the next
+        call re-attempts (a transient file-lock contention recovers).
+        """
         if 'graph' not in self._sources_enabled:
             return None
-        
+
         if self._graph_db is None:
             try:
-                from gateway.ladybug_graph_db import LadybugGraphDB, LADYBUG_AVAILABLE
-                
-                if LADYBUG_AVAILABLE:
+                from gateway.ladybug_graph_db import LadybugGraphDB, ladybug_available
+
+                if ladybug_available(retry=True):
                     self._graph_db = LadybugGraphDB()
                     logger.debug("Ladybug graph loaded")
                 else:
-                    logger.debug("Ladybug not available")
+                    logger.debug("Ladybug not available (import not yet successful)")
             except Exception as e:
-                logger.warning("Graph DB unavailable: %s", e)
-        
+                logger.warning("Graph DB unavailable (will retry next call): %s", e)
+
         return self._graph_db
     
     def _search_sqlite(self, query_text: str, query_vector: Optional[list[float]], 
@@ -366,12 +372,17 @@ def hybrid_recall_rows(provider: Any, query: str, top_k: int) -> list[dict] | No
         return None
 
     engine = HybridSearchEngine(cfg, sqlite_provider=provider)
-    if (engine._load_sqlite_provider() is None
-            or engine._load_lancedb_store() is None
-            or engine._load_graph_db() is None):
+    missing = [
+        name for name, loaded in (
+            ('sqlite', engine._load_sqlite_provider()),
+            ('lancedb', engine._load_lancedb_store()),
+            ('graph', engine._load_graph_db()),
+        ) if loaded is None and name in engine._sources_enabled
+    ]
+    if missing:
         logger.warning(
-            "hybrid recall: a source is unavailable at runtime — "
-            "falling back to the built-in recall path")
+            "hybrid recall: source(s) %s unavailable at runtime — "
+            "falling back to the built-in recall path", ", ".join(missing))
         return None
 
     try:
