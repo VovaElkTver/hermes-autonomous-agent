@@ -22,7 +22,7 @@ Semantic search по planning artifacts — в LanceDB-слое (gateway/plannin
 import os
 import time
 import logging
-from typing import Optional, Any, Dict
+from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,27 @@ try:
 except ImportError:
     LADYBUG_AVAILABLE = False
     lb = None
+
+
+def ladybug_available(retry: bool = True) -> bool:
+    """Re-checkable ladybug availability.
+
+    A boot-time transient import failure must not latch 'unavailable' for the
+    process life (same pattern as ladybug_graph_db.ladybug_available): the
+    planning write-path self-heals on a later call once the import works.
+    """
+    global LADYBUG_AVAILABLE, lb
+    if LADYBUG_AVAILABLE:
+        return True
+    if not retry:
+        return False
+    try:
+        import ladybug as _lb
+        lb = _lb
+        LADYBUG_AVAILABLE = True
+        return True
+    except Exception:
+        return False
 
 
 class PlanningGraph:
@@ -49,7 +70,7 @@ class PlanningGraph:
         Args:
             db_path: Путь к .lbug файлу
         """
-        if not LADYBUG_AVAILABLE:
+        if not ladybug_available():
             raise ImportError("ladybug not installed. Install: pip install ladybug>=0.23.1")
 
         self.db_path = db_path
@@ -298,7 +319,7 @@ class PlanningGraph:
         )
         return [row[0] for row in result]
 
-    def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+    def get_task(self, task_id: str) -> Optional[dict[str, Any]]:
         """Получить Task node по id."""
         result = self.conn.execute(
             "MATCH (t:Task {id: $id}) "
@@ -351,7 +372,7 @@ class PlanningGraph:
             self.conn.execute(
                 "MATCH (d:Decision {id: $id}) "
                 "MATCH (t:Task {id: $task_id}) "
-                "CREATE (d)-[:BELONGS_TO]->(t)",
+                "MERGE (d)-[:BELONGS_TO]->(t)",
                 {"id": decision_id, "task_id": task_id}
             )
         logger.debug(f"Decision added: {decision_id}")
@@ -362,7 +383,7 @@ class PlanningGraph:
         self.conn.execute(
             "MATCH (d1:Decision {id: $id}) "
             "MATCH (d2:Decision {id: $dep}) "
-            "CREATE (d1)-[:DEPENDS_ON]->(d2)",
+            "MERGE (d1)-[:DEPENDS_ON]->(d2)",
             {"id": decision_id, "dep": depends_on}
         )
 
@@ -403,7 +424,7 @@ class PlanningGraph:
             self.conn.execute(
                 "MATCH (a:Artifact {id: $id}) "
                 "MATCH (t:Task {id: $task_id}) "
-                "CREATE (a)-[:PRODUCED_BY]->(t)",
+                "MERGE (a)-[:PRODUCED_BY]->(t)",
                 {"id": artifact_id, "task_id": task_id}
             )
         logger.debug(f"Artifact added: {artifact_id}")
@@ -443,7 +464,7 @@ class PlanningGraph:
         self.conn.execute(
             "MATCH (child:Session {id: $child}) "
             "MATCH (parent:Session {id: $parent}) "
-            "CREATE (child)-[:BRANCHED_FROM]->(parent)",
+            "MERGE (child)-[:BRANCHED_FROM]->(parent)",
             {"child": child_session_id, "parent": parent_session_id}
         )
         logger.debug(f"Branch added: {child_session_id} BRANCHED_FROM {parent_session_id}")
