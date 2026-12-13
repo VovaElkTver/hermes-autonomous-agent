@@ -888,7 +888,60 @@ def _safe_curated_report() -> list[dict[str, Any]]:
     return []
 
 
-def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_names: set[str]) -> tuple:
+def _selection_evidence() -> str:
+    """Skill-selection outcome evidence for the review pass (П6 consumer side).
+
+    Reads two stacks, best-effort and read-only:
+    - SelectionStrategies: cache/selection_evaluation.db — selection_log rows
+      with a filled result_status (turn outcomes written back by run_turn).
+    - LifecycleManager: cache/lifecycle_management.db — accumulated
+      failure_patterns (recurring skill+error signatures).
+    Returns "" when neither stack has data; the review then runs unchanged.
+    """
+    lines: list[str] = []
+    try:
+        import sqlite3
+        sel_db = get_hermes_home() / "cache" / "selection_evaluation.db"
+        if sel_db.exists():
+            conn = sqlite3.connect(f"file:{sel_db}?mode=ro", uri=True)
+            rows = conn.execute(
+                "SELECT selected_skill, result_status, COUNT(*) FROM selection_log "
+                "WHERE result_status IS NOT NULL AND result_status != '' "
+                "GROUP BY selected_skill, result_status"
+            ).fetchall()
+            conn.close()
+            if rows:
+                agg: dict[str, dict[str, int]] = {}
+                for skill, status, n in rows:
+                    agg.setdefault(skill or "?", {})[status] = n
+                lines.append("selection outcomes (per skill):")
+                for skill, st in sorted(agg.items()):
+                    total = sum(st.values())
+                    ok = st.get("success", 0)
+                    lines.append(f"  {skill}: {total} scored turns, success={ok} {st}")
+    except Exception as e:
+        logger.debug("curator evidence (selection_log) failed: %s", e)
+    try:
+        import sqlite3
+        lc_db = get_hermes_home() / "cache" / "lifecycle_management.db"
+        if lc_db.exists():
+            conn = sqlite3.connect(f"file:{lc_db}?mode=ro", uri=True)
+            rows = conn.execute(
+                "SELECT skill_name, frequency, description FROM failure_patterns "
+                "ORDER BY frequency DESC LIMIT 5"
+            ).fetchall()
+            conn.close()
+            if rows:
+                lines.append("failure patterns (recurring):")
+                for skill, freq, desc in rows:
+                    lines.append(f"  {skill} x{freq}: {(desc or '')[:80]}")
+    except Exception as e:
+        logger.debug("curator evidence (failure_patterns) failed: %s", e)
+    return "\n".join(lines)
+
+
+def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_names: set[str],
+                        evidence: str = "") -> tuple:
     """The LLM half of a run: fork (unless no candidates), then append the rename map (`old-name → umbrella`) so users
     needn't dig into REPORT.md. Returns ``(final_summary, llm_meta)``; never raises."""
     try:
@@ -902,6 +955,11 @@ def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_na
             # the bundled policy is archive-only. Hard rule #1 therefore
             # stands unqualified.
             prompt = f"{CURATOR_REVIEW_PROMPT}\n\n{candidate_list}"
+            if evidence:
+                prompt += (
+                    "\n\nSelection outcome evidence (skill-selection telemetry; "
+                    "use it to prioritise patches/consolidation):\n" + evidence
+                )
             if dry_run:
                 prompt = f"{CURATOR_DRY_RUN_BANNER}\n\n{prompt}"
             llm_meta = _run_llm_review(prompt)
@@ -972,7 +1030,10 @@ def run_curator_review(
         before_report = _safe_curated_report()
         before_names = set(_by_name(before_report))
         if consolidate:
-            final_summary, llm_meta = _consolidation_pass(prefix, auto_summary, dry_run, before_names)
+            evidence = _selection_evidence()
+            if evidence:
+                _notify(on_summary, "curator: selection evidence collected for the review pass")
+            final_summary, llm_meta = _consolidation_pass(prefix, auto_summary, dry_run, before_names, evidence=evidence)
         else:
             # Prune-only run: record it and write a report, but never fork.
             final_summary = f"{prefix}{auto_summary}; llm: skipped (consolidation off)"
