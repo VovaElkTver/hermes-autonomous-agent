@@ -103,3 +103,24 @@ def identity_generation() -> int:
         return max(0, int(raw))
     except (TypeError, ValueError):
         return 0
+
+
+def node_identity() -> str:
+    """Canonical short label for THIS node in graph/recall lineage (Вл 13.12).
+
+    Precedence: ``identity.id`` (short name, e.g. ``rtx5090``) → a non-default
+    ``identity.name`` → short hostname. Used as the writer-side identity label
+    on conversation-graph messages so readers can separate «своё» from «не моё
+    → под сомнение». Never raises (same contract as the helpers above).
+    """
+    try:
+        ident = identity_id()
+        if ident:
+            return ident
+        name = identity_name()
+        if name and name != "hermes":
+            return name
+    except Exception:
+        pass
+    import socket
+    return socket.gethostname().split(".")[0] or "hermes"

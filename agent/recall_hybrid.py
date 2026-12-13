@@ -202,21 +202,38 @@ class HybridSearchEngine:
         try:
             # Text-based search only (vector extensions broken)
             results = graph.cross_context_search(query_text, limit=limit)
-            
-            return [
-                {
+            from hermes_cli.identity import node_identity
+            self_id = node_identity()
+
+            def _lineage(item: dict) -> str:
+                ident = (item.get('identity') or '').strip()
+                if not ident:
+                    return 'unmarked'
+                if ident == self_id or ident.lower() == self_id.lower():
+                    return 'own'
+                return f'foreign:{ident}'
+
+            out = []
+            for r in results:
+                lin = _lineage(r)
+                tag = ''
+                if lin == 'unmarked':
+                    tag = '[lineage: без метки — под сомнение] '
+                elif lin.startswith('foreign:'):
+                    tag = f'[lineage: чужая запись ({lin.split(":", 1)[1]}) — под сомнение, проверять] '
+                out.append({
                     'id': r['id'],
-                    'text': r['text'],
+                    'text': tag + r['text'],
                     'source': 'graph',
                     'score': 1.0,  # Text search doesn't have similarity score
                     'metadata': {
                         'room_id': r.get('room_id'),
                         'role': r.get('role'),
-                        'identity': r.get('identity')
+                        'identity': r.get('identity'),
+                        'lineage': lin,
                     }
-                }
-                for r in results
-            ]
+                })
+            return out
         except Exception as e:
             logger.warning("Graph search failed: %s", e)
             return []

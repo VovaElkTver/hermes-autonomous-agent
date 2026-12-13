@@ -140,7 +140,7 @@ class LadybugGraphDB:
                    role: str,
                    text: str,
                    parent_id: Optional[str] = None,
-                   identity: str = "Hermes-rtx5000",
+                   identity: Optional[str] = None,
                    msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение в граф.
@@ -160,6 +160,11 @@ class LadybugGraphDB:
         # is idempotent (MERGE on id), not a duplicate node. Fallback: uuid4.
         msg_id = f"msg_{msg_uid}" if msg_uid else f"msg_{uuid.uuid4().hex[:12]}"
         timestamp = int(time.time())
+        if identity is None:
+            # Writer-side identity label: this node's canonical short name
+            # (identity.id), not a hardcoded foreign node (Вл 13.12 lineage).
+            from hermes_cli.identity import node_identity
+            identity = node_identity()
 
         # Upsert Message node (MERGE on id keeps re-adds idempotent)
         self.conn.execute(

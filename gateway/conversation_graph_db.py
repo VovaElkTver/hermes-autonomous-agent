@@ -100,7 +100,7 @@ class ConversationGraphDB:
                     role: str, 
                     text: str,
                     parent_id: Optional[str] = None,
-                    identity: str = "Hermes-rtx5000",
+                    identity: Optional[str] = None,
                     msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение в граф.
@@ -119,8 +119,11 @@ class ConversationGraphDB:
         # add_node with the same id overwrites, no duplicate).
         msg_id = f"msg_{msg_uid}" if msg_uid else f"msg_{uuid.uuid4().hex[:12]}"
         timestamp = int(time.time())
-        
-        # Добавляем узел
+        if identity is None:
+            # Writer-side identity label: this node's canonical short name
+            # (identity.id), not a hardcoded foreign node (Вл 13.12 lineage).
+            from hermes_cli.identity import node_identity
+            identity = node_identity()
         self.graph.add_node(msg_id, 
                            room_id=room_id,
                            role=role,
