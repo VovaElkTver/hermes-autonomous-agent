@@ -220,41 +220,29 @@ class LifecycleManager:
                 error_message
             )
     
-    def _detect_failure_pattern(self, selection_id: int, error_message: str):
+    def record_failure_pattern(self, skill: str, error_message: str, query: str = "") -> None:
+        """Record a failure pattern by explicit (skill, error) — no selection_evaluation
+        lookup. Cross-stack writers (run_turn outcome path) hold SelectionStrategies
+        selection ids, which do not exist in this stack's selection_evaluation table;
+        this entry point records the pattern without that dependency.
         """
-        Detect if this failure matches a known pattern.
-        
-        Args:
-            selection_id: Selection ID
-            error_message: Error message
-        """
+        if not error_message:
+            return
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
-        # Get selection details
-        cursor.execute("""
-            SELECT query, selected_skill FROM selection_evaluation WHERE id = ?
-        """, (selection_id,))
-        
-        row = cursor.fetchone()
-        if not row:
-            conn.close()
-            return
-        
-        query, skill = row
-        
+
         # Create pattern hash
         import hashlib
         pattern_key = f"{skill}:{error_message[:50]}"
         pattern_hash = hashlib.md5(pattern_key.encode()).hexdigest()
-        
+
         # Check if pattern exists
         cursor.execute("""
             SELECT id, frequency FROM failure_patterns WHERE pattern_hash = ?
         """, (pattern_hash,))
-        
+
         existing = cursor.fetchone()
-        
+
         if existing:
             # Update frequency
             pattern_id, freq = existing
@@ -280,13 +268,38 @@ class LifecycleManager:
                 json.dumps([query]),
                 'Review skill implementation or create alternative'
             ))
-        
+
         conn.commit()
         conn.close()
-        
+
         # Check if we should trigger synthesis
         if existing and existing[1] >= 3:
             self._trigger_synthesis_from_failure(pattern_hash, skill, error_message)
+
+    def _detect_failure_pattern(self, selection_id: int, error_message: str):
+        """
+        Detect if this failure matches a known pattern.
+        
+        Args:
+            selection_id: Selection ID
+            error_message: Error message
+        """
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        
+        # Get selection details
+        cursor.execute("""
+            SELECT query, selected_skill FROM selection_evaluation WHERE id = ?
+        """, (selection_id,))
+        
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return
+        
+        query, skill = row
+        conn.close()
+        self.record_failure_pattern(skill, error_message, query)
     
     def _trigger_synthesis_from_failure(self, pattern_hash: str, skill: str, error: str):
         """Trigger synthesis due to repeated failures"""
@@ -553,6 +566,14 @@ def init_lifecycle_system(db_path: str | None = None):
     if db_path is None:
         db_path = os.path.join(os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes"), "cache", "lifecycle_management.db")
     _lifecycle_manager = LifecycleManager(db_path)
+
+
+def get_lifecycle_manager() -> Optional["LifecycleManager"]:
+    """Singleton accessor; initializes with the default lifecycle DB on first use."""
+    global _lifecycle_manager
+    if _lifecycle_manager is None:
+        init_lifecycle_system()
+    return _lifecycle_manager
 
 
 def log_selection_and_check(query: str, selected_skill: str, strategy: str,

@@ -438,6 +438,20 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 selection_id, status, quality=None,
                 execution_time=turn_seconds, error_message=error_message,
             )
+            if status == "error":
+                # failure_patterns side (П6): record the pattern through the
+                # LifecycleManager stack by explicit (skill, error) — its
+                # selection ids are a different stack, so no id hand-off.
+                try:
+                    from gateway.lifecycle_manager import get_lifecycle_manager
+                    lm = get_lifecycle_manager()
+                    if lm is not None:
+                        lm.record_failure_pattern(
+                            skill=(selection.get("skill") or "unknown") if isinstance(selection, dict) else "unknown",
+                            error_message=(error_message or status),
+                        )
+                except Exception as e:
+                    logger.debug(f"Failure-pattern recording failed (non-blocking): {e}")
         except Exception as e:
             logger.debug(f"Selection outcome logging failed (non-blocking): {e}")
 
