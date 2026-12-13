@@ -134,7 +134,8 @@ def test_tool_defs_shape():
         "ctl_status", "ctl_enqueue", "ctl_step_done", "ctl_block",
         "ctl_followup", "ctl_todo", "ctl_decision",
         "ctl_step_add",  # TZ controller-wake-syscalls v1 §2.B
-        "ctl_forecast"}  # Phase B Task B5: approval forecast
+        "ctl_forecast",  # Phase B Task B5: approval forecast
+        "ctl_drain"}     # ctl-delivery: ack half of the agent-event read seam
     for name, schema, handler in defs:
         assert schema["name"] == name and callable(handler)
         assert schema["parameters"]["type"] == "object"
@@ -221,3 +222,58 @@ def test_barrier_read_only_passthrough(tools, monkeypatch):
     assert plug._on_pre_tool_call("ctl_status", task_id="", session_id="s1") is None
     blocked = plug._on_pre_tool_call("terminal", task_id="", session_id="s1")
     assert blocked["action"] == "block" and "epoch stale" in blocked["message"]
+
+
+def _enqueue_pair(conn):
+    from controller import agent_events
+    agent_events.ensure_schema(conn)
+    agent_events.enqueue(conn, kind="decide-digest", payload={"d": 1},
+                         msg_id="agtev_p1", now=100.0)
+    agent_events.enqueue(conn, kind="followup-wake", payload={"f": 2},
+                         msg_id="agtev_p2", now=200.0)
+
+
+def test_ctl_status_surfaces_pending_agent_events(tools):
+    """Read seam: pending agent-channel events appear in ctl_status with the
+    absence-of-evidence note (ctl-delivery briefing §звено 1)."""
+    at, conn, _model, _wd = tools
+    _enqueue_pair(conn)
+    res = _call(at.ctl_status)
+    assert res["ok"]
+    pend = res["agent_events_pending"]
+    assert [e["msg_id"] for e in pend] == ["agtev_p1", "agtev_p2"]
+    assert pend[0]["kind"] == "decide-digest"
+    assert "absence of evidence" in res["agent_events_note"]
+    # read-only contract: status did not ack anything
+    states = {r["msg_id"]: r["state"]
+              for r in conn.execute("SELECT msg_id, state FROM ctl_agent_event")}
+    assert states == {"agtev_p1": "pending", "agtev_p2": "pending"}
+
+
+def test_ctl_drain_dry_run(tools):
+    """dry_run lists what would be acked and leaves state untouched."""
+    at, conn, _model, _wd = tools
+    _enqueue_pair(conn)
+    res = _call(at.ctl_drain, dry_run=True)
+    assert res["ok"] and res["dry_run"] is True and res["count"] == 2
+    assert [e["msg_id"] for e in res["events"]] == ["agtev_p1", "agtev_p2"]
+    states = {r["msg_id"]: r["state"]
+              for r in conn.execute("SELECT msg_id, state FROM ctl_agent_event")}
+    assert states == {"agtev_p1": "pending", "agtev_p2": "pending"}
+    import plugins.controller.agent_tools as at_mod
+    assert at_mod.is_read_only("ctl_drain") is False  # declared mutable
+
+
+def test_ctl_drain_acks_pending(tools):
+    """Without dry_run every pending row becomes acked (ctl-delivery §звено 2)."""
+    at, conn, _model, _wd = tools
+    _enqueue_pair(conn)
+    res = _call(at.ctl_drain)
+    assert res["ok"] and res["drained"] == 2
+    assert res["msg_ids"] == ["agtev_p1", "agtev_p2"]
+    rows = conn.execute("SELECT state, COUNT(*) c FROM ctl_agent_event"
+                        " GROUP BY state").fetchall()
+    assert [dict(r) for r in rows] == [{"state": "acked", "c": 2}]
+    # idempotent: a second drain finds nothing pending
+    again = _call(at.ctl_drain)
+    assert again["ok"] and again["drained"] == 0 and again["msg_ids"] == []

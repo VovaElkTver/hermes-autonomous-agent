@@ -151,8 +151,40 @@ def ctl_status(args: dict, **_: Any) -> str:
         sql += " ORDER BY updated_at DESC LIMIT 51"
         rows = conn.execute(sql, params).fetchall()
         has_more = len(rows) > 50
+        # Read seam for the AGENT channel (agent_events docstring): pending
+        # machine material is surfaced here so any turn sees it in its tool
+        # channel. Gated on the table existing — ctl_status is declared
+        # read-only, so it must not CREATE anything inside the snapshot.
+        agent_events_pending: list[dict] = []
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                        " AND name='ctl_agent_event'").fetchone():
+            agent_events_pending = [
+                dict(r) for r in conn.execute(
+                    "SELECT msg_id, kind, payload, created_at FROM ctl_agent_event"
+                    " WHERE state='pending' ORDER BY created_at LIMIT 20")]
         return _out(ok=True, as_of=as_of, permissions=perms,
-                    tasks=[dict(r) for r in rows[:50]], has_more=has_more)
+                    tasks=[dict(r) for r in rows[:50]], has_more=has_more,
+                    agent_events_pending=agent_events_pending,
+                    agent_events_note=("agent_events_pending is the oldest 20 pending rows; "
+                                       "an empty list means no events are pending OR the "
+                                       "channel table does not exist yet — treat as absence "
+                                       "of evidence, not evidence of absence"))
+
+
+def ctl_drain(args: dict, **_: Any) -> str:
+    """Drain pending agent events (ack after visibility). Without dry_run: marks
+    all pending as acked. dry_run only lists what a drain would ack."""
+    dry_run = bool(args.get("dry_run", False))
+    with _lock, _conn() as conn:
+        from controller import agent_events
+        agent_events.ensure_schema(conn)
+        pending = agent_events.pending(conn)
+        if dry_run:
+            return _out(ok=True, dry_run=True, count=len(pending),
+                        events=[dict(e) for e in pending])
+        ids = [e["msg_id"] for e in pending]
+        acked = agent_events.ack(conn, ids)
+        return _out(ok=True, drained=acked, msg_ids=ids)
 
 
 def ctl_enqueue(args: dict, **_: Any) -> str:
@@ -662,6 +694,18 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                    {"task_id": _str("Optional: drill into one task"),
                     "workdir": _str("Optional: only tasks queued for this workdir scope")},
                    []),
+    "ctl_drain": (ctl_drain,
+                  "Drain pending agent events (ack after visibility). Without "
+                  "dry_run: marks all pending as acked. With dry_run=true: only "
+                  "lists what a drain would ack (count + events), changing "
+                  "nothing. Machine-channel material (decide digests, followup "
+                  "wakes, pump replays) also surfaces read-only in ctl_status; "
+                  "this is the write half — call it after you have absorbed the "
+                  "events, so the queue does not grow unboundedly.",
+                  {"dry_run": {"type": "boolean",
+                               "description": "List pending events without acking "
+                                              "(default false)"}},
+                  []),
     "ctl_enqueue": (ctl_enqueue,
                     "Propose a new controller task (goal + workdir + optional steps, "
                     "acceptance criteria, dependencies on completed task_ids). The task "
@@ -828,6 +872,7 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
 # instead of guessing mutability from the tool name.
 TOOL_META: dict[str, dict[str, bool]] = {
     "ctl_status": {"readOnlyHint": True, "destructiveHint": False},
+    "ctl_drain": {"readOnlyHint": False, "destructiveHint": True},
     "ctl_enqueue": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_step_done": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_block": {"readOnlyHint": False, "destructiveHint": False},
