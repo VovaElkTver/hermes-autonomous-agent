@@ -9,6 +9,8 @@ Wiring:
                       dispatch time closes the pause race; supervisor tags children as
                       autonomous by session registry).
   post_tool_call   -> budget accounting per task_id (survives restart, not per-worker).
+  transform_tool_result -> agent-event push seam (brief 2): pending ctl_agent_event rows
+                      are injected into tool results; read-only, ack stays ctl_drain's.
   register()       -> restart recovery (Q5): operator /restart marker -> non-autonomous;
                       no marker (crash) -> continue with epoch bump; unfinished runs to
                       'unknown' awaiting verify (no blind retry).
@@ -202,6 +204,46 @@ def _on_post_tool_call(tool_name: str = "", args: dict | None = None, task_id: s
     return
 
 
+# ---- agent-event push seam ---------------------------------------------------
+
+def _on_transform_tool_result(tool_name: str = "", args: dict | None = None,
+                              result: object = None, **kw):
+    """Push seam for the AGENT channel (brief 2): while the controller is enabled,
+    pending ctl_agent_event rows are injected into tool results so any turn absorbs
+    queued machine material in its tool channel (agent_events docstring). Read-only:
+    event state is never touched here — ack happens only via ctl_drain.
+
+    Why not post_tool_call: that hook is observer-only — its return value is dropped
+    by _emit_post_tool_call_hook and ``result`` is an immutable str passed by value,
+    so nothing a hook does to kwargs reaches the model. transform_tool_result is the
+    one seam whose string return replaces the result before it enters context."""
+    if not _enabled():
+        return None
+    try:
+        conn = _db()
+        # Gated on the table existing, like the ctl_status read seam: a read-only
+        # declaration must not CREATE inside the hook (no ensure_schema here).
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                            " AND name='ctl_agent_event'").fetchone():
+            return None
+        rows = conn.execute(
+            "SELECT msg_id, kind, payload, created_at FROM ctl_agent_event"
+            " WHERE state='pending' ORDER BY created_at, msg_id").fetchall()
+        if not rows or not isinstance(result, str):
+            return None
+        import json
+        first = rows[0]
+        try:
+            body = json.dumps(json.loads(first["payload"]), ensure_ascii=False)
+        except (TypeError, ValueError):
+            body = str(first["payload"])
+        note = (f"\n[agent_events] {len(rows)} pending: {first['kind']}, "
+                f"{body[:100]}...")
+        return result + note
+    except Exception as exc:
+        logger.debug("controller agent-event injection failed: %s", exc)
+        return None
+
 
 def pump(scope: str, *, worker_fn=None, review_fn=None, max_steps: int = 20) -> list[dict]:
     """Drive the autonomous cycle for one scope (queue + loop). The engine is pure and
@@ -279,6 +321,7 @@ def register(ctx):
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
     ctx.register_hook("post_tool_call", _on_post_tool_call)
     ctx.register_hook("post_llm_call", _on_post_llm_call)
+    ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     try:
         from . import agent_tools
         for _name, _schema, _handler in agent_tools.tool_defs():
@@ -308,21 +351,6 @@ def register(ctx):
             else:
                 from controller import ticker as _ticker
                 started = _ticker.start_default()
-                if started is not None:
-                    # (A) Wire agent_event_sink (Вл 12.12): drain ctl_agent_event ledger
-                    # into live agent context (the gateway's internal-notification seam).
-                    # The sink pushes a machine line into the agent's context_prompt so
-                    # followup wakes (ctl_followup → ctl_agent_event) reach the live agent
-                    # instead of piling up in the durable ledger.
-                    # NOTE: curator pass (Layer C) now runs as periodic event handler,
-                    # NOT in this sink (avoid blocking control loop with 30s LLM calls).
-                    def _agent_event_sink(text: str) -> None:
-                        """Sink callback: cheap notification (no LLM, no blocking I/O)."""
-                        # Placeholder: ledger is authoritative, curator runs on schedule
-                        logger.debug("Agent event sink: ledger updated (curator runs separately)")
-                    
-                    started.set_agent_event_sink(_agent_event_sink)
-                    logger.info("Controller ticker: agent_event_sink wired (ledger only, curator = periodic)")
                 logger.info("controller ticker: %s",
                             "in-thread scheduler started" if started
                             else "not started (another live gateway owns the loop)")
