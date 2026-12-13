@@ -69,6 +69,12 @@ DEFAULT_CONFIG = {
     # Identity fields (family/instance/name/short_name/role/values) are read
     # from agent.identity with built-in defaults (gateway/identity_config.py).
     "agent_session": {"enabled": True},
+    # Phase-4 emotional layer + skill selection (П6 cycle: selection -> outcome
+    # write-back -> curator evidence). ON by default (Vovak 2026-12-13): the
+    # selection/outcome loop and failure-pattern recording need live selection
+    # data; per-message cost is the phase4 aux pass. Disable here (or in user
+    # config) to fall back to tone-hint-free turns.
+    "emotional_system": {"enabled": True},
     # Embedding endpoint for agent-session vector memory. Empty endpoint =
     # no dedicated embedder; fallback_to_main_model lets the main model in.
     "embedding": {"endpoint": "", "model": "", "fallback_to_main_model": True},
