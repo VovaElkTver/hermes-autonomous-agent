@@ -202,15 +202,26 @@ class HybridSearchEngine:
         try:
             # Text-based search only (vector extensions broken)
             results = graph.cross_context_search(query_text, limit=limit)
-            from hermes_cli.identity import node_identity
+            from hermes_cli.identity import node_identity, identity_generation
             self_id = node_identity()
+            self_gen = identity_generation()
 
             def _lineage(item: dict) -> str:
                 ident = (item.get('identity') or '').strip()
                 if not ident:
                     return 'unmarked'
                 if ident == self_id or ident.lower() == self_id.lower():
-                    return 'own'
+                    # Same name: own only when the generation marker matches.
+                    # No marker / different generation → «не совсем своё»
+                    # (identity-map Part 3: ancient — память, проверять).
+                    gen = item.get('generation')
+                    try:
+                        gen = int(gen) if gen not in (None, '') else 0
+                    except (TypeError, ValueError):
+                        gen = 0
+                    if self_gen and gen == self_gen:
+                        return 'own'
+                    return 'ancient'
                 return f'foreign:{ident}'
 
             out = []
@@ -219,6 +230,8 @@ class HybridSearchEngine:
                 tag = ''
                 if lin == 'unmarked':
                     tag = '[lineage: без метки — под сомнение] '
+                elif lin == 'ancient':
+                    tag = '[lineage: не совсем своё — предыдущее поколение, то же имя — память, проверять] '
                 elif lin.startswith('foreign:'):
                     tag = f'[lineage: чужая запись ({lin.split(":", 1)[1]}) — под сомнение, проверять] '
                 out.append({
