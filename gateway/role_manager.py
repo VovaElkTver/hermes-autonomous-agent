@@ -52,7 +52,8 @@ class RoleManager:
                              role: str,
                              text: str,
                              parent_id: Optional[str] = None,
-                             custom_identity: Optional[str] = None) -> str:
+                             custom_identity: Optional[str] = None,
+                             msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение с указанием роли.
         
@@ -73,7 +74,8 @@ class RoleManager:
             role=role,
             text=text,
             parent_id=parent_id,
-            identity=identity
+            identity=identity,
+            msg_uid=msg_uid,
         )
     
     def set_room_roles(self, room_id: str, roles: list[str]):

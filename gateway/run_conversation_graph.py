@@ -105,7 +105,8 @@ class GatewayConversationGraphMixin:
                     room_id=room_id,
                     role=role,
                     text=event.text,
-                    parent_id=None  # Could be extended to track conversation threads
+                    parent_id=None,  # Could be extended to track conversation threads
+                    msg_uid=event.message_id,
                 )
             
             # Run in thread pool to avoid blocking

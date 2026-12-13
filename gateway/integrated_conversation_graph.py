@@ -112,7 +112,8 @@ class IntegratedConversationGraph:
                                  room_id: str,
                                  role: str,
                                  text: str,
-                                 parent_id: Optional[str] = None) -> str:
+                                 parent_id: Optional[str] = None,
+                                 msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение с автоматической привязкой identity.
         
@@ -131,7 +132,8 @@ class IntegratedConversationGraph:
             role=role,
             text=text,
             parent_id=parent_id,
-            identity=self.identity_name
+            identity=self.identity_name,
+            msg_uid=msg_uid,
         )
     
     def cross_context_search_with_identity(self,
@@ -248,6 +250,7 @@ def main():
     msg1 = graph.add_message_with_identity("debug_room", "user", "Привет!")
     msg2 = graph.add_message_with_identity("debug_room", "assistant", "Привет! Чем помочь?")
     msg3 = graph.add_message_with_identity("work_room", "user", "Нужна помощь с отчётом")
+    print(f"   ids: {msg1}, {msg2}, {msg3}")
     print()
     
     # Cross-context search

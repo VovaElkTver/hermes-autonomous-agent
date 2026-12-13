@@ -140,7 +140,8 @@ class LadybugGraphDB:
                    role: str,
                    text: str,
                    parent_id: Optional[str] = None,
-                   identity: str = "Hermes-rtx5000") -> str:
+                   identity: str = "Hermes-rtx5000",
+                   msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение в граф.
 
@@ -154,13 +155,17 @@ class LadybugGraphDB:
         Returns:
             ID созданного сообщения
         """
-        msg_id = f"msg_{uuid.uuid4().hex[:12]}"
+        # Deterministic writer-side key: callers with a stable message id
+        # (MessageEvent.message_id, state.db uid) pass msg_uid so re-delivery
+        # is idempotent (MERGE on id), not a duplicate node. Fallback: uuid4.
+        msg_id = f"msg_{msg_uid}" if msg_uid else f"msg_{uuid.uuid4().hex[:12]}"
         timestamp = int(time.time())
 
-        # Вставляем Message node
+        # Upsert Message node (MERGE on id keeps re-adds idempotent)
         self.conn.execute(
-            "CREATE (:Message {id: $id, room_id: $room_id, role: $role, "
-            "text: $text, timestamp: $timestamp, identity: $identity})",
+            "MERGE (m:Message {id: $id}) "
+            "SET m.room_id = $room_id, m.role = $role, m.text = $text, "
+            "m.timestamp = $timestamp, m.identity = $identity",
             {
                 "id": msg_id,
                 "room_id": room_id,
@@ -171,12 +176,12 @@ class LadybugGraphDB:
             }
         )
         
-        # Добавляем связь FOLLOWS если есть родитель
+        # Добавляем связь FOLLOWS если есть родитель (MERGE = no duplicate edges)
         if parent_id:
             self.conn.execute(
                 "MATCH (parent:Message {id: $parent_id}) "
                 "MATCH (child:Message {id: $child_id}) "
-                "CREATE (parent)-[:FOLLOWS]->(child)",
+                "MERGE (parent)-[:FOLLOWS]->(child)",
                 {"parent_id": parent_id, "child_id": msg_id}
             )
         

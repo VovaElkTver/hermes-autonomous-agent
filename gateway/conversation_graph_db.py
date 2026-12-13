@@ -100,7 +100,8 @@ class ConversationGraphDB:
                     role: str, 
                     text: str,
                     parent_id: Optional[str] = None,
-                    identity: str = "Hermes-rtx5000") -> str:
+                    identity: str = "Hermes-rtx5000",
+                    msg_uid: Optional[str] = None) -> str:
         """
         Добавить сообщение в граф.
         
@@ -114,7 +115,9 @@ class ConversationGraphDB:
         Returns:
             ID созданного сообщения
         """
-        msg_id = f"msg_{uuid.uuid4().hex[:12]}"
+        # Deterministic writer-side key (idempotent re-add on networkx:
+        # add_node with the same id overwrites, no duplicate).
+        msg_id = f"msg_{msg_uid}" if msg_uid else f"msg_{uuid.uuid4().hex[:12]}"
         timestamp = int(time.time())
         
         # Добавляем узел
