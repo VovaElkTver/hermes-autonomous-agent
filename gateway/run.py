@@ -4981,6 +4981,15 @@ async def _host_attach_or_none(replace: bool, force: bool = False) -> Optional[b
 async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = False,
                         verbosity: Optional[int] = 0, force: bool = False, idle_exit: bool = False) -> bool:
     """Run the process lifecycle; the runner facade remains the public entrypoint."""
+    # Generation/build marker for behaviour-vs-generation tracking (Вл 13.12,
+    # identity-map Part 3). Recorded here (not in main()) because the service
+    # path (hermes gateway run -> hermes_cli.gateway.run_gateway) enters through
+    # start_gateway and bypasses main(). Never blocks startup.
+    try:
+        from gateway.generation_meta import record_generation_meta
+        record_generation_meta()
+    except Exception:
+        pass
     from gateway.run_bootstrap import start_gateway as bootstrap
     return await bootstrap(config, replace, verbosity, force, idle_exit)
 
@@ -5036,13 +5045,7 @@ def main():
         from hermes_cli.stdio import configure_windows_stdio
         configure_windows_stdio()
 
-    def _record_generation_meta() -> None:
-        # Generation/build marker for behaviour-vs-generation tracking (Вл 13.12,
-        # identity-map Part 3). Best-effort: never blocks startup.
-        from gateway.generation_meta import record_generation_meta
-        record_generation_meta()
-
-    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio, _record_generation_meta):
+    for _step in (apply_malloc_arena_max, _init_global_identity, _register_identity, _arm_watchdog, _utf8_stdio):
         _best_effort(_step)
 
     # pm startup contract (PATH provisioning for the store's tools), then the post-update bootstrap: the
