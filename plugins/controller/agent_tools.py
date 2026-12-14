@@ -681,7 +681,74 @@ def _str(desc: str) -> dict:
     return {"type": "string", "description": desc}
 
 
+def ctl_request_grant(args: dict, **_: Any) -> str:
+    """Request a narrow scope grant through the effect queue (TZ deny→grant, I2).
+
+    desired = scope-row (absolute path), never a glob, never an opaque alias.
+    Containment-lite decides IN / OUT / INCONCLUSIVE; inconclusive or a
+    credential/wildcard-flagged path is fail-closed to a human, never auto-approved.
+    The request is an effect row (durable, coalescing), NOT a new ctl object; the
+    approval card goes through the existing approval plumbing and a timeout is NOT
+    a refusal (the row stays pending). approve → set_permission → epoch bump, so
+    grants of an older epoch are dead by construction (§36 fusion)."""
+    try:
+        from controller import grants as _g
+    except Exception as exc:
+        return _err(f"grants module unavailable: {exc}")
+    if not _g.grant_request_enabled():
+        return _err("grant-request is disabled (controller.grant_request.enabled)")
+    desired = (args.get("desired") or "").strip()
+    intent = (args.get("intent") or "").strip()
+    ops = args.get("operations") or []
+    if isinstance(ops, str):
+        try:
+            ops = json.loads(ops)
+        except Exception:
+            ops = [ops]
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            "SELECT scope FROM ctl_autonomy_permission WHERE enabled=1").fetchall()
+        enabled = [r["scope"] for r in rows]
+    finally:
+        conn.close()
+    c = _g.classify(desired, enabled)
+    if c["verdict"] == _g.IN:
+        return _out(ok=True, status="already-enabled", containment=c,
+                    note="desired is inside an enabled scope — no grant needed")
+    key = f"grant:{desired}"
+    try:
+        from controller.effects import Effects
+        conn2 = _conn()
+        try:
+            Effects(conn2).enqueue("grant_request", key,
+                                   {"desired": desired, "intent": intent,
+                                    "operations": list(ops), "containment": c,
+                                    "ttl_policy": _g.TTL_POLICY})
+            conn2.commit()  # Effects.enqueue is write-only; the caller commits
+        finally:
+            conn2.close()
+    except Exception as exc:
+        return _err(f"effect enqueue failed: {exc}")
+    return _out(ok=True, status="requested", effect_key=key, containment=c,
+                auto_approve_forbidden=c["auto_approve_forbidden"],
+                ttl_policy=_g.TTL_POLICY,
+                note="approval card via existing approval plumbing; timeout ≠ refusal")
+
+
 _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
+    "ctl_request_grant": (ctl_request_grant,
+                          "Request a narrow scope grant (scope-row path, no globs) through "
+                          "the durable effect queue. Containment-lite decides whether the "
+                          "request is already-enabled, a widening, or undecidable; "
+                          "undecidable/credential-flagged requests go to a human and are "
+                          "never auto-approved. Returns a receipt with the containment "
+                          "verdict; approval arrives through the existing approval plumbing "
+                          "(a timeout is not a refusal).",
+                          {"desired": _str("Requested scope: absolute path (scope-row), no globs"),
+                           "intent": _str("One-line why the scope is needed"),
+                           "operations": _str("Optional JSON list of operation hints")},
+                          ["desired"]),
     "ctl_status": (ctl_status,
                    "Show the controller queue: all tasks with their state and contract "
                    "version, plus the autonomy permission/epoch per scope. Pass task_id for "
@@ -872,6 +939,7 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
 # instead of guessing mutability from the tool name.
 TOOL_META: dict[str, dict[str, bool]] = {
     "ctl_status": {"readOnlyHint": True, "destructiveHint": False},
+    "ctl_request_grant": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_drain": {"readOnlyHint": False, "destructiveHint": True},
     "ctl_enqueue": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_step_done": {"readOnlyHint": False, "destructiveHint": False},
@@ -898,8 +966,15 @@ EMOJI = "🎛️"
 
 def tool_defs() -> list[tuple[str, dict, Any]]:
     """(name, schema, handler) triples for ctx.register_tool."""
+    try:
+        from controller import grants as _g
+        _grant_on = _g.grant_request_enabled()
+    except Exception:
+        _grant_on = False
     out = []
     for name, (handler, description, properties, required) in _TOOLS.items():
+        if name == "ctl_request_grant" and not _grant_on:
+            continue  # feature flag default OFF → catalog byte-identical
         parameters: dict[str, Any] = {"type": "object", "properties": properties}
         if required:
             parameters["required"] = required
