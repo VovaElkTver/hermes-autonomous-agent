@@ -102,3 +102,102 @@ def classify(desired: str, enabled_scopes) -> dict:
                 "reason": "partial overlap with an enabled scope — fail-closed"}
     return {"verdict": OUT, "auto_approve_forbidden": forbidden,
             "reason": "new scope — no enabled scope covers or contains it"}
+
+
+# --------------------------------------------------------------------------
+# Consumer side (plan-v1 PR2 items 2.3/2.4): card render, outbox publish,
+# decision apply. The card rides the EXISTING delivery channel (outbox →
+# default_deliver); the decision is a dedicated tool with the actor guard.
+# --------------------------------------------------------------------------
+
+def render_grant_card(payload: dict, key: str) -> str:
+    """The approval card text: every contract field + the decision protocol.
+    Pure — no I/O, testable byte-for-byte."""
+    c = payload.get("containment") or {}
+    lines = [
+        "[grant-request] заявка на грант scope",
+        f"  key: {key}",
+        f"  desired: {payload.get('desired', '')}",
+        f"  intent: {payload.get('intent', '') or '—'}",
+        f"  containment: {c.get('verdict', '?')} — {c.get('reason', '')}",
+        f"  auto_approve_forbidden: {bool(c.get('auto_approve_forbidden'))}",
+        f"  ttl_policy: {payload.get('ttl_policy', TTL_POLICY)}",
+        "  правило: одобряет не инициатор (инициатор не может выбрать свою заявку);",
+        "  таймаут ≠ отказ — заявка остаётся в очереди,",
+        "  решение: ctl_grant_decide(key, approve, actor).",
+    ]
+    if payload.get("operations"):
+        lines.append(f"  operations: {payload['operations']}")
+    return "\n".join(lines)
+
+
+def publish_card(conn, payload: dict, key: str) -> bool:
+    """Publish the grant card through the configured chat target via the outbox
+    (durable receipt + coalescing). No target configured → silence is correct
+    (the audit event already holds the truth). Returns whether queued."""
+    try:
+        from controller import live_ports as _lp
+        target = _lp.alert_target_from_cfg()
+        if not target:
+            return False
+        text = render_grant_card(payload, key)
+        _effects, outbox = _lp.build(conn, _lp.default_deliver(target))
+        return outbox.send(f"grant-card-{key}", text, conv_key=f"target:{target}",
+                           kind="grant_card")
+    except Exception:
+        return False  # card delivery must never break the request receipt
+
+
+def apply_decision(conn, key: str, approve: bool, actor: str) -> dict:
+    """Apply a grant decision: actor guard → set_permission (epoch bump) →
+    decision audit event. Fail-closed: unknown requester or missing event →
+    refusal (Вл I2: never auto, never assume). Returns a receipt dict."""
+    from controller import model as _m
+    actor = (actor or "").strip()
+    if not actor:
+        return {"ok": False, "error": "actor is required"}
+    ev = _find_event_by_key(conn, key) if _has_event_table(conn) else None
+    if ev is None:
+        return {"ok": False, "error": f"no grant_request event for key {key!r}"}
+    import json as _json
+    try:
+        payload = _json.loads(ev["payload"] or "{}")
+    except Exception:
+        payload = {}
+    requester = str(payload.get("requester") or "")
+    if not requester:
+        return {"ok": False, "error": "requester unknown — decision fail-closed"}
+    if actor == requester:
+        return {"ok": False,
+                "error": "одобряет не инициатор — инициатор не может выбрать свою заявку"}
+    desired = str(payload.get("desired") or "")
+    if not desired:
+        return {"ok": False, "error": "event payload has no desired scope"}
+    # Closed-world grant source (model.set_permission, §45): a human decision is
+    # "user-command"; the actor identity lives in the grant_decision audit event,
+    # NOT in granted_via. Refuse does not touch the permission row at all — the
+    # request stays pending (timeout ≠ refusal), the epoch is untouched.
+    if approve:
+        _m.set_permission(conn, desired, enabled=True, granted_via="user-command")
+    epoch = _m.get_permission(conn, desired)["execution_epoch"]
+    _m.emit(conn, kind="grant_decision", origin="user",
+            payload={"key": key, "desired": desired, "approve": bool(approve),
+                     "actor": actor},
+            idempotency_key=f"decide:{key}:{actor}:{int(bool(approve))}")
+    conn.commit()
+    return {"ok": True, "status": "approved" if approve else "refused",
+            "desired": desired, "epoch": epoch, "actor": actor}
+
+
+def _has_event_table(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ctl_event'").fetchone() is not None
+
+
+def _find_event_by_key(conn, key: str):
+    import json as _json
+    for row in conn.execute(
+            "SELECT payload, idempotency_key FROM ctl_event WHERE kind='grant_request' "
+            "ORDER BY ts DESC LIMIT 20").fetchall():
+        if (row["idempotency_key"] or "") == key:
+            return row
+    return None

@@ -681,7 +681,7 @@ def _str(desc: str) -> dict:
     return {"type": "string", "description": desc}
 
 
-def ctl_request_grant(args: dict, **_: Any) -> str:
+def ctl_request_grant(args: dict, **kw: Any) -> str:
     """Request a narrow scope grant through the effect queue (TZ deny→grant, I2).
 
     desired = scope-row (absolute path), never a glob, never an opaque alias.
@@ -719,32 +719,64 @@ def ctl_request_grant(args: dict, **_: Any) -> str:
         return _out(ok=True, status="already-enabled", containment=c,
                     note="desired is inside an enabled scope — no grant needed")
     key = f"grant:{desired}"
+    requester = str(kw.get("session_id") or kw.get("task_id") or "")
+    payload = {"desired": desired, "intent": intent, "operations": list(ops),
+               "containment": c, "ttl_policy": _g.TTL_POLICY, "requester": requester}
     try:
         from controller.effects import Effects
         conn2 = _conn()
         try:
-            Effects(conn2).enqueue("grant_request", key,
-                                   {"desired": desired, "intent": intent,
-                                    "operations": list(ops), "containment": c,
-                                    "ttl_policy": _g.TTL_POLICY})
+            Effects(conn2).enqueue("grant_request", key, payload)
             # Audit trail deny→grant→effect, cheap from the start (plan «сквозное»,
             # omp §2): idempotent on the request key, single commit with the row.
             try:
                 from controller import model as _model
                 _model.emit(conn2, kind="grant_request", origin="agent",
-                            payload={"desired": desired, "intent": intent},
-                            idempotency_key=key)
+                            payload=payload, idempotency_key=key)
             except Exception:
                 pass  # audit must never break the receipt
             conn2.commit()  # Effects.enqueue is write-only; the caller commits
         finally:
             conn2.close()
+        # Consumer side: the card rides the existing delivery channel (outbox →
+        # default_deliver). No target configured → silence; the audit event holds
+        # the truth (live_ports.notify_task_failed pattern).
+        try:
+            _g.publish_card(_conn(), payload, key)
+        except Exception:
+            pass
     except Exception as exc:
         return _err(f"effect enqueue failed: {exc}")
     return _out(ok=True, status="requested", effect_key=key, containment=c,
                 auto_approve_forbidden=c["auto_approve_forbidden"],
                 ttl_policy=_g.TTL_POLICY,
                 note="approval card via existing approval plumbing; timeout ≠ refusal")
+
+
+def ctl_grant_decide(args: dict, **_: Any) -> str:
+    """Apply a grant decision (actor guard: the initiator cannot approve their
+    own request; unknown requester → fail-closed). approve → set_permission →
+    epoch bump (grants of an older epoch die by construction). refuse → the
+    request row stays pending (a timeout is NOT a refusal)."""
+    try:
+        from controller import grants as _g
+    except Exception as exc:
+        return _err(f"grants module unavailable: {exc}")
+    if not _g.grant_request_enabled():
+        return _err("grant-request is disabled (controller.grant_request.enabled)")
+    key = str(args.get("key") or "").strip()
+    approve = bool(args.get("approve"))
+    actor = str(args.get("actor") or "").strip()
+    if not key:
+        return _err("key is required")
+    conn = _conn()
+    try:
+        result = _g.apply_decision(conn, key, approve, actor)
+    finally:
+        conn.close()
+    if not result.get("ok"):
+        return _err(result.get("error", "decision failed"))
+    return _out(**result)
 
 
 _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
@@ -760,6 +792,16 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                            "intent": _str("One-line why the scope is needed"),
                            "operations": _str("Optional JSON list of operation hints")},
                           ["desired"]),
+    "ctl_grant_decide": (ctl_grant_decide,
+                         "Apply a decision on a pending grant request: approve flips the "
+                         "scope permission on and bumps its epoch (older-epoch grants die "
+                         "by construction); refuse keeps the request pending (a timeout is "
+                         "not a refusal). The initiator cannot approve their own request; "
+                         "an unknown requester fails closed.",
+                         {"key": _str("Request key as returned by ctl_request_grant (grant:<scope>)"),
+                          "approve": _str("true to approve, false to refuse"),
+                          "actor": _str("Who decides (user/session id); must not equal the requester")},
+                         ["key", "approve", "actor"]),
     "ctl_status": (ctl_status,
                    "Show the controller queue: all tasks with their state and contract "
                    "version, plus the autonomy permission/epoch per scope. Pass task_id for "
@@ -951,6 +993,7 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
 TOOL_META: dict[str, dict[str, bool]] = {
     "ctl_status": {"readOnlyHint": True, "destructiveHint": False},
     "ctl_request_grant": {"readOnlyHint": False, "destructiveHint": False},
+    "ctl_grant_decide": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_drain": {"readOnlyHint": False, "destructiveHint": True},
     "ctl_enqueue": {"readOnlyHint": False, "destructiveHint": False},
     "ctl_step_done": {"readOnlyHint": False, "destructiveHint": False},
@@ -984,7 +1027,7 @@ def tool_defs() -> list[tuple[str, dict, Any]]:
         _grant_on = False
     out = []
     for name, (handler, description, properties, required) in _TOOLS.items():
-        if name == "ctl_request_grant" and not _grant_on:
+        if name in ("ctl_request_grant", "ctl_grant_decide") and not _grant_on:
             continue  # feature flag default OFF → catalog byte-identical
         parameters: dict[str, Any] = {"type": "object", "properties": properties}
         if required:
