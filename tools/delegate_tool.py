@@ -588,6 +588,9 @@ def _refuse_disabled_autonomy_scopes(routes: list[Any], task_workdirs: Optional[
                 except Exception:
                     pass
                 if deny_mod is not None and deny_mod.deny_contract_enabled():
+                    deny_mod.emit_deny_event("delegate.spawn",
+                                             {"workdir": str(target), "scope": scope},
+                                             scope)
                     route.error = deny_mod.render(deny_mod.deny_block(
                         gate="delegate.spawn",
                         denied={"workdir": str(target), "scope": scope},

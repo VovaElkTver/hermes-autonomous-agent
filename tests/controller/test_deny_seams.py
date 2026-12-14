@@ -50,6 +50,61 @@ def test_barrier_gate_emits_parseable_deny_with_real_values(_plugin_env, tmp_pat
     assert isinstance(parsed["options"], list)
 
 
+def test_barrier_emits_deny_event(_plugin_env):
+    # Q1: the deny→grant trace must be reconstructable — a deny event is recorded
+    pc, dbp = _plugin_env
+    conn = model.connect(dbp)
+    try:
+        model.set_permission(conn, "/proj", enabled=False, granted_via="user-command")
+    finally:
+        conn.close()
+    pc._on_pre_tool_call("terminal", task_id="t1", session_id="s1", turn_id="r1")
+    conn = model.connect(dbp)
+    try:
+        row = conn.execute("SELECT 1 FROM ctl_event WHERE kind='deny'").fetchone()
+        assert row is not None, "barrier deny must emit a deny audit event"
+    finally:
+        conn.close()
+
+
+def test_delegate_gate_deny_form_and_event(_plugin_env):
+    # Q1: delegate.spawn deny shape round-trips through parse + emits the trace
+    from controller import deny as deny_mod, model
+    _pc, dbp = _plugin_env
+    conn = model.connect(dbp)
+    try:
+        deny_mod.emit_deny_event("delegate.spawn",
+                                 {"workdir": "/w", "scope": "/w"}, "/w", conn=conn)
+        blk = deny_mod.deny_block(
+            gate="delegate.spawn", denied={"workdir": "/w", "scope": "/w"},
+            scope="/w", rule_missing="enable scope",
+            options=["enable_scope", "pass_enabled_workdir", "ctl_enqueue_goal"])
+        txt = deny_mod.render(blk)
+        assert txt.startswith(deny_mod.DENY_PREFIX)
+        parsed = deny_mod.parse(txt)
+        assert parsed["gate"] == "delegate.spawn"
+        assert parsed["denied"]["workdir"] == "/w"
+        assert conn.execute("SELECT 1 FROM ctl_event WHERE kind='deny'").fetchone() \
+            is not None, "deny→grant trace anchor must be recorded"
+    finally:
+        conn.close()
+
+
+def test_verdict_scope_resolution_omp_32(_plugin_env):
+    # omp §3.2 core: the deny 'scope' field must be the REAL permission scope of
+    # the cwd (nearest_permission_scope), never a missing key → "" lie.
+    from controller import model, scope as scope_mod
+    _pc, dbp = _plugin_env
+    conn = model.connect(dbp)
+    try:
+        model.set_permission(conn, "/proj", enabled=True, granted_via="user-command")
+        import os as _os
+        sc = scope_mod.nearest_permission_scope(conn, "/proj/sub/dir")
+        assert sc == "/proj", f"expected real scope, got {sc!r}"
+    finally:
+        conn.close()
+
+
 def test_epoch_seam_observe_take_marker_once(_plugin_env):
     pc, dbp = _plugin_env
     # turn r1, first call: stamp, quiet

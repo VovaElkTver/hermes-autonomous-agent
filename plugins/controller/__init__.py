@@ -211,12 +211,25 @@ def _on_pre_tool_call(tool_name: str = "", args: dict | None = None, task_id: st
             except Exception:
                 pass
             if deny_mod is not None and deny_mod.deny_contract_enabled():
+                deny_mod.emit_deny_event("barrier.dispatch",
+                                         {"tool": tool_name, "origin": origin}, scope,
+                                         conn=_db())
+                # request_grant is only offered when the grant channel exists
+                # (omp-review-v2 Q5: promising an option whose tool is absent
+                # from the catalog is lying to the agent).
+                _opts = ["wait_scope_enablement"]
+                try:
+                    from controller.grants import grant_request_enabled as _gre
+                    if _gre():
+                        _opts = ["request_grant", "wait_scope_enablement"]
+                except Exception:
+                    pass
                 return {"action": "block", "message": deny_mod.render(deny_mod.deny_block(
                     gate="barrier.dispatch",
                     denied={"tool": tool_name, "origin": origin},
                     scope=scope,
                     rule_missing=why or "enable the scope for this workdir",
-                    options=["request_grant", "wait_scope_enablement"]))}
+                    options=_opts))}
             return {"action": "block",
                     "message": f"[controller] autonomous dispatch blocked: {why}"}
     except Exception as exc:

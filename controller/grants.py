@@ -142,20 +142,48 @@ def publish_card(conn, payload: dict, key: str) -> bool:
             return False
         text = render_grant_card(payload, key)
         _effects, outbox = _lp.build(conn, _lp.default_deliver(target))
-        return outbox.send(f"grant-card-{key}", text, conv_key=f"target:{target}",
-                           kind="grant_card")
+        ok = outbox.send(f"grant-card-{key}", text, conv_key=f"target:{target}",
+                         kind="grant_card")
+        # Outbox.send is write-only: commit the receipt, and don't leak an open
+        # write transaction (omp-review-v2 Q2: uncommitted INSERT rolls back on
+        # GC → the card never reaches the human).
+        conn.commit()
+        conn.close()
+        return ok
     except Exception:
         return False  # card delivery must never break the request receipt
 
 
+def _configured_approvers():
+    """Explicit human approver list (approvals.approvers). "*" is excluded — it
+    identifies no human, so it can never authorize a grant decision (fail-closed
+    per omp-review-v2 Q2). Empty/absent → no verified authority → all refused."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly() or {}
+        raw = (cfg.get("approvals") or {}).get("approvers") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        return [str(a).strip() for a in raw
+                if str(a).strip() and str(a).strip() != "*"]
+    except Exception:
+        return []
+
+
 def apply_decision(conn, key: str, approve: bool, actor: str) -> dict:
     """Apply a grant decision: actor guard → set_permission (epoch bump) →
-    decision audit event. Fail-closed: unknown requester or missing event →
-    refusal (Вл I2: never auto, never assume). Returns a receipt dict."""
+    decision audit event. Fail-closed: actor must be a configured approver
+    (approvals.approvers, explicit list) and must not be the requester
+    (одобряет не инициатор); unknown requester / missing event → refusal."""
     from controller import model as _m
     actor = (actor or "").strip()
     if not actor:
         return {"ok": False, "error": "actor is required"}
+    approvers = _configured_approvers()
+    if not approvers or actor not in approvers:
+        return {"ok": False,
+                "error": "actor is not a configured approver (approvals.approvers) "
+                         "— fail-closed"}
     ev = _find_event_by_key(conn, key) if _has_event_table(conn) else None
     if ev is None:
         return {"ok": False, "error": f"no grant_request event for key {key!r}"}
@@ -170,6 +198,12 @@ def apply_decision(conn, key: str, approve: bool, actor: str) -> dict:
     if actor == requester:
         return {"ok": False,
                 "error": "одобряет не инициатор — инициатор не может выбрать свою заявку"}
+    # already-decided guard: a later decision on the same key is not silent
+    already = conn.execute(
+        "SELECT 1 FROM ctl_event WHERE kind='grant_decision' AND idempotency_key LIKE ?",
+        (f"decide:{key}:%",)).fetchone() if _has_event_table(conn) else None
+    if already:
+        return {"ok": False, "error": f"grant {key!r} already decided"}
     desired = str(payload.get("desired") or "")
     if not desired:
         return {"ok": False, "error": "event payload has no desired scope"}

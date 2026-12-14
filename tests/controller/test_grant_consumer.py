@@ -9,6 +9,12 @@ from controller import grants as g
 from controller import model
 
 
+@pytest.fixture(autouse=True)
+def _approvers(monkeypatch):
+    # omp-review-v2 Q2: decisions require a configured approver (fail-closed)
+    monkeypatch.setattr(g, "_configured_approvers", lambda: ["admin-1", "s-init"])
+
+
 def _seed(conn, desired="/new", requester="s-init", key=None):
     key = key or f"grant:{desired}"
     conn.execute(
@@ -62,7 +68,7 @@ def test_decision_fail_closed_without_requester(tmp_path):
 def test_decision_missing_event(tmp_path):
     conn = model.connect(tmp_path / "d.db")
     try:
-        r = g.apply_decision(conn, "grant:/nope", True, "admin")
+        r = g.apply_decision(conn, "grant:/nope", True, "admin-1")
         assert not r["ok"] and "no grant_request event" in r["error"]
     finally:
         conn.close()
@@ -77,9 +83,9 @@ def test_decision_approve_bumps_epoch(tmp_path):
         assert r["ok"] and r["status"] == "approved" and r["epoch"] > e0
         p = model.get_permission(conn, "/new")
         assert p["enabled"]  # granted_via stays closed-world; actor lives in the decision event
-        # decision audit event recorded, idempotent on (key, actor, approve)
+        # already-decided guard: a second decision is refused, not silent
         r2 = g.apply_decision(conn, key, True, "admin-1")
-        assert r2["ok"]
+        assert not r2["ok"] and "already decided" in r2["error"]
         n = conn.execute("SELECT COUNT(*) AS c FROM ctl_event WHERE kind='grant_decision'"
                          " AND idempotency_key=?", (f"decide:{key}:admin-1:1",)).fetchone()["c"]
         assert n == 1
@@ -94,6 +100,18 @@ def test_decision_refuse_keeps_row_pending(tmp_path):
         r = g.apply_decision(conn, key, False, "admin-1")
         assert r["ok"] and r["status"] == "refused"
         # refusal does not enable the scope; the request row stays (timeout ≠ refusal)
+        assert not model.get_permission(conn, "/new")["enabled"]
+    finally:
+        conn.close()
+
+
+def test_decision_actor_not_approver_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "_configured_approvers", lambda: ["admin-1"])
+    conn = model.connect(tmp_path / "na.db")
+    try:
+        key = _seed(conn, requester="s-init")
+        r = g.apply_decision(conn, key, True, "random-ghost")
+        assert not r["ok"] and "configured approver" in r["error"]
         assert not model.get_permission(conn, "/new")["enabled"]
     finally:
         conn.close()
@@ -130,12 +148,14 @@ def test_publish_card_queues_outbox_row(monkeypatch, tmp_path):
     from controller import live_ports as lp
     monkeypatch.setattr(lp, "alert_target_from_cfg", lambda: "chat-1")
     conn = model.connect(tmp_path / "p.db")
+    assert g.publish_card(conn, {"desired": "/new", "intent": "x"}, "grant:/new") is True
+    conn.close()  # publish_card committed AND closed (Q2 fix)
+    conn2 = model.connect(tmp_path / "p.db")
     try:
-        assert g.publish_card(conn, {"desired": "/new", "intent": "x"}, "grant:/new") is True
-        row = conn.execute("SELECT 1 FROM ctl_outbox WHERE msg_id='grant-card-grant:/new'").fetchone()
-        assert row is not None
+        row = conn2.execute("SELECT 1 FROM ctl_outbox WHERE msg_id='grant-card-grant:/new'").fetchone()
+        assert row is not None, "card receipt must be committed to disk"
     finally:
-        conn.close()
+        conn2.close()
 
 
 def test_pump_consumes_grant_request_row(tmp_path):

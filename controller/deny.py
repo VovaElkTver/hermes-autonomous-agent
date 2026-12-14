@@ -33,6 +33,30 @@ POLICY_RELOADED_MARKER = (
 _MAX_STAMPS = 4096
 
 
+def emit_deny_event(gate: str, denied: dict, scope: str, conn=None) -> None:
+    """Audit the deny so the deny→grant trace is reconstructable (omp-review-v2
+    Q1: without this, 'which deny spawned which grant' is not recoverable).
+    Best-effort: never disturbs dispatch (same contract as the guard hooks).
+    ``conn``: caller's connection (gate's own db) — used without close; omit →
+    default state.db, opened+closed here."""
+    try:
+        from controller import model as _m
+        own = conn is None
+        if own:
+            conn = _m.connect()
+        try:
+            _m.emit(conn, kind="deny", origin="agent",
+                    payload={"gate": gate, "denied": denied, "scope": scope},
+                    idempotency_key=f"deny:{gate}:{scope}:{json.dumps(denied, sort_keys=True, default=str)}")
+            if own:
+                conn.commit()
+        finally:
+            if own:
+                conn.close()
+    except Exception:
+        pass
+
+
 def _flag_on() -> bool:
     try:
         from hermes_cli.config import load_config_readonly

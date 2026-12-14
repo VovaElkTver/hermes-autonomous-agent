@@ -77,7 +77,20 @@ def test_flag_off_no_queue(monkeypatch):
 
 
 def test_coalescing_key_stable():
-    k1 = es.send_key("matrix", "!c", None, "hi", [])
-    k2 = es.send_key("matrix", "!c", None, "hi", [])
-    k3 = es.send_key("matrix", "!c", None, "hi", ["/x"])
-    assert k1 == k2 and k1 != k3
+    p1 = {"platform": "matrix", "chat_id": "!c", "text": "hi", "mentions": None}
+    p2 = dict(p1)
+    p3 = dict(p1, mentions=["@a"])
+    assert es.send_key(p1) == es.send_key(p2) and es.send_key(p1) != es.send_key(p3)
+
+
+def test_key_distinguishes_mentions(tmp_path):
+    # Q3a regression: same text+target, different mentions → distinct rows
+    conn = model.connect(tmp_path / "k.db")
+    try:
+        k1 = es.enqueue_send(conn, "matrix", "!c", None, "hi", mentions=None)
+        k2 = es.enqueue_send(conn, "matrix", "!c", None, "hi", mentions=["@a"])
+        assert k1 != k2
+        n = conn.execute("SELECT COUNT(*) AS c FROM ctl_effect WHERE kind='platform_send'").fetchone()["c"]
+        assert n == 2
+    finally:
+        conn.close()

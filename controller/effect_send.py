@@ -27,11 +27,12 @@ def effect_send_enabled() -> bool:
         return False
 
 
-def send_key(platform_name, chat_id, thread_id, text, media) -> str:
-    """Stable coalescing key: same target+content+media = same effect."""
+def send_key(payload: dict) -> str:
+    """Stable coalescing key over the FULL intent (omp-review-v2 Q3a: hashing
+    only target+text let a second pending send with different mentions/
+    force_document/args overwrite the first — two intents, one row)."""
     h = hashlib.sha1()
-    h.update(json.dumps([platform_name, chat_id, thread_id or "", text,
-                         sorted(media or [])], sort_keys=True, default=str).encode())
+    h.update(json.dumps(payload, sort_keys=True, default=str).encode())
     return f"send:{h.hexdigest()[:16]}"
 
 
@@ -41,7 +42,6 @@ def enqueue_send(conn, platform_name, chat_id, thread_id, text,
     """Record the send as a durable effect row. Returns the effect key.
     Producer-side: pure writer — no send, no config resolution, no secrets."""
     from controller.effects import Effects
-    key = send_key(platform_name, chat_id, thread_id, text, media_files)
     payload = {"platform": platform_name, "chat_id": chat_id,
                "thread_id": thread_id or "", "text": text,
                "media_files": list(media_files or []),
@@ -50,6 +50,7 @@ def enqueue_send(conn, platform_name, chat_id, thread_id, text,
                             else ([mentions] if mentions else None))}
     if args is not None:
         payload["args"] = args  # plugin send_message_handler needs the typed request
+    key = send_key(payload)
     Effects(conn).enqueue("platform_send", key, payload)
     conn.commit()  # Effects.enqueue is write-only; the caller commits
     return key

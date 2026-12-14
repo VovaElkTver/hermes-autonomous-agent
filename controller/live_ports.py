@@ -71,13 +71,14 @@ def build(conn, deliver, now=None) -> tuple[Effects, Outbox]:
     # in ctl_event. Consuming the row keeps the queue from accumulating dead
     # weight (omp-review: unregistered kinds are 'мёртвый груз').
     effects.handle("grant_request", lambda payload, key: True, retry=(5.0, 300.0))
-    # Durable platform send (plan PR3): under the flag, send_message_tool queues
-    # the send instead of firing it; the pump replays it. OFF → no producer, no
-    # handler, byte-identical behavior.
+    # Durable platform send (plan PR3): the handler is registered UNCONDITIONALLY
+    # — the flag gates PRODUCTION (send_message_tool queues under the flag), not
+    # consumption of already-queued work. A flag tumble / restart-with-OFF must
+    # not strand rows the tool already acknowledged as {"queued": true}
+    # (omp-review-v2 Q3b: durable contract).
     try:
         from controller import effect_send as _es
-        if _es.effect_send_enabled():
-            effects.handle("platform_send", _es.handle_send(conn), retry=(5.0, 300.0))
+        effects.handle("platform_send", _es.handle_send(conn), retry=(5.0, 300.0))
     except Exception:
         pass
     return effects, outbox
