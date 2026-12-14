@@ -705,6 +705,8 @@ def ctl_request_grant(args: dict, **_: Any) -> str:
             ops = json.loads(ops)
         except Exception:
             ops = [ops]
+    if not isinstance(ops, list):
+        ops = [ops]  # non-iterable/odd shape → single item, never TypeError (omp §3.7)
     conn = _conn()
     try:
         rows = conn.execute(
@@ -725,6 +727,15 @@ def ctl_request_grant(args: dict, **_: Any) -> str:
                                    {"desired": desired, "intent": intent,
                                     "operations": list(ops), "containment": c,
                                     "ttl_policy": _g.TTL_POLICY})
+            # Audit trail deny→grant→effect, cheap from the start (plan «сквозное»,
+            # omp §2): idempotent on the request key, single commit with the row.
+            try:
+                from controller import model as _model
+                _model.emit(conn2, kind="grant_request", origin="agent",
+                            payload={"desired": desired, "intent": intent},
+                            idempotency_key=key)
+            except Exception:
+                pass  # audit must never break the receipt
             conn2.commit()  # Effects.enqueue is write-only; the caller commits
         finally:
             conn2.close()

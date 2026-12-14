@@ -29,6 +29,9 @@ POLICY_RELOADED_MARKER = (
     "re-check permissions before retrying a refused call; do not blind-retry."
 )
 
+#: Upper bound on EpochGuard stamp entries (advisory state; oldest evicted).
+_MAX_STAMPS = 4096
+
 
 def _flag_on() -> bool:
     try:
@@ -95,6 +98,12 @@ class EpochGuard:
             return False
         with self._lock:
             if session_id not in self._stamp:
+                if len(self._stamp) >= _MAX_STAMPS:
+                    # Evict the oldest (insertion-ordered); advisory state only —
+                    # losing a stamp costs at most one advisory marker (omp §3.4).
+                    for old in list(self._stamp)[:len(self._stamp) - _MAX_STAMPS + 1]:
+                        self._stamp.pop(old, None)
+                        self._pending.discard(old)
                 self._stamp[session_id] = current_epoch
                 return False
             if self._stamp[session_id] != current_epoch:

@@ -200,6 +200,11 @@ def _on_pre_tool_call(tool_name: str = "", args: dict | None = None, task_id: st
                 # Declared read-only tools survive a blocked dispatch: looking at
                 # the queue is the recovery path when autonomy is paused/stale.
                 return None
+            if tool_name == "ctl_request_grant":
+                # A grant request is a queue row, not a world effect: the denied
+                # side must be able to ask, else the deny→grant contract is a lie
+                # for exactly the population it was built for (omp-review §1).
+                return None
             deny_mod = None
             try:
                 from controller import deny as deny_mod
@@ -265,7 +270,8 @@ def _on_transform_tool_result(tool_name: str = "", args: dict | None = None,
         # of a turn whose scope epoch advanced since the turn started carries the
         # marker — the agent re-checks policy instead of blind-retrying a refusal.
         from controller.deny import POLICY_RELOADED_MARKER, deny_contract_enabled
-        if deny_contract_enabled() and _guard().take(kw.get("turn_id") or kw.get("session_id") or ""):
+        if deny_contract_enabled() and _guard().take(
+                kw.get("turn_id") or kw.get("session_id") or kw.get("task_id") or ""):
             base = result if isinstance(result, str) and result else ""
             return (POLICY_RELOADED_MARKER + "\n" + base) if base else POLICY_RELOADED_MARKER
     except Exception:

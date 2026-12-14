@@ -774,12 +774,22 @@ def _decide(tool_name: str, args: dict, kw: dict):
         _audit(kind, decision, tool_name, args, kw, s)
         if decision["action"] == "block":
             try:
-                from controller import deny as _deny_mod
+                from controller import deny as _deny_mod, scope as _scope_mod, model as _model_mod
                 if _deny_mod is not None and _deny_mod.deny_contract_enabled():
+                    # scope must be the real permission scope of the session cwd
+                    # (omp-review §3.2: s never carries a 'scope' key — resolve it
+                    # the same way the barrier does, else the contract field is
+                    # always "" and the shape is a lie).
+                    _cwd = str((args or {}).get("cwd") or os.getcwd())
+                    _conn = _model_mod.connect()
+                    try:
+                        _sc = _scope_mod.nearest_permission_scope(_conn, _cwd)
+                    finally:
+                        _conn.close()
                     blk = _deny_mod.deny_block(
                         gate="fork-guardrails",
                         denied={"tool": tool_name},
-                        scope=(s.get("scope") or "") if isinstance(s, dict) else "",
+                        scope=_sc,
                         rule_missing=decision.get("message", ""),
                         options=["read rule_missing", "ask the user"])
                     decision = {**decision, "deny": blk, "message": _deny_mod.render(blk)}
