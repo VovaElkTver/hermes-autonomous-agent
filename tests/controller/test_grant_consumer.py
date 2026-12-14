@@ -136,3 +136,21 @@ def test_publish_card_queues_outbox_row(monkeypatch, tmp_path):
         assert row is not None
     finally:
         conn.close()
+
+
+def test_pump_consumes_grant_request_row(tmp_path):
+    """The grant_request effect row is a work item: the pump consumes it (the
+    card was published by the producer; audit lives in ctl_event) — no dead
+    weight left in the queue (omp-review §2 consumer)."""
+    from controller import live_ports as lp
+    from controller.effects import Effects
+    conn = model.connect(tmp_path / "c.db")
+    try:
+        Effects(conn).enqueue("grant_request", "grant:/new", {"desired": "/new"})
+        conn.commit()
+        done = lp.drain_pending(conn, lambda target: True)
+        assert done >= 1
+        left = conn.execute("SELECT COUNT(*) AS c FROM ctl_effect WHERE kind='grant_request'").fetchone()["c"]
+        assert left == 0
+    finally:
+        conn.close()

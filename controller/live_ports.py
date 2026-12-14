@@ -66,6 +66,11 @@ def build(conn, deliver, now=None) -> tuple[Effects, Outbox]:
     handler happens in the Outbox constructor. Cheap — make them per tick."""
     effects = Effects(conn, now=now)
     outbox = Outbox(conn, deliver, effects=effects, now=now)
+    # grant_request rows are work items, not records: the card is published by
+    # the producer (ctl_request_grant → publish_card) and the audit trail lives
+    # in ctl_event. Consuming the row keeps the queue from accumulating dead
+    # weight (omp-review: unregistered kinds are 'мёртвый груз').
+    effects.handle("grant_request", lambda payload, key: True, retry=(5.0, 300.0))
     return effects, outbox
 
 
