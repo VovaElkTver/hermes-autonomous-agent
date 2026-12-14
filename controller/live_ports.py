@@ -71,6 +71,15 @@ def build(conn, deliver, now=None) -> tuple[Effects, Outbox]:
     # in ctl_event. Consuming the row keeps the queue from accumulating dead
     # weight (omp-review: unregistered kinds are 'мёртвый груз').
     effects.handle("grant_request", lambda payload, key: True, retry=(5.0, 300.0))
+    # Durable platform send (plan PR3): under the flag, send_message_tool queues
+    # the send instead of firing it; the pump replays it. OFF → no producer, no
+    # handler, byte-identical behavior.
+    try:
+        from controller import effect_send as _es
+        if _es.effect_send_enabled():
+            effects.handle("platform_send", _es.handle_send(conn), retry=(5.0, 300.0))
+    except Exception:
+        pass
     return effects, outbox
 
 

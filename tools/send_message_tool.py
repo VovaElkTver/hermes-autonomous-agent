@@ -263,6 +263,27 @@ def _handle_send(args):
     if _relay_denial:
         return tool_error(_relay_denial)
 
+    # Durable-send channel (plan PR3, flag controller.effect_send.enabled, OFF by
+    # default): queue the resolved send as an effect row instead of firing it —
+    # a crash between here and the send loses nothing (TZ I4). The pump replays
+    # the same primitive; credentials are re-resolved at delivery, never stored.
+    try:
+        from controller import effect_send as _es
+        if _es.effect_send_enabled():
+            from controller import model as _cm
+            _conn = _cm.connect()
+            try:
+                key = _es.enqueue_send(_conn, platform_name, chat_id, thread_id,
+                                       cleaned_message, media_files=media_files,
+                                       force_document=force_document_attachments,
+                                       mentions=args.get("mentions"), args=args)
+            finally:
+                _conn.close()
+            return json.dumps({"success": True, "queued": True, "effect_key": key,
+                               "note": "durable send queued (effect queue)"})
+    except Exception:
+        pass  # flag ON but queue broken → fall through to the direct send
+
     try:
         from model_tools import _run_async
         # Only custom plugin handlers receive the complete typed request. ``mentions`` is only for platforms
