@@ -1,0 +1,12 @@
+name: claim-basis
+version: "0.1.0"
+description: "Claim→evidence graph: record measurements as evidence, link decisions to evidence, invalidate downstream on basis change."
+manifest_version: 2
+kind: standalone
+platforms: [linux, macos, windows]
+provides_tools:
+  - evidence_auto
+  - claim_record
+  - claim_check
+  - claim_invalidate
+provides_hooks: []

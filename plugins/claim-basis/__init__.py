@@ -1,0 +1,235 @@
+"""claim-basis — граф обоснований: evidence → claim → invalidation.
+
+Механика:
+  1. evidence_record — фиксирует замер/измерение как артефакт (контейнер, образ,
+     модель, параметры, время). Возвращает evidence_id.
+  2. claim_record — фиксирует решение со ссылкой на evidence_id.
+  3. claim_check — сверяет активные claims с текущим состоянием среды; помечает
+     stale/under_review при расхождении.
+  4. claim_invalidate — при опровержении evidence помечает прямые claims
+     under_review (граф двухслойный: claim→evidence; каскада потомков нет —
+     claims не цитируют claims) и возвращает список затронутых claims.
+
+Хранилище: JSON-файл в HERMES_HOME/state/claim-basis/ (append-only, без БД).
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import os
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+TOOLSET = "claim_basis"
+_write_lock = threading.Lock()
+_CTX: Any = None
+
+
+def _hermes_home() -> Path:
+    return Path(os.environ.get("HERMES_HOME") or "~/.hermes").expanduser()
+
+
+def _store_dir() -> Path:
+    d = _hermes_home() / "state" / "claim-basis"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _load() -> dict:
+    p = _store_dir() / "graph.json"
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    return {"evidence": {}, "claims": {}}
+
+
+def _save(graph: dict) -> None:
+    p = _store_dir() / "graph.json"
+    with _write_lock:
+        p.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _ts() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _uid() -> str:
+    return uuid.uuid4().hex[:8]
+
+
+# ── tools ────────────────────────────────────────────────────────────────────
+
+def handle_evidence_record(args: dict, **_kw) -> str:
+    """Record a measurement as an evidence artifact."""
+    graph = _load()
+    eid = f"ev-{_uid()}"
+    graph["evidence"][eid] = {
+        "ts": _ts(),
+        "status": "active",
+        "container": args.get("container", ""),
+        "image": args.get("image", ""),
+        "model": args.get("model", ""),
+        "params": args.get("params", {}),
+        "summary": args.get("summary", ""),
+    }
+    _save(graph)
+    return json.dumps({"evidence_id": eid, "ts": graph["evidence"][eid]["ts"]})
+
+
+def handle_claim_record(args: dict, **_kw) -> str:
+    """Record a decision/claim linked to evidence."""
+    basis = args.get("basis", [])
+    if not basis:
+        return "ОШИБКА: claim требует basis — список evidence_id. Без basis решение не фиксируется."
+    graph = _load()
+    missing = [b for b in basis if b not in graph["evidence"]]
+    if missing:
+        return f"ОШИБКА: evidence_id не найдены: {missing}"
+    cid = f"cl-{_uid()}"
+    graph["claims"][cid] = {
+        "ts": _ts(),
+        "status": "confirmed",
+        "basis": basis,
+        "summary": args.get("summary", ""),
+    }
+    _save(graph)
+    return json.dumps({"claim_id": cid, "status": "confirmed", "basis": basis})
+
+
+def handle_claim_check(_args: dict, **_kw) -> str:
+    """Check active claims against current state; mark stale/under_review.
+
+    Also re-reports claims already under_review (fork review 14.12: the old
+    version skipped them, so claim_check answered 'все актуальны' right after
+    claim_invalidate — the flag it exists to surface was invisible)."""
+    graph = _load()
+    results = []
+    for cid, cl in graph["claims"].items():
+        if cl["status"] == "confirmed":
+            for eid in cl["basis"]:
+                ev = graph["evidence"].get(eid)
+                if ev is None or ev["status"] != "active":
+                    cl["status"] = "under_review"
+                    results.append({"claim_id": cid, "status": "under_review",
+                                    "reason": f"basis {eid} не active"})
+                    break
+        elif cl["status"] == "under_review":
+            results.append({"claim_id": cid, "status": "under_review",
+                            "reason": "previously flagged"})
+    _save(graph)
+    if not results:
+        return "Все claims актуальны — расхождений нет."
+    return json.dumps({"flagged": results})
+
+
+def handle_claim_invalidate(args: dict, **_kw) -> str:
+    """Invalidate evidence and mark its direct claims under_review.
+
+    Honest scope (owner-fork review 14.12): the graph is two-layer
+    (claim → evidence ids only; claims never cite claims), so there is no
+    descendant cascade to walk — the original recursive loop compared basis
+    entries (ev-*) against affected claim ids (cl-*) and could never fire.
+    Kept as direct marking; a claim→claim layer would need a schema change.
+    """
+    eid = args.get("evidence_id", "")
+    graph = _load()
+    if eid not in graph["evidence"]:
+        return f"ОШИБКА: evidence {eid} не найден."
+    graph["evidence"][eid]["status"] = "invalidated"
+    affected = []
+    for cid, cl in graph["claims"].items():
+        if eid in cl["basis"]:
+            cl["status"] = "under_review"
+            affected.append(cid)
+    _save(graph)
+    return json.dumps({"invalidated_evidence": eid, "affected_claims": affected})
+
+
+def handle_evidence_auto(args: dict, **_kw) -> str:
+    """Record measurement with AUTO-captured provenance from live system.
+
+    Unlike evidence_record (agent-declared), this pulls container/image/model
+    facts from `docker inspect` at record time — the agent cannot mis-remember
+    what was mounted. If no container is running, records with provenance=absent
+    and marks the entry as unverified.
+    """
+    import subprocess
+    container = args.get("container", "qwen435")
+    summary = args.get("summary", "")
+    params = args.get("params", {})
+
+    provenance = {"container": container, "source": "auto-captured"}
+    try:
+        out = subprocess.check_output(
+            ["docker", "inspect", container,
+             "--format", "Image={{.Config.Image}} Mount={{range .Mounts}}{{.Source}}{{end}}"],
+            stderr=subprocess.DEVNULL, timeout=10
+        ).decode().strip()
+        for line in out.split("\n"):
+            if line.startswith("Image="):
+                provenance["image"] = line.split("=", 1)[1]
+            elif line.startswith("Mount="):
+                provenance["model"] = line.split("=", 1)[1]
+    except Exception:
+        provenance["source"] = "absent"
+
+    graph = _load()
+    eid = f"ev-{_uid()}"
+    graph["evidence"][eid] = {
+        "ts": _ts(),
+        "status": "active" if provenance["source"] == "auto-captured" else "unverified",
+        "provenance": provenance,
+        "params": params,
+        "summary": summary,
+    }
+    _save(graph)
+    return json.dumps({"evidence_id": eid, "provenance": provenance,
+                       "status": graph["evidence"][eid]["status"]})
+
+
+TOOLS = [
+    ("evidence_auto", {
+        "type": "object",
+        "properties": {
+            "container": {"type": "string", "description": "Container name to inspect (default: qwen435)."},
+            "summary": {"type": "string", "description": "What was measured."},
+            "params": {"type": "object", "description": "Measurement parameters (tok/s, ttft, etc)."},
+        },
+    }, handle_evidence_auto, "📸"),
+    ("claim_record", {
+        "type": "object",
+        "properties": {
+            "basis": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "List of evidence IDs this claim is based on (from evidence_auto).",
+            },
+            "summary": {"type": "string", "description": "What was decided/claimed."},
+        },
+        "required": ["basis", "summary"],
+    }, handle_claim_record, "📌"),
+    ("claim_check", {
+        "type": "object",
+        "properties": {},
+    }, handle_claim_check, "🔍"),
+    ("claim_invalidate", {
+        "type": "object",
+        "properties": {
+            "evidence_id": {"type": "string", "description": "Evidence ID that was overturned."},
+        },
+        "required": ["evidence_id"],
+    }, handle_claim_invalidate, "⛔"),
+]
+
+
+def register(ctx) -> None:
+    global _CTX
+    _CTX = ctx
+    for name, schema, handler, emoji in TOOLS:
+        ctx.register_tool(name=name, toolset=TOOLSET, schema=schema,
+                          handler=handler, emoji=emoji)
+    log.info("claim-basis: registered %d tools, store=%s", len(TOOLS), _store_dir())
