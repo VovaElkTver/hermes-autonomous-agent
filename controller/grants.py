@@ -24,11 +24,11 @@ TTL_POLICY = "eternal-until-decision"
 
 
 def grant_request_enabled() -> bool:
-    """Feature flag ``controller.grant_request.enabled`` (default OFF)."""
+    """Feature flag ``controller.grant_request.enabled`` (default ON, owner 14.12)."""
     try:
         from hermes_cli.config import load_config_readonly
         cfg = load_config_readonly() or {}
-        return bool((cfg.get("controller") or {}).get("grant_request", {}).get("enabled", False))
+        return bool((cfg.get("controller") or {}).get("grant_request", {}).get("enabled", True))  # owner 14.12: default ON
     except Exception:
         return False
 

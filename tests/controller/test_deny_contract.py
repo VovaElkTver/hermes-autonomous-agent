@@ -54,9 +54,17 @@ def test_parse_rejects_non_deny_and_incomplete():
     assert parse('[deny] not-json') is None
 
 
-def test_flag_default_off(monkeypatch):
+def test_flag_default_on(monkeypatch):
+    # owner 14.12: default ON («в дефолт конфиге параметры включены»)
     monkeypatch.setattr("hermes_cli.config.load_config_readonly",
                         lambda: {"controller": {}}, raising=False)
+    assert deny_contract_enabled() is True
+
+
+def test_flag_explicit_off(monkeypatch):
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly",
+                        lambda: {"controller": {"deny_contract": {"enabled": False}}},
+                        raising=False)
     assert deny_contract_enabled() is False
 
 

@@ -62,13 +62,13 @@ def _flag_on() -> bool:
         from hermes_cli.config import load_config_readonly
         cfg = load_config_readonly() or {}
         dc = (cfg.get("controller") or {}).get("deny_contract") or {}
-        return bool(dc.get("enabled", False))
+        return bool(dc.get("enabled", True))  # owner 14.12: default ON
     except Exception:
         return False
 
 
 def deny_contract_enabled() -> bool:
-    """True when the structured-deny feature flag is on (default OFF)."""
+    """True when the structured-deny feature flag is on (default ON, owner 14.12)."""
     return _flag_on()
 
 

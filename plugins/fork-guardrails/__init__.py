@@ -665,6 +665,17 @@ def _ledger(s: dict, rec: dict) -> None:
         log.warning("fork-guardrails ledger write failed: %s", exc)
 
 
+def _git_push_ref(text: str):
+    """1c verdict (owner, 14.12): audit-only — the ref/sha token of a
+    `git push <remote> <ref>` command, so the write ledger can answer 'which
+    push ran under which owner window'. Raw token, no resolution, NO enforcement
+    change (granularity of the owner window stays class-based: verdict 1a-b
+    explicitly not taken)."""
+    m = re.search(r"\bgit\s+push\s+(?:-\S+\s+)*(?P<remote>\S+)\s+(?P<ref>\S+)",
+                  text or "")
+    return m.group("ref") if m else None
+
+
 def _remote_write_record(text: str, tool_name: str, args: dict, kw: dict, s: dict) -> None:
     """M6 ledger preflight + v0.5.0 op-journal fields. Pure audit: no allowlist,
     no verdict, never blocks (the mandate gate is a SEPARATE feature)."""
@@ -686,11 +697,13 @@ def _remote_write_record(text: str, tool_name: str, args: dict, kw: dict, s: dic
                 "cmd": text[:300], "tool": tool_name, "session_id": sid,
                 "session_name": _session_name(s, sid), "turn_id": kw.get("turn_id") or "",
                 "md5_before": md5, "md5_note": note,
-                "op_id": op_id, "op_class": op_classes, "turn": turn_now})
+                "op_id": op_id, "op_class": op_classes, "turn": turn_now,
+                "git_ref": _git_push_ref(text)})
     with _lock:
         _pending_writes[(sid, kw.get("turn_id") or "", _sig(tool_name, args or {}))] = {
             "hosts": sorted(hosts), "cmd": text[:300], "single": single,
-            "op_id": op_id, "op_class": op_classes, "turn": turn_now}
+            "op_id": op_id, "op_class": op_classes, "turn": turn_now,
+            "git_ref": _git_push_ref(text)}
     return
 
 
@@ -703,7 +716,8 @@ def _settle_pending_write(tool_name: str, args: dict, kw: dict, s: dict, status:
         return
     _ledger(s, {"kind": "remote_write_result", "status": status, "hosts": ctxp["hosts"],
                 "cmd": ctxp["cmd"], "tool": tool_name, "session_id": _sid(kw), "turn_id": kw.get("turn_id") or "",
-                "op_id": ctxp.get("op_id"), "op_class": ctxp.get("op_class"), "turn": ctxp.get("turn")})
+                "op_id": ctxp.get("op_id"), "op_class": ctxp.get("op_class"), "turn": ctxp.get("turn"),
+                "git_ref": ctxp.get("git_ref")})
     if status == "ok" and ctxp.get("single"):
         host, target = ctxp["single"]
 

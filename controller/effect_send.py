@@ -18,11 +18,11 @@ FLAG_SECTION = "effect_send"
 
 
 def effect_send_enabled() -> bool:
-    """Feature flag ``controller.effect_send.enabled`` (default OFF)."""
+    """Feature flag ``controller.effect_send.enabled`` (default ON, owner 14.12)."""
     try:
         from hermes_cli.config import load_config_readonly
         cfg = load_config_readonly() or {}
-        return bool((cfg.get("controller") or {}).get(FLAG_SECTION, {}).get("enabled", False))
+        return bool((cfg.get("controller") or {}).get(FLAG_SECTION, {}).get("enabled", True))  # owner 14.12: default ON
     except Exception:
         return False
 
