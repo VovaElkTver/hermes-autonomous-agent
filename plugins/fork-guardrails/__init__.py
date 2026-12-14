@@ -772,6 +772,19 @@ def _decide(tool_name: str, args: dict, kw: dict):
             return None
         kind = "blocked" if decision["action"] == "block" else "approve"
         _audit(kind, decision, tool_name, args, kw, s)
+        if decision["action"] == "block":
+            try:
+                from controller import deny as _deny_mod
+                if _deny_mod is not None and _deny_mod.deny_contract_enabled():
+                    blk = _deny_mod.deny_block(
+                        gate="fork-guardrails",
+                        denied={"tool": tool_name},
+                        scope=(s.get("scope") or "") if isinstance(s, dict) else "",
+                        rule_missing=decision.get("message", ""),
+                        options=["read rule_missing", "ask the user"])
+                    decision = {**decision, "deny": blk, "message": _deny_mod.render(blk)}
+            except Exception:
+                pass  # the guard must never break enforcement
         return decision
 
     sid, turn = _sid(kw), kw.get("turn_id") or ""

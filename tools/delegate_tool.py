@@ -582,11 +582,25 @@ def _refuse_disabled_autonomy_scopes(routes: list[Any], task_workdirs: Optional[
                 target = get_session_cwd(parent_task_id) or str(Path.cwd().resolve())
             scope = _ctl_scope.nearest_permission_scope(conn, str(Path(target).resolve()))
             if not _ctl_model.get_permission(conn, scope)["enabled"]:
-                route.error = (
-                    f"[controller] spawn refused: autonomy is off for workdir {target} "
-                    f"(scope {scope}) — enable that scope or pass a workdir inside an enabled one; "
-                    f"ctl_enqueue the goal if it must wait for enablement"
-                )
+                deny_mod = None
+                try:
+                    from controller import deny as deny_mod
+                except Exception:
+                    pass
+                if deny_mod is not None and deny_mod.deny_contract_enabled():
+                    route.error = deny_mod.render(deny_mod.deny_block(
+                        gate="delegate.spawn",
+                        denied={"workdir": str(target), "scope": scope},
+                        scope=scope,
+                        rule_missing=(f"enable scope '{scope}' in ctl_autonomy_permission "
+                                      f"or pass a workdir inside an enabled scope"),
+                        options=["enable_scope", "pass_enabled_workdir", "ctl_enqueue_goal"]))
+                else:
+                    route.error = (
+                        f"[controller] spawn refused: autonomy is off for workdir {target} "
+                        f"(scope {scope}) — enable that scope or pass a workdir inside an enabled one; "
+                        f"ctl_enqueue the goal if it must wait for enablement"
+                    )
     finally:
         conn.close()
 

@@ -52,6 +52,26 @@ def _enabled() -> bool:
         return False
 
 
+# ---- structured deny contract + epoch guard (TZ deny→grant, mechanism A/PR1) ----
+_EPOCH_GUARD = None
+
+
+def _guard():
+    global _EPOCH_GUARD
+    if _EPOCH_GUARD is None:
+        from controller.deny import EpochGuard
+        _EPOCH_GUARD = EpochGuard()
+    return _EPOCH_GUARD
+
+
+def _scope_epoch(db, scope):
+    try:
+        from controller import model as _m
+        return _m.get_permission(db, scope)["execution_epoch"] if scope else 0
+    except Exception:
+        return 0
+
+
 def _db():
     """Per-thread state.db connection. sqlite3 enforces thread affinity and the
     gateway serves subagent tool hooks on worker threads: a module-level shared
@@ -152,6 +172,15 @@ def _on_pre_tool_call(tool_name: str = "", args: dict | None = None, task_id: st
         if barrier.is_cognitive(tool_name):
             return None
         scope = _scope_by_session.get(session_id) or _resolve_live_scope(task_id)
+        try:
+            from controller.deny import deny_contract_enabled
+            if deny_contract_enabled():
+                # generation-guard (read-side): stamp the turn's scope epoch; a later
+                # mismatch inside the same turn arms the policy_reloaded marker.
+                _guard().observe(kw.get("turn_id") or session_id or task_id or "",
+                                 _scope_epoch(_db(), scope))
+        except Exception:
+            pass  # the guard must never disturb dispatch
         task_id_ctl = kw.get("controller_task_id") or os.environ.get(_TASK_ENV) \
             or _task_for_scope(_db(), scope)
         ok, why = barrier.check(_db(), scope=scope, origin=origin, task_id=task_id_ctl)
@@ -171,6 +200,18 @@ def _on_pre_tool_call(tool_name: str = "", args: dict | None = None, task_id: st
                 # Declared read-only tools survive a blocked dispatch: looking at
                 # the queue is the recovery path when autonomy is paused/stale.
                 return None
+            deny_mod = None
+            try:
+                from controller import deny as deny_mod
+            except Exception:
+                pass
+            if deny_mod is not None and deny_mod.deny_contract_enabled():
+                return {"action": "block", "message": deny_mod.render(deny_mod.deny_block(
+                    gate="barrier.dispatch",
+                    denied={"tool": tool_name, "origin": origin},
+                    scope=scope,
+                    rule_missing=why or "enable the scope for this workdir",
+                    options=["request_grant", "wait_scope_enablement"]))}
             return {"action": "block",
                     "message": f"[controller] autonomous dispatch blocked: {why}"}
     except Exception as exc:
@@ -219,6 +260,16 @@ def _on_transform_tool_result(tool_name: str = "", args: dict | None = None,
     one seam whose string return replaces the result before it enters context."""
     if not _enabled():
         return None
+    try:
+        # generation-guard marker (TZ deny→grant, I3 read-side): the first tool result
+        # of a turn whose scope epoch advanced since the turn started carries the
+        # marker — the agent re-checks policy instead of blind-retrying a refusal.
+        from controller.deny import POLICY_RELOADED_MARKER, deny_contract_enabled
+        if deny_contract_enabled() and _guard().take(kw.get("turn_id") or kw.get("session_id") or ""):
+            base = result if isinstance(result, str) and result else ""
+            return (POLICY_RELOADED_MARKER + "\n" + base) if base else POLICY_RELOADED_MARKER
+    except Exception:
+        pass
     try:
         conn = _db()
         # Gated on the table existing, like the ctl_status read seam: a read-only
