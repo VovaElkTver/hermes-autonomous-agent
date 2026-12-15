@@ -49,13 +49,22 @@ def test_evidence_claim_invalidate_cycle(monkeypatch, tmp_path):
     # claim requires basis
     assert "ОШИБКА" in ctx.tools["claim_record"]({"summary": "x"})
     cl = json.loads(ctx.tools["claim_record"]({"basis": [eid], "summary": "decision"}))
-    assert cl["status"] == "confirmed"
+    # basis-status guard: confirmed iff basis active (docker present here)
+    assert cl["status"] == ("confirmed" if ev["status"] == "active" else "under_review")
+
+    # guard regression: claim on invalidated basis → under_review, never confirmed
+    ev2 = json.loads(ctx.tools["evidence_auto"]({"summary": "probe2"}))
+    ctx.tools["claim_invalidate"]({"evidence_id": ev2["evidence_id"]})
+    cl2 = json.loads(ctx.tools["claim_record"]({"basis": [ev2["evidence_id"]], "summary": "d2"}))
+    assert cl2["status"] == "under_review" and "reason" in cl2
 
     # invalidate marks the direct claim under_review
     inv = json.loads(ctx.tools["claim_invalidate"]({"evidence_id": eid}))
     assert cl["claim_id"] in inv["affected_claims"]
     check = json.loads(ctx.tools["claim_check"]({}))
-    assert check["flagged"][0]["status"] == "under_review"
+    statuses = {f["claim_id"]: f["status"] for f in check["flagged"]}
+    assert statuses[cl["claim_id"]] == "under_review"
+    assert statuses[cl2["claim_id"]] == "under_review"
 
 
 def test_claim_record_rejects_missing_evidence(monkeypatch, tmp_path):

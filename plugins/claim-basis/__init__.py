@@ -1,8 +1,8 @@
 """claim-basis — граф обоснований: evidence → claim → invalidation.
 
 Механика:
-  1. evidence_record — фиксирует замер/измерение как артефакт (контейнер, образ,
-     модель, параметры, время). Возвращает evidence_id.
+  1. evidence_auto — фиксирует замер как артефакт с AUTO-provenance из живой
+     системы (docker inspect); возвращает evidence_id.
   2. claim_record — фиксирует решение со ссылкой на evidence_id.
   3. claim_check — сверяет активные claims с текущим состоянием среды; помечает
      stale/under_review при расхождении.
@@ -50,7 +50,14 @@ def _load() -> dict:
 def _save(graph: dict) -> None:
     p = _store_dir() / "graph.json"
     with _write_lock:
-        p.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Atomic write (omp-review-v2 claim-basis Q2a): a crash mid-write must
+        # not leave a truncated graph.json that bricks all four tools on every
+        # _load. tmp+os.replace is atomic on POSIX. NOTE (Q2c): the fork's
+        # plugin-state convention is plugin_db (WAL sqlite); the JSON store is
+        # an accepted deviation for v0.1 — migration is backlog.
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
 
 
 def _ts() -> str:
@@ -63,23 +70,6 @@ def _uid() -> str:
 
 # ── tools ────────────────────────────────────────────────────────────────────
 
-def handle_evidence_record(args: dict, **_kw) -> str:
-    """Record a measurement as an evidence artifact."""
-    graph = _load()
-    eid = f"ev-{_uid()}"
-    graph["evidence"][eid] = {
-        "ts": _ts(),
-        "status": "active",
-        "container": args.get("container", ""),
-        "image": args.get("image", ""),
-        "model": args.get("model", ""),
-        "params": args.get("params", {}),
-        "summary": args.get("summary", ""),
-    }
-    _save(graph)
-    return json.dumps({"evidence_id": eid, "ts": graph["evidence"][eid]["ts"]})
-
-
 def handle_claim_record(args: dict, **_kw) -> str:
     """Record a decision/claim linked to evidence."""
     basis = args.get("basis", [])
@@ -89,15 +79,22 @@ def handle_claim_record(args: dict, **_kw) -> str:
     missing = [b for b in basis if b not in graph["evidence"]]
     if missing:
         return f"ОШИБКА: evidence_id не найдены: {missing}"
+    # basis-status guard (omp-review claim-basis Q2d): a claim on non-active
+    # basis must not report `confirmed` — that is the tool's whole point.
+    stale = [b for b in basis if graph["evidence"][b]["status"] != "active"]
     cid = f"cl-{_uid()}"
+    status = "under_review" if stale else "confirmed"
     graph["claims"][cid] = {
         "ts": _ts(),
-        "status": "confirmed",
+        "status": status,
         "basis": basis,
         "summary": args.get("summary", ""),
     }
     _save(graph)
-    return json.dumps({"claim_id": cid, "status": "confirmed", "basis": basis})
+    out = {"claim_id": cid, "status": status, "basis": basis}
+    if stale:
+        out["reason"] = f"basis не active: {stale} — claim записан как under_review"
+    return json.dumps(out)
 
 
 def handle_claim_check(_args: dict, **_kw) -> str:
@@ -166,14 +163,17 @@ def handle_evidence_auto(args: dict, **_kw) -> str:
     try:
         out = subprocess.check_output(
             ["docker", "inspect", container,
-             "--format", "Image={{.Config.Image}} Mount={{range .Mounts}}{{.Source}}{{end}}"],
+             "--format", "Image={{.Config.Image}} Mounts={{range .Mounts}}{{.Source}};{{end}}"],
             stderr=subprocess.DEVNULL, timeout=10
         ).decode().strip()
         for line in out.split("\n"):
             if line.startswith("Image="):
                 provenance["image"] = line.split("=", 1)[1]
-            elif line.startswith("Mount="):
-                provenance["model"] = line.split("=", 1)[1]
+            elif line.startswith("Mounts="):
+                # Q2e: host mount paths, NOT a model name — honest key, split
+                # on the explicit delimiter (the old format concatenated
+                # sources without separator and mislabelled them "model").
+                provenance["mounts"] = [m for m in line.split("=", 1)[1].split(";") if m]
     except Exception:
         provenance["source"] = "absent"
 
