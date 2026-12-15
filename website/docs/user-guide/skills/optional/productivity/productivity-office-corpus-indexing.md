@@ -1,15 +1,33 @@
 ---
-name: office-corpus-indexing
-description: Index office docs (РЭ pdf, СО xlsx) into structural graphs.
-version: 0.1.0
-author: VovaElkTver (vovak), Hermes Agent
-license: MIT
-platforms: [linux, windows]
-metadata:
-  hermes:
-    tags: [office, documents, indexing, graphify, nextcloud]
-    related_skills: [pdf]
+title: "Office Corpus Indexing — Index office docs (РЭ pdf, СО xlsx) into structural graphs"
+sidebar_label: "Office Corpus Indexing"
+description: "Index office docs (РЭ pdf, СО xlsx) into structural graphs"
 ---
+
+{/* This page is auto-generated from the skill's SKILL.md by website/scripts/generate-skill-docs.py. Edit the source SKILL.md, not this page. */}
+
+# Office Corpus Indexing
+
+Index office docs (РЭ pdf, СО xlsx) into structural graphs.
+
+## Skill metadata
+
+| | |
+|---|---|
+| Source | Optional — install with `hermes skills install official/productivity/office-corpus-indexing` |
+| Path | `optional-skills/productivity/office-corpus-indexing` |
+| Version | `0.1.0` |
+| Author | VovaElkTver (vovak), Hermes Agent |
+| License | MIT |
+| Platforms | linux, windows |
+| Tags | `office`, `documents`, `indexing`, `graphify`, `nextcloud` |
+| Related skills | [`pdf`](../../bundled/productivity/productivity-pdf.md) |
+
+## Reference: full SKILL.md
+
+:::info
+The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+:::
 
 # Office Corpus Indexing
 
@@ -30,19 +48,18 @@ metadata:
 
 ## Prerequisites
 
-- venv с пакетом: `uv venv <venv> && uv pip install --python <venv>/bin/python "graphifyy[office,pdf,openai]"`
-  (openpyxl/pypdf приходят с extra office/pdf; pytest-окружение форка openpyxl НЕ
-  содержит — смоук-тесты экстрактора на нём skip'аются штатно).
-- Бэкенд: кастомный провайдер в `~/.graphify/providers.json` (глобальный каталог —
-  trusted; проектный `./.graphify/` игнорируется без `GRAPHIFY_ALLOW_LOCAL_PROVIDERS=1`),
-  с placeholder'ами вместо ключей:
-  `{"<name>": {"base_url": "<openai-compat endpoint>/v1", "default_model": "<model>", "env_key": "<KEY_ENV>", "extra_body": {"chat_template_kwargs": {"enable_thinking": false}}, "temperature": 0, "max_tokens": 131072}}`
+- Установка тяжёлая (отдельный venv + LLM-бэкенд) — потому скилл в optional-тире.
+  Idempotent-скрипт: `terminal(command="<repo>/.venv/bin/python optional-skills/productivity/office-corpus-indexing/scripts/setup_env.py")`
+  — создаёт venv с `graphifyy[office,pdf,openai]`, сеит placeholder-конфиг
+  `~/.graphify/providers.json` (BASE_URL/model/env_key — руками, ключей НЕ класть)
+  и верифицирует импорт. Глобальный каталог `~/.graphify/` — trusted; проектный
+  `./.graphify/` игнорируется без `GRAPHIFY_ALLOW_LOCAL_PROVIDERS=1`.
 - Выходной каталог graphify — ВНЕ scan-root корпуса (Pitfalls 3).
 
 ## How to Run
 
 1. Composer (pdb-правка промпта graphify; всегда от pristine-бэкапа):
-   `terminal(command="<venv>/bin/python skills/productivity/office-corpus-indexing/scripts/compose_prompt.py --profile skills/productivity/office-corpus-indexing/profiles/re.md --llm <venv>/lib/.../graphify/llm.py")`
+   `terminal(command="<venv>/bin/python optional-skills/productivity/office-corpus-indexing/scripts/compose_prompt.py --profile optional-skills/productivity/office-corpus-indexing/profiles/re.md --llm <venv>/lib/.../graphify/llm.py")`
    Откат: тот же скрипт с `--restore`.
 2. РЭ/pdf-путь: graphify extract по корпусу pdf с `--token-budget 30000` и собранным
    промптом; профиль `profiles/re.md`.

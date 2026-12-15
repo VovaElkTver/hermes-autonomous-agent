@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-SKILL = Path(__file__).resolve().parents[2] / "skills" / "productivity" / "office-corpus-indexing"
+SKILL = Path(__file__).resolve().parents[2] / "optional-skills" / "productivity" / "office-corpus-indexing"
 SCRIPTS = SKILL / "scripts"
 
 
