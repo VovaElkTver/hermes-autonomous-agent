@@ -42,7 +42,7 @@ def main(argv=None):
         if r.returncode != 0:
             print("uv venv failed:", r.stderr.strip()[:300], file=sys.stderr)
             return 1
-    r = run([str(py), "-m", "pip", "install", "-q", "graphifyy[office,pdf,openai]"])
+    r = run([str(py), "-m", "pip", "install", "-q", "graphifyy[office,pdf,openai]==0.9.130"])
     if r.returncode != 0:
         print("pip install failed:", r.stderr.strip()[:300], file=sys.stderr)
         return 1

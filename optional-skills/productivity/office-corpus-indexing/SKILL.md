@@ -74,3 +74,7 @@ metadata:
 мера без LLM: section recall по «Содержанию» pdf, remark coverage по xlsx,
 addresses links, статусы в rationale, шум (артефакты тула). Эталон корпуса ВСМ
 (6 pdf + 6 xlsx): sections 126/126, remarks 84/84, links 86 EXTRACTED, шум 0.
+Меры 5 итераций — EVALS.md handoff-пакета; разбор graphify 0.9.130 (Known-баг
+`_call_openai_compat`) — SOURCE_NOTES.md; графы прогонов в `reference-graphs/`
+пакета — лейблы корпуса ЭЛК, в репо НЕ класть (данные), верификация получателем
+локально.
