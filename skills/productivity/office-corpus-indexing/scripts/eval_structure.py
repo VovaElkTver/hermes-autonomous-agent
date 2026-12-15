@@ -21,7 +21,7 @@ from pathlib import Path
 
 SEC_RE = re.compile(r"^\s*(\d{1,2})\.\s+([А-ЯЁA-Za-z][^\u2026.]{3,60})")
 CLAUSE_NUM = re.compile(r"\b(\d{1,2}(?:\.\d+){0,2})\b")
-STATUS_RE = re.compile(r"(принят\w*|согласован\w*|отклон\w*)", re.I)
+STATUS_RE = re.compile(r"(принят\w*|согласован\w*|отклон\w*)", re.IGNORECASE)
 
 def norm(s):
     return re.sub(r"[^0-9a-zA-Zа-яёА-ЯЁ]+", " ", (s or "").lower()).strip()
@@ -61,7 +61,6 @@ def ground_truth_remarks(xlsx_paths):
                 col_clause = next(i for i, h in enumerate(hdr) if "раздел" in h or "пункт" in h)
             except StopIteration:
                 continue
-            last_status_col = max(i for i, h in enumerate(hdr) if h)
             for row in ws.iter_rows(min_row=2, values_only=True):
                 no = row[col_no] if col_no < len(row) else None
                 if no is None:
@@ -106,7 +105,6 @@ def main():
     gt_rem = ground_truth_remarks(xlsxs)
 
     labels = [(n, norm(n.get("label") or ""), str(n.get("source_file") or "")) for n in nodes]
-    blob_all = " || ".join(l[1] for l in labels)
 
     # 1) section recall (per РЭ family)
     tot_exp = tot_hit = 0
@@ -158,7 +156,7 @@ def main():
     print("== STATUS tokens in rationale:", dict(st_count))
 
     # 5) noise
-    noise = [n["id"] for n in nodes if re.search(r"(manifest|graph\.html|graphify)", str(n.get("source_file") or ""), re.I)
+    noise = [n["id"] for n in nodes if re.search(r"(manifest|graph\.html|graphify)", str(n.get("source_file") or ""), re.IGNORECASE)
              and "converted" not in str(n.get("source_file") or "")]
     print(f"== NOISE nodes (tool artifacts as source): {len(noise)}", noise[:5])
 

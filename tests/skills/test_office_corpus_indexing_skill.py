@@ -44,7 +44,7 @@ def test_so_extractor_nodes_links_status(synthetic_xlsx, tmp_path):
     r = subprocess.run(
         [_py(), str(SCRIPTS / "so_extractor.py"),
          "--corpus", str(synthetic_xlsx.parent), "--out", str(out)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, check=False)
     assert r.returncode == 0, r.stderr
     g = json.loads(out.read_text(encoding="utf-8"))
     labels = " | ".join(n["label"] for n in g["nodes"])
@@ -78,7 +78,7 @@ def test_compose_prompt_embeds_profile_and_restores(tmp_path):
     r = subprocess.run(
         [_py(), str(SCRIPTS / "compose_prompt.py"),
          "--profile", str(profile), "--llm", str(llm)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, check=False)
     assert r.returncode == 0, r.stderr
     patched = llm.read_text(encoding="utf-8")
     assert "PROFILE-RULE-X" in patched
@@ -88,6 +88,6 @@ def test_compose_prompt_embeds_profile_and_restores(tmp_path):
 
     r2 = subprocess.run(
         [_py(), str(SCRIPTS / "compose_prompt.py"), "--restore", "--llm", str(llm)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60, check=False)
     assert r2.returncode == 0, r2.stderr
     assert llm.read_text(encoding="utf-8") == pristine

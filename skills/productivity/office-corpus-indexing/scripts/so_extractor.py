@@ -14,7 +14,7 @@ from pathlib import Path
 import openpyxl
 
 CLAUSE_RE = re.compile(r"(\d{1,2}(?:\.\d+){0,3})")
-STATUS_RE = re.compile(r"(принят\w*|согласован\w*|отклон\w*)", re.I)
+STATUS_RE = re.compile(r"(принят\w*|согласован\w*|отклон\w*)", re.IGNORECASE)
 
 
 def slug(s):

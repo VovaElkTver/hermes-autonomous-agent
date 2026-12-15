@@ -79,7 +79,7 @@ def main(argv=None):
     base = (HERE / "base_rules.txt").read_text(encoding="utf-8")
     profile = Path(a.profile).read_text(encoding="utf-8")
     # rebuild _EXTRACTION_SYSTEM from pristine base + profile + structural rules
-    m = re.search(r'(_EXTRACTION_SYSTEM = """\\\n)(.*?)("""\n)', src, re.S)
+    m = re.search(r'(_EXTRACTION_SYSTEM = """\\\n)(.*?)("""\n)', src, re.DOTALL)
     assert m, "anchor _EXTRACTION_SYSTEM not found"
     new_block = m.group(1) + base.rstrip() + "\n" + STRUCTURAL_RULES.strip() + \
         "\n\nADDITIONAL PROFILE RULES:\n" + profile.strip() + "\n" + m.group(3)
