@@ -48,7 +48,11 @@ metadata:
 3. СО/xlsx-путь: `terminal(command="<venv>/bin/python scripts/so_extractor.py --corpus <dir> --out <fragment>.json")`
    (без LLM; строка таблицы = узел-замечание, пункт = stub, статусы в rationale).
 4. Merge: `graphify merge-graphs` фрагментов в один граф.
-5. Eval (см. Verification).
+5. NC-привязка (индекс знает, что документ в NC): `terminal(command="<repo>/.venv/bin/python scripts/nc_manifest.py --corpus <копия> --nc-root <NC-синк> [--nc-base <webdav-base>]")`
+   — sidecar `nc-map.json` рядом с графом: relpath→NC-путь (внутри nc_root) +
+   `missing_in_nc` (дрейф копии). Канонические документы — NC; граф хранит
+   локальные relpath, резолв канона через манифест.
+6. Eval (см. Verification).
 
 ## Pitfalls
 

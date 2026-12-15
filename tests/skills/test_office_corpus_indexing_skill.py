@@ -91,3 +91,22 @@ def test_compose_prompt_embeds_profile_and_restores(tmp_path):
         capture_output=True, text=True, timeout=60, check=False)
     assert r2.returncode == 0, r2.stderr
     assert llm.read_text(encoding="utf-8") == pristine
+
+
+def test_nc_manifest_maps_and_flags_drift(tmp_path):
+    loc, ncr = tmp_path / "copy", tmp_path / "nc"
+    (loc / "РЭ").mkdir(parents=True)
+    (ncr / "РЭ").mkdir(parents=True)
+    (loc / "РЭ" / "a.pdf").write_bytes(b"x")
+    (loc / "РЭ" / "b.pdf").write_bytes(b"x")
+    (ncr / "РЭ" / "a.pdf").write_bytes(b"x")  # b.pdf absent in NC -> drift
+    out = tmp_path / "graph" / "nc-map.json"
+    out.parent.mkdir()
+    r = subprocess.run(
+        [_py(), str(SCRIPTS / "nc_manifest.py"), "--corpus", str(loc),
+         "--nc-root", str(ncr), "--out", str(out)],
+        capture_output=True, text=True, timeout=60, check=False)
+    assert r.returncode == 0, r.stderr
+    m = json.loads(out.read_text(encoding="utf-8"))
+    assert m["mapped"] == {"РЭ/a.pdf": "РЭ/a.pdf"}
+    assert m["missing_in_nc"] == ["РЭ/b.pdf"]
