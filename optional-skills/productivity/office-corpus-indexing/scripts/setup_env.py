@@ -36,8 +36,8 @@ def resolve_provider(skill_cfg: Path, hermes_cfg: Path):
             pass
     if hermes_cfg.exists():
         txt = hermes_cfg.read_text(encoding="utf-8")
-        m = re.search(r"^\s*base_url:\s*(\S+)", txt, re.M)
-        d = re.search(r"^\s*default:\s*(\S+)", txt, re.M)
+        m = re.search(r"^\s*base_url:\s*(\S+)", txt, re.MULTILINE)
+        d = re.search(r"^\s*default:\s*(\S+)", txt, re.MULTILINE)
         if m:
             return "office-agent", {
                 "base_url": m.group(1).rstrip("'\""),
