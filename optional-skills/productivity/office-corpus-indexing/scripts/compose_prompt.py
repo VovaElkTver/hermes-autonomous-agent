@@ -65,6 +65,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     LLM = resolve_llm(a.llm)
     PRISTINE = Path(str(LLM) + ".bak-pre-struct-prompt")
+    if not PRISTINE.exists() and LLM.exists():
+        shutil.copy2(LLM, PRISTINE)  # first patch: snapshot pristine for --restore
     if a.restore:
         shutil.copy2(PRISTINE, LLM)
         print("restored pristine llm.py")
