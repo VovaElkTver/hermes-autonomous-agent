@@ -267,6 +267,7 @@ const sidebars: SidebarsConfig = {
                     'user-guide/skills/bundled/productivity/productivity-maps',
                     'user-guide/skills/bundled/productivity/productivity-meeting-action-items',
                     'user-guide/skills/bundled/productivity/productivity-microsoft-office',
+                    'user-guide/skills/bundled/productivity/productivity-office-corpus-indexing',
                     'user-guide/skills/bundled/productivity/productivity-pdf',
                     'user-guide/skills/bundled/productivity/productivity-product-price-monitor',
                     'user-guide/skills/bundled/productivity/productivity-teams-meeting-pipeline',
