@@ -236,3 +236,9 @@ def test_cli_launches_further_apart_than_the_estimate_ttl_still_ask(home, monkey
     asked = []
     prune_advisor.offer_interactive(cprint=lambda *_: None, ask=lambda q: asked.append(q) or "")
     assert len(asked) == 1 and len(started) == 1  # asked now, refreshed for next time
+
+
+def test_peak_snapshot_lists_top_consumers(tmp_path):
+    (tmp_path / "big.bin").write_bytes(b"\0" * (3 * 1024 * 1024))
+    lines = prune_advisor.peak_snapshot(str(tmp_path), limit=5)
+    assert lines and lines[0].startswith("top: 3 MB"), lines

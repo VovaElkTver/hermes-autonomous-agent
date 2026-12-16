@@ -129,7 +129,7 @@ async def _post(runner, profile, home, advice) -> bool:
     """Send to the profile's home channels; True when at least one send was delivered."""
     from gateway.run import _async_profile_runtime_scope
     from gateway.warning_notifications import present_notification
-    from hermes_cli.prune_advisor import advice_lines
+    from hermes_cli.prune_advisor import advice_lines, peak_snapshot
 
     delivered = False
     scope = _async_profile_runtime_scope(Path(home)) if profile is not None else contextlib.nullcontext()
@@ -139,6 +139,9 @@ async def _post(runner, profile, home, advice) -> bool:
                 continue
             prefix = getattr(transport.adapter, "typed_command_prefix", "/") if transport.adapter else "/"
             message = "⚠ " + "\n".join(advice_lines(advice, command_prefix=prefix))
+            snap = peak_snapshot(home)
+            if snap:
+                message += "\npeak snapshot (at alert time):\n" + "\n".join(snap)
             sent: list[bool] = []
 
             async def _send(platform=platform, home_ch=home_ch, transport=transport, message=message):

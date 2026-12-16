@@ -277,6 +277,35 @@ def _sessions(n: int) -> str:
     return f"{n} session" + ("" if n == 1 else "s")
 
 
+def peak_snapshot(home: str, *, limit: int = 5, timeout: int = 20) -> list[str]:
+    """Top disk consumers AT ALERT TIME, so a low-disk alert is attributable without
+    post-hoc archaeology: transient peaks are gone by the time anyone looks, and a
+    missing snapshot makes every later attribution a guess."""
+    import subprocess
+    lines: list[str] = []
+    try:
+        out = subprocess.run(["du", "-x", "--max-depth=2", "-B1", home],
+                             capture_output=True, text=True, timeout=timeout, check=False).stdout
+        rows = [(int(p[0]) // 1024 ** 2, p[1]) for p in (ln.split("\t") for ln in out.splitlines())
+                if len(p) == 2 and p[0].isdigit()]
+        rows.sort(reverse=True)
+        lines += [f"top: {sz} MB  {path}" for sz, path in rows[:limit]]
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["lsof", "+L1"], capture_output=True, text=True, timeout=timeout, check=False).stdout
+        held = []
+        for ln in out.splitlines()[1:]:
+            f = ln.split()
+            if len(f) > 7 and f[6].isdigit() and int(f[6]) > 1024 ** 3:
+                held.append((int(f[6]), f"{f[0]}({f[1]}) {f[-1]}"))
+        held.sort(reverse=True)
+        lines += [f"deleted-open: {sz / 1024 ** 2:.0f} MB  {desc}" for sz, desc in held[:limit]]
+    except Exception:
+        pass
+    return lines
+
+
 def advice_lines(advice: Advice, *, command_prefix: str = "/") -> list[str]:
     """Plain-text prompt shared by every surface (no markup); the last line names the commands."""
     d = advice.disk
