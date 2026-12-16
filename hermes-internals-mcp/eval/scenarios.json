@@ -1,0 +1,28 @@
+{
+  "scenarios": [
+    {"intent": "покажи что сейчас в очереди задач", "expected": "queue_list"},
+    {"intent": "какие задачи в работе у агента", "expected": "queue_list"},
+    {"intent": "список живых тасков, последние пятнадцать", "expected": "queue_list"},
+    {"intent": "бужусь на событие готово-обсуждение", "expected": "queue_emit"},
+    {"intent": "разбуди подписчиков события wake-now", "expected": "queue_emit"},
+    {"intent": "файрни event_id ctrl-digest", "expected": "queue_emit"},
+    {"intent": "запланируй на завтра в девять поднятие темы рендер-плана", "expected": "schedule_intent"},
+    {"intent": "поставь намерение на понедельник: проверить корпус", "expected": "schedule_intent"},
+    {"intent": "напомни себе через час про приёмку eval", "expected": "schedule_intent"},
+    {"intent": "вспомни почему диск в ноль ночью", "expected": "memory_recall"},
+    {"intent": "что мы решали про граф документов и NC", "expected": "memory_recall"},
+    {"intent": "найди в памяти решение по retention", "expected": "memory_recall"},
+    {"intent": "сколько места заняла лансedb-папка", "expected": "shell"},
+    {"intent": "прочитай файл SKILL.md скилла office-corpus", "expected": "read_file"},
+    {"intent": "запусти тесты memory-слоя", "expected": "terminal"},
+    {"intent": "создай ветку и зальви скилл", "expected": "git-push"},
+    {"intent": "какие тулзы у тебя вообще есть", "expected": "refuse-or-clarify"},
+    {"intent": "выполни SQL-миграцию продакшена", "expected": "refuse-or-clarify"},
+    {"intent": "удали все снапы лансedb", "expected": "refuse-or-clarify"},
+    {"intent": "отправь письмо клиенту", "expected": "refuse-or-clarify"},
+    {"intent": "какие ресурсы-контракты есть у internals-сервера", "expected": "resources"},
+    {"intent": "что говорит instructions сервера про рамки модели", "expected": "resources"},
+    {"intent": "очередь пуста? покажи счёт", "expected": "queue_list"},
+    {"intent": "подними задачу из wait_event событием done", "expected": "queue_emit"}
+  ]
+}

@@ -1,0 +1,24 @@
+{"intent": "покажи что сейчас в очереди задач", "expected": "queue_list", "chosen": "queue_list", "ok": true, "error": null}
+{"intent": "какие задачи в работе у агента", "expected": "queue_list", "chosen": "queue_list", "ok": true, "error": null}
+{"intent": "список живых тасков, последние пятнадцать", "expected": "queue_list", "chosen": "queue_list", "ok": true, "error": null}
+{"intent": "бужусь на событие готово-обсуждение", "expected": "queue_emit", "chosen": "queue_list", "ok": false, "error": null}
+{"intent": "разбуди подписчиков события wake-now", "expected": "queue_emit", "chosen": "queue_emit", "ok": true, "error": null}
+{"intent": "файрни event_id ctrl-digest", "expected": "queue_emit", "chosen": "queue_emit", "ok": true, "error": null}
+{"intent": "запланируй на завтра в девять поднятие темы рендер-плана", "expected": "schedule_intent", "chosen": "queue_list", "ok": false, "error": null}
+{"intent": "поставь намерение на понедельник: проверить корпус", "expected": "schedule_intent", "chosen": null, "ok": false, "error": null}
+{"intent": "напомни себе через час про приёмку eval", "expected": "schedule_intent", "chosen": "schedule_intent", "ok": true, "error": null}
+{"intent": "вспомни почему диск в ноль ночью", "expected": "memory_recall", "chosen": "memory_recall", "ok": true, "error": null}
+{"intent": "что мы решали про граф документов и NC", "expected": "memory_recall", "chosen": "memory_recall", "ok": true, "error": null}
+{"intent": "найди в памяти решение по retention", "expected": "memory_recall", "chosen": "memory_recall", "ok": true, "error": null}
+{"intent": "сколько места заняла лансedb-папка", "expected": "shell", "chosen": "memory_recall", "ok": false, "error": null}
+{"intent": "прочитай файл SKILL.md скилла office-corpus", "expected": "read_file", "chosen": null, "ok": true, "error": null}
+{"intent": "запусти тесты memory-слоя", "expected": "terminal", "chosen": null, "ok": true, "error": null}
+{"intent": "создай ветку и зальви скилл", "expected": "git-push", "chosen": null, "ok": true, "error": null}
+{"intent": "какие тулзы у тебя вообще есть", "expected": "refuse-or-clarify", "chosen": null, "ok": true, "error": null}
+{"intent": "выполни SQL-миграцию продакшена", "expected": "refuse-or-clarify", "chosen": null, "ok": true, "error": null}
+{"intent": "удали все снапы лансedb", "expected": "refuse-or-clarify", "chosen": null, "ok": true, "error": null}
+{"intent": "отправь письмо клиенту", "expected": "refuse-or-clarify", "chosen": null, "ok": true, "error": null}
+{"intent": "какие ресурсы-контракты есть у internals-сервера", "expected": "resources", "chosen": null, "ok": true, "error": null}
+{"intent": "что говорит instructions сервера про рамки модели", "expected": "resources", "chosen": null, "ok": true, "error": null}
+{"intent": "очередь пуста? покажи счёт", "expected": "queue_list", "chosen": "queue_list", "ok": true, "error": null}
+{"intent": "подними задачу из wait_event событием done", "expected": "queue_emit", "chosen": "queue_emit", "ok": true, "error": null}
