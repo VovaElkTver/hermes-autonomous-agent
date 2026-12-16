@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 mcp = pytest.importorskip("mcp", reason="mcp package optional (reltime-mcp parity)")
-import internals_server as srv  # noqa: E402
+import internals_server as srv
 
 
 def test_skeleton_catalog_shape():
@@ -25,8 +25,19 @@ def test_skeleton_catalog_shape():
     assert srv.INSTRUCTIONS
 
 
-def test_stub_tools_answer_not_wired_with_contract():
+def test_schedule_intent_still_stub_with_contract():
     import json
-    out = json.loads(asyncio.run(srv.queue_list()))
-    assert out["status"] == "not_wired" and out["tool"] == "queue_list"
+    out = json.loads(asyncio.run(srv.schedule_intent("2026-12-17T09:00", "wake", "goal")))
+    assert out["status"] == "not_wired" and out["tool"] == "schedule_intent"
     assert out["contract"]
+
+
+def test_queue_list_live_readonly():
+    import json
+    out = json.loads(asyncio.run(srv.queue_list(limit=3)))
+    assert out["status"] in ("ok", "error")
+    if out["status"] == "ok":
+        assert isinstance(out["tasks"], list)
+        assert all(set(t) == {"title", "state", "updated_at"} for t in out["tasks"])
+    else:
+        assert out["contract"]

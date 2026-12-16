@@ -104,13 +104,32 @@ else:
 @mcp.tool(description=_QUEUE_LIST_DOC)
 async def queue_list(limit: int = 20) -> str:
     """Live agent-queue tasks (intent-level view)."""
-    return _not_wired("queue_list", _RES_CONTRACTS["internals://queue-contract"])
+    import internals_core
+    try:
+        rows = internals_core.list_queue(limit)
+        return json.dumps({"status": "ok", "tasks": rows}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("queue_list failed")
+        return json.dumps({"status": "error", "tool": "queue_list",
+                           "contract": _RES_CONTRACTS["internals://queue-contract"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
 
 
 @mcp.tool(description=_QUEUE_EMIT_DOC)
 async def queue_emit(event_id: str) -> str:
     """Fire a queue wake event."""
-    return _not_wired("queue_emit", _RES_CONTRACTS["internals://queue-contract"])
+    import internals_core
+    try:
+        resumed = internals_core.emit_event(event_id)
+        return json.dumps({"status": "ok", "fired": True, "resumed": resumed},
+                          ensure_ascii=False)
+    except Exception as e:
+        logger.exception("queue_emit failed")
+        return json.dumps({"status": "error", "tool": "queue_emit",
+                           "contract": _RES_CONTRACTS["internals://queue-contract"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
 
 
 @mcp.tool(description=_SCHEDULE_INTENT_DOC)
@@ -122,7 +141,16 @@ async def schedule_intent(when_iso: str, wake: str, goal: str) -> str:
 @mcp.tool(description=_MEMORY_RECALL_DOC)
 async def memory_recall(query: str, top_k: int = 5) -> str:
     """Intent-level memory recall over live sources."""
-    return _not_wired("memory_recall", _RES_CONTRACTS["internals://memory-intents"])
+    import internals_core
+    try:
+        hits = internals_core.recall(query, top_k)
+        return json.dumps({"status": "ok", "hits": hits}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("memory_recall failed")
+        return json.dumps({"status": "error", "tool": "memory_recall",
+                           "contract": _RES_CONTRACTS["internals://memory-intents"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
 
 
 def _register_resource(uri: str, text: str) -> None:
