@@ -90,6 +90,10 @@ _MEMORY_RECALL_DOC = (
     "источников. Зови для вопросов о памяти/решениях; НЕ для диска и shell-"
     "состояния. Слои памяти не раскрываются."
 )
+_MEMORY_STORE_DOC = (
+    "Намерение storeintent: (text, kind) → запись факта в L1-память через "
+    "провайдер; жёсткие гарантии (gates/retention) на стороне сервера. "
+    "Ответ {id}. Слои памяти не раскрываются.")
 
 
 def _not_wired(tool: str, contract: str) -> str:
@@ -152,6 +156,21 @@ async def memory_recall(query: str, top_k: int = 5) -> str:
     except Exception as e:
         logger.exception("memory_recall failed")
         return json.dumps({"status": "error", "tool": "memory_recall",
+                           "contract": _RES_CONTRACTS["internals://memory-intents"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
+
+
+@mcp.tool(description=_MEMORY_STORE_DOC)
+async def memory_store_intent(text: str, kind: str = "fact") -> str:
+    """Write an intent into L1 memory (server-side gates)."""
+    import internals_core
+    try:
+        fid = internals_core.store_intent(text, kind)
+        return json.dumps({"status": "ok", "id": fid}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("memory_store_intent failed")
+        return json.dumps({"status": "error", "tool": "memory_store_intent",
                            "contract": _RES_CONTRACTS["internals://memory-intents"],
                            "message": str(e), "error_type": type(e).__name__},
                           ensure_ascii=False)

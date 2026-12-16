@@ -17,7 +17,8 @@ import internals_server as srv
 def test_skeleton_catalog_shape():
     tools = asyncio.run(srv.mcp.list_tools())
     names = {t.name for t in tools}
-    assert names == {"queue_list", "queue_emit", "schedule_intent", "memory_recall"}
+    assert names == {"queue_list", "queue_emit", "schedule_intent", "memory_recall",
+                     "memory_store_intent"}
     resources = asyncio.run(srv.mcp.list_resources())
     uris = {str(r.uri) for r in resources}
     assert uris == {"internals://queue-contract", "internals://schedule-contract",

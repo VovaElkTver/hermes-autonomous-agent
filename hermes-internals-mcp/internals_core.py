@@ -84,3 +84,43 @@ def recall(query: str, top_k: int = 5) -> list[dict[str, Any]]:
         else:  # pragma: no cover - provider contract drift
             out.append({"text": str(h), "score": None})
     return out
+
+
+def store_intent(text: str, kind: str = "fact") -> str:
+    """Write an intent into L1 memory via the provider (server-side gates)."""
+    plugin = os.path.expanduser("~/.hermes/plugins/sqlite")
+    if plugin not in sys.path:
+        sys.path.insert(0, os.path.dirname(plugin))
+    try:
+        import importlib
+        import json as _json
+        mod = importlib.import_module("sqlite")
+        provider = mod.SqliteMemoryProvider()
+        if not provider.is_available():
+            raise InternalsUnavailable(provider.unavailable_reason())
+        provider.initialize("hermes-internals-mcp")
+        raw = provider.handle_tool_call(
+            "sqlite_memory", {"action": "add", "text": text, "kind": kind})
+        parsed = _json.loads(raw)
+    except Exception as e:
+        if isinstance(e, InternalsUnavailable):
+            raise
+        raise InternalsUnavailable(f"memory provider unavailable: {e}") from e
+    if parsed.get("error"):
+        raise InternalsUnavailable(parsed["error"])
+    return str(parsed.get("id") or "")
+
+
+def invalidate_fact(fact_id: str) -> bool:
+    """Temporal invalidation of a stored fact (cleanup path for tests)."""
+    plugin = os.path.expanduser("~/.hermes/plugins/sqlite")
+    if plugin not in sys.path:
+        sys.path.insert(0, os.path.dirname(plugin))
+    try:
+        import importlib
+        mod = importlib.import_module("sqlite")
+        provider = mod.SqliteMemoryProvider()
+        provider.initialize("hermes-internals-mcp")
+        return bool(provider._invalidate(fact_id))
+    except Exception:
+        return False

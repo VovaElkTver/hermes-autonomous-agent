@@ -2,9 +2,9 @@
 
 Тонкий MCP-адаптер поверх внутренних API форка (план док-07 `~/zoo/oa-int/agent-mech-mcp-20261212/`, шаг 1 — skeleton).
 
-## Статус: skeleton
+## Статус: exposition фаз A/C wired, B eval, schedule_intent — stub
 
-Сервер-объявление + instructions + 3 resources-контракта + 4 тулза-заглушки с контрактами (`queue_list`, `queue_emit`, `schedule_intent`, `memory_recall`). Никакие internals не подключены: каждая тулза отвечает `{"status": "not_wired", contract, hint}` — каталог-форма ревьюабельна и тестируема до exposition (фазовая: queue_*/schedule_* → memory-* → plan_*/task_* → run_agent последним, док-07 §8.3).
+Wired: `queue_list` (ro SELECT tk_task), `queue_emit` (tasks_kernel.emit), `memory_recall` / `memory_store_intent` (L1-провайдер через handle_tool_call, invalidate-очистка). Stub с контрактом: `schedule_intent` (kind-семантика планировщика — открытый вопрос владельца). Eval-набор выбора тулов: 24 сценария, runner прогоняет на локальной модели (Qwen3.8-27B NVFP4): после тюнинга описаний 24/24 (было 20/24).
 
 ## Рамка (Вл, док-07)
 
