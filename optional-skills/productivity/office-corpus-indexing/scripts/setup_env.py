@@ -90,7 +90,7 @@ def main(argv=None):
         else:
             prov.write_text(json.dumps(PROVIDERS_TEMPLATE, indent=2), encoding="utf-8")
             print(f"seeded placeholder providers: {prov} (fill base_url/model/env_key; NO keys)")
-    r = run([str(py), "-c", "import graphify, openpyxl, pypdf; print('graphify', graphify.__version__ if hasattr(graphify,'__version__') else 'ok')"])
+    r = run([str(py), "-c", "import graphify, openpyxl, pypdf, openai; print('graphify', graphify.__version__ if hasattr(graphify,'__version__') else 'ok')"])
     if r.returncode != 0:
         print("verify failed:", r.stderr.strip()[:300], file=sys.stderr)
         return 1
