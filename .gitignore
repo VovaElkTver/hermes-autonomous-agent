@@ -351,3 +351,5 @@ BRIEF-*.md
 # Machine-local ops artifacts (window scripts, reports, agendas) — Вл 13.12:
 # live in the fork folder but never committed.
 ops-local/
+!hermes-internals-mcp/
+!hermes-internals-mcp/**

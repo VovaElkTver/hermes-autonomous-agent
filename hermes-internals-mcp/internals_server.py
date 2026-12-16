@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""hermes-internals-mcp — thin MCP adapter over the fork's internal APIs.
+
+Skeleton (plan step 1, док-07 §8.1 of ~/zoo/oa-int/agent-mech-mcp-20261212/):
+server declaration + instructions + resources + stub tools with contracts.
+NO internals are wired yet — every tool returns a ``not_wired`` contract echo
+so the catalog shape is reviewable and testable before exposition (phased:
+queue_*/schedule_* first, then memory intents, then plan_*/task_*, run_agent
+last; док-07 §8.3).
+
+Framework (Вл, док-07 preamble): the model gets intentions and contracts; the
+runtime keeps loop/timers/wakes; procedures live in server code; hard
+guarantees (rights, writes, limits) stay in server code — the model is never
+asked to enforce them.
+
+Layout mirrors reltime-mcp/ (FastMCP, single file, JSON-out, never-crash).
+Transport: HERMES_INT_TRANSPORT=stdio (default) or streamable-http with
+HERMES_INT_HOST/HERMES_INT_PORT, mount /mcp. stdout is the protocol channel
+in stdio mode -> logging goes to stderr.
+"""
+import json
+import logging
+import os
+import sys
+
+try:  # mcp 1.x (reltime-mcp parity)
+    from mcp.server.fastmcp import FastMCP as _Server
+    _MCP_V1 = True
+except ModuleNotFoundError:  # mcp 2.x: FastMCP renamed MCPServer
+    from mcp.server.mcpserver import MCPServer as _Server
+    _MCP_V1 = False
+
+SERVER_NAME = "hermes-internals"
+HOST = os.getenv("HERMES_INT_HOST", "0.0.0.0")
+PORT = int(os.getenv("HERMES_INT_PORT", "8099"))
+TRANSPORT = os.getenv("HERMES_INT_TRANSPORT", "stdio")
+
+logger = logging.getLogger("hermes_internals_mcp")
+logger.setLevel(logging.DEBUG)
+logger.propagate = False
+_handler = logging.StreamHandler(sys.stderr)
+_handler.setFormatter(logging.Formatter(
+    "%(asctime)s [%(levelname)s] %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+logger.addHandler(_handler)
+
+INSTRUCTIONS = (
+    "Адаптер внутренних механизмов Hermes-форка. Модели достаются намерения и "
+    "контракты операций; цикл, таймеры и будильники остаются рантайму; "
+    "процедуры исполняет код сервера; жёсткие гарантии (права, записи, лимиты) "
+    "проверяет код сервера, а не модель. Тикеры/pump/lease/prompt-сборка/"
+    "echo-guard и главный loop НЕ выставлены — это рантайм. Память отдаётся "
+    "намерениями (recall/storeintent), не слоями. Skeleton-версия: тулзы "
+    "отвечают not_wired с контрактом — exposition фазовая."
+)
+
+_RES_CONTRACTS = {
+    "internals://queue-contract": (
+        "Очередь задач агента (tasks_kernel tk_task): состояния ready→running→"
+        "wait_human/wait_event→done; wake событийный (on_owner_message/emit); "
+        "delivery детерминированный (hermes send, без LLM). Контракт операций: "
+        "title/body → enqueue; event_id → wake подписчиков; аудит в state.db."),
+    "internals://schedule-contract": (
+        "Планировщик (hermes_events: followups+rrule) и controller (ctl_*): "
+        "намерение = {when, wake, goal}; таймеры/будильники исполняет рантайм, "
+        "сервер лишь приёмлет намерение и возвращает id/contract."),
+    "internals://memory-intents": (
+        "Намерения памяти (не слои!): recall(query, top_k) — RRF поверх живых "
+        "источников; storeintent(text, topic) — запись через gates/retention "
+        "сервера. Слои памяти модели не видны."),
+}
+
+_QUEUE_LIST_DOC = (
+    "Список живых задач очереди агента (title/state/depth). Skeleton: not_wired. "
+    "Контракт ответа: [{title, state, updated}] — только намерения и статусы, "
+    "без внутренних тел."
+)
+_QUEUE_EMIT_DOC = (
+    "Будильник очереди: fire(event_id) разбуждает подписчиков события. "
+    "Skeleton: not_wired. Контракт: event_id → {fired, subscribers}."
+)
+_SCHEDULE_INTENT_DOC = (
+    "Намерение на будущее: {when_iso, wake, goal} → приём в планировщик, "
+    "ответ {id, contract}. Таймеры исполняет рантайм. Skeleton: not_wired."
+)
+_MEMORY_RECALL_DOC = (
+    "Намерение recall: (query, top_k) → ранжированные факты/эпизоды живых "
+    "источников. Слои памяти не раскрываются. Skeleton: not_wired."
+)
+
+
+def _not_wired(tool: str, contract: str) -> str:
+    return json.dumps({"status": "not_wired", "tool": tool,
+                       "contract": contract,
+                       "hint": "skeleton phase; exposition per док-07 §8.3"},
+                      ensure_ascii=False)
+
+
+if _MCP_V1:
+    mcp = _Server(SERVER_NAME, instructions=INSTRUCTIONS, host=HOST, port=PORT)
+else:
+    mcp = _Server(SERVER_NAME, instructions=INSTRUCTIONS)
+
+
+@mcp.tool(description=_QUEUE_LIST_DOC)
+async def queue_list(limit: int = 20) -> str:
+    """Live agent-queue tasks (intent-level view)."""
+    return _not_wired("queue_list", _RES_CONTRACTS["internals://queue-contract"])
+
+
+@mcp.tool(description=_QUEUE_EMIT_DOC)
+async def queue_emit(event_id: str) -> str:
+    """Fire a queue wake event."""
+    return _not_wired("queue_emit", _RES_CONTRACTS["internals://queue-contract"])
+
+
+@mcp.tool(description=_SCHEDULE_INTENT_DOC)
+async def schedule_intent(when_iso: str, wake: str, goal: str) -> str:
+    """Accept a future-intent into the scheduler."""
+    return _not_wired("schedule_intent", _RES_CONTRACTS["internals://schedule-contract"])
+
+
+@mcp.tool(description=_MEMORY_RECALL_DOC)
+async def memory_recall(query: str, top_k: int = 5) -> str:
+    """Intent-level memory recall over live sources."""
+    return _not_wired("memory_recall", _RES_CONTRACTS["internals://memory-intents"])
+
+
+def _register_resource(uri: str, text: str) -> None:
+    @mcp.resource(uri, name=uri.split("//")[-1], description=text[:120],
+                  mime_type="text/markdown")
+    def _res() -> str:
+        return text
+    _res()
+
+
+for _uri, _text in _RES_CONTRACTS.items():
+    _register_resource(_uri, _text)
+
+
+if __name__ == "__main__":
+    logger.info("hermes-internals-mcp skeleton ready (transport=%s, host=%s, port=%d)",
+                TRANSPORT, HOST, PORT)
+    if TRANSPORT == "stdio":
+        mcp.run(transport="stdio")
+    elif _MCP_V1:
+        # mcp 1.29.0: host/port are set in the FastMCP constructor; run()
+        # takes transport/mount_path only.
+        mcp.run(transport=TRANSPORT, mount_path="/mcp")
+    else:
+        mcp.run(transport=TRANSPORT)
