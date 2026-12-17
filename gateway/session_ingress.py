@@ -64,6 +64,16 @@ async def admit_message(authority, event):
                     "(TZ-echo: service form is not a turn)",
                     getattr(event, 'message_id', '?'), echo_family)
         return None
+    # Bounded relays (hive port): agent-to-agent chatter gets a hop budget, a
+    # fan-out cap and self-exclusion; suppressions are logged, never silent.
+    if metadata.get('sender_is_bot'):
+        from gateway.relay_budget import relay_gate
+        room = getattr(event, 'chat_id', None) or getattr(event, 'room_id', None) or ''
+        reason = relay_gate(str(room), getattr(event, 'text', '') or '')
+        if reason:
+            logger.info("admission: relay %s suppressed room=%s reason=%s",
+                        getattr(event, 'message_id', '?'), room, reason)
+            return None
     from gateway.session_authority import messaging_admission
     accepted, committed = busy_acceptance.get(), busy_commit.get()
     busy_acceptance.set(None)  # the drain task this schedules must not inherit the busy caller's future
