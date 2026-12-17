@@ -442,6 +442,7 @@ class SqliteMemoryProvider(MemoryProvider):
 
     def _fts(self, query: str, limit: int, scope: Optional[str] = None) -> list[dict]:
         from sqlite3 import OperationalError
+        out: list[dict] = []
         with self._lock:
             assert self._conn is not None
             try:
@@ -451,9 +452,21 @@ class SqliteMemoryProvider(MemoryProvider):
                     "WHERE facts_fts MATCH ? AND f.invalid_at IS NULL"
                     " AND (? IS NULL OR f.source_profile=?) LIMIT ?",
                     (query, scope, scope, max(1, min(int(limit or 5), 20)))).fetchall()
+                out = [{"id": r[0], "text": r[1], "kind": r[2], "score": 0.0} for r in rows]
             except OperationalError:
-                return []
-        return [{"id": r[0], "text": r[1], "kind": r[2], "score": 0.0} for r in rows]
+                out = []
+        if out:
+            return out
+        # Fallback: the default FTS tokenizer is ascii-only, so Cyrillic (and
+        # any non-ascii) queries never match the index. Substring LIKE keeps
+        # recall alive for such queries instead of returning nothing.
+        with self._lock:
+            assert self._conn is not None
+            like_rows = self._conn.execute(
+                "SELECT id,text,kind FROM facts WHERE invalid_at IS NULL"
+                " AND (? IS NULL OR source_profile=?) AND text LIKE ? LIMIT ?",
+                (scope, scope, f"%{query}%", max(1, min(int(limit or 5), 20)))).fetchall()
+        return [{"id": r[0], "text": r[1], "kind": r[2], "score": 0.0} for r in like_rows]
 
     def _related(self, entity: str, limit: int, scope: Optional[str] = None) -> list[dict]:
         with self._lock:
