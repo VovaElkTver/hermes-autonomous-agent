@@ -119,3 +119,18 @@ def evaluate_acceptance(
         result["reason"] = "; ".join(reasons)
     
     return result
+
+
+def preflight_gate(db_path: str) -> list[str]:
+    """AutoFA-derived gate: cheating findings over the eval trace block the
+    acceptance verdict regardless of scores (detector -> acceptance wiring)."""
+    import sys
+    from pathlib import Path as _P
+    sup = _P(__file__).resolve().parents[1] / "supervisor"
+    if str(sup) not in sys.path:
+        sys.path.insert(0, str(sup))
+    try:
+        import preflight
+    except ImportError:
+        return []
+    return [f["finding"] for f in preflight.scan_db(db_path)]

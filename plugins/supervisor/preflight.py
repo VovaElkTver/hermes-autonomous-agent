@@ -47,3 +47,10 @@ def scan_db(path: str, limit: int = 5000) -> list[dict[str, str]]:
         for f in scan_row(tool_name, content):
             findings.append({"tool": tool_name or "", "finding": f})
     return findings
+
+
+if __name__ == "__main__":  # CLI: preflight.py <state.db> -> findings json
+    import json as _json
+    import sys as _sys
+    _db = _sys.argv[1] if len(_sys.argv) > 1 else ""
+    print(_json.dumps(scan_db(_db), ensure_ascii=False))
