@@ -33,6 +33,29 @@
 >   mandatory `from` / `to` / `about` envelope, so "who speaks about whom" is a resolved
 >   field, not a guess from text.
 >
+> Mechanisms added 2026-11-18 … 2026-12-17:
+>
+> - **Hermes-internals MCP adapter** — the agent's own runtime as seven MCP tools
+>   (`queue_emit`, `schedule_intent`, `plan_create`, `memory_recall`, `memory_store_intent`,
+>   `run_agent`, plus contracts); hybrid contract layout: selection/safety in tool
+>   descriptions, recovery in resources; `tool_contract_version` in every response.
+> - **Judge discipline** — supervisor verdict carries a failure-mode taxonomy and a
+>   model/harness fault split; a cheating preflight detector scans trace rows for
+>   grader reads and eval-artifact writes; findings block skill-acceptance verdicts.
+> - **Bounded relays** — agent-to-agent rooms get a hop budget (8/60 s), a fan-out cap,
+>   self-exclusion and *visible* suppression counters; human traffic untouched.
+> - **Plugin-API ratchet** — the plugin-visible gateway/agent/tools symbol surface is
+>   pinned in a manifest; an upstream sync that moves it fails tests before production.
+> - **Skill-catalog lint** — per-skill / SOUL / catalog line caps with a delta-gate for
+>   acceptance; legacy over-cap skills reported, never silently rejected.
+> - **Skill acceptance** — threshold-gated PASS/REJECT verdicts with provenance hashes
+>   and per-agent test sets (`~/.hermes/skill-acceptance/<agent>/`).
+> - **T1 harvest series** — contract anchor in compaction summaries, evidence bound to
+>   workspace diff fingerprints, machine-actionable judge criterion states,
+>   under-explored-convergence shadow telemetry (concept donor: Primordial-Order/Tianshu-harness, Apache-2.0).
+> - **Memory recall hardening** — FTS Cyrillic LIKE-fallback and dual relevance
+>   thresholds (latin/ru), service-echo guard for gateway self-notices.
+>
 > Mechanics: [`docs/controller.md`](docs/controller.md) · fork-only slash commands
 > (`/for`, `/fork`, `/join`, `/att`, `/initiate-setup`): [`docs/controller.md#слэш-команды-этого-форка`](docs/controller.md#слэш-команды-этого-форка).
 
@@ -81,6 +104,10 @@ controller и pump, durable approvals, dev-контур `@rtx5000` (комнат
 **Состояние направления (срезы по датам):**
 
 ### thinking-enable (stage004) — ТЗ «автономность мышления: от включённого кода к живым строкам» (Вл 17.11)
+
+> [!NOTE]
+> Historical TZ (17.11). Live status and outcomes live in `journal/` (e.g.
+> `journal/20261121-s2-cognitive.md`); this section is kept as the original formulation.
 
 **Слаг:** `thinking-enable` · **Исполнитель:** агент, ведущий форк (elk-контур) · **Заказчик/приёмка:** Вл
 **База:** срез 16.11.2026, HEAD `eeb5ee52ea1`, ветка `elk/kanban-excision`, живой `~/.hermes/state.db`
