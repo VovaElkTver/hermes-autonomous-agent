@@ -64,7 +64,10 @@ INTERVALS = {"pump": 300.0, "watchdog": 1800.0, "followups": 15.0,
              "autonomy_metrics": 86400.0,
              # S2.6 (ТЗ thinking-enable): the decide scan — cheap indexed SQL,
              # a wake-turn only on non-empty material (empty queue ≠ turn).
-             "decide": 300.0}
+             "decide": 300.0,
+             # Sensorium-lite: LLM-free supervisory dimensions (momentum,
+             # approval pressure, stale approvals, error rate) + breach rule.
+             "sensorium": 300.0}
 TICK_S = 1.0   # базовый такт: внутренние часы ядра 1 Гц (доктрина Вл 28.10/02.11)
 
 PUMP_STALE_S = 25 * 60   # the watchdog ticker's own freshness rule
@@ -376,6 +379,7 @@ class Ticker:
         # beat; the 300 s floor only bounds the scan, it never manufactures
         # a turn (empty queue + no material = zero lines = zero wake).
         next_decide = self._mono() + self.intervals["decide"]
+        next_sensorium = self._mono() + self.intervals["sensorium"]
         wake_seen = wake.read_seq()
         while not self._stop.is_set():
             # Wake seam (go Вл 09.11): an external mutation (transition, new
@@ -408,8 +412,12 @@ class Ticker:
                 self._guard("decide", conn, self.run_decide)
                 next_decide = (max(next_decide, self._mono())
                                + self.intervals["decide"])
+            if self._mono() >= next_sensorium:
+                self._guard("sensorium", conn, self.run_sensorium)
+                next_sensorium = (max(next_sensorium, self._mono())
+                                  + self.intervals["sensorium"])
             # sleep to the NEXT BASE BEAT (1 Hz), never past the deadline
-            self._stop.wait(min(self.tick_s, max(0.0, min(next_pump, next_followups, next_autonomy, next_decide) - self._mono())))
+            self._stop.wait(min(self.tick_s, max(0.0, min(next_pump, next_followups, next_autonomy, next_decide, next_sensorium) - self._mono())))
 
     def _guard(self, kind: str, conn, fn) -> None:
         """One tick: any exception becomes a heartbeat + a deduped tick-error
@@ -592,6 +600,18 @@ class Ticker:
         return [r["workdir"] for r in conn.execute(
             "SELECT DISTINCT workdir FROM ctl_task"
             " WHERE state IN ('ready','running')").fetchall()]
+
+    def run_sensorium(self, conn) -> None:
+        """Sensorium-lite tick: LLM-free dimensions + breach rule; the breach
+        list is the consumer (heartbeat carries the numbers, a warning names
+        the breached dimension). No alert template: breach is observability,
+        not a wake-turn."""
+        from controller import sensorium
+        metrics = sensorium.compute(conn)
+        self._heartbeat(conn, "sensorium", metrics)
+        if metrics["breach"]:
+            logger.warning("sensorium breach: %s (metrics=%s)",
+                           metrics["breach"], metrics)
 
     def run_decide(self, conn) -> None:
         """S2.6 (ТЗ thinking-enable) → S2 (TZ controller-wake-syscalls v1):
