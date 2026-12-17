@@ -549,19 +549,35 @@ def add_artifact(conn, task_id: str, run_id: str, kind: str, payload: dict) -> s
 
 def add_review(conn, step_id: str, run_id: str, artifact_hash: str, verdict: str,
                reviewer: str, detail: str = "",
-               criteria_covered: list | None = None) -> str:
+               criteria_covered: list | None = None,
+               diff_fingerprint: str | None = None) -> str:
     # Named columns (S2.3 lesson): schema growth must not break positional writes.
     # criteria_covered (S2.5, ТЗ thinking-enable): the acceptance-criterion
     # indices the judge claims to have verified — coverage, not confidence.
+    # diff_fingerprint (T1-1): the workspace state this pass graded; a pass is
+    # stale once the workspace moves and no new evidence re-verifies it.
     rid = new_id("rev")
     conn.execute("INSERT INTO ctl_review (review_id, step_id, run_id, artifact_hash,"
-                 " verdict, reviewer, detail, created_at, criteria_covered)"
-                 " VALUES (?,?,?,?,?,?,?,?,?)",
+                 " verdict, reviewer, detail, created_at, criteria_covered,"
+                 " diff_fingerprint)"
+                 " VALUES (?,?,?,?,?,?,?,?,?,?)",
                  (rid, step_id, run_id, artifact_hash, verdict, reviewer, detail,
                   time.time(),
-                  json.dumps(criteria_covered) if criteria_covered is not None else None))
+                  json.dumps(criteria_covered) if criteria_covered is not None else None,
+                  diff_fingerprint))
     conn.commit()
     return rid
+
+
+def last_pass_fingerprint(conn, task_id: str) -> str | None:
+    """The fingerprint bound to the task's newest stored judge pass ('' when no
+    pass exists or the newest one predates fingerprint binding)."""
+    row = conn.execute(
+        "SELECT r.diff_fingerprint FROM ctl_review r"
+        " JOIN ctl_step s ON s.step_id = r.step_id"
+        " WHERE s.task_id = ? AND r.verdict = 'pass'"
+        " ORDER BY r.created_at DESC LIMIT 1", (task_id,)).fetchone()
+    return (row["diff_fingerprint"] if row else None)
 
 
 def grant_approval(conn, task_id: str, action_class: str, contract_version: int,

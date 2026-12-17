@@ -14,6 +14,7 @@ review_fn: supervisor judge, but FAIL CLOSED (judge.review fails open for the
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -372,6 +373,27 @@ def _diffstat(workdir: str, max_chars: int = 1500) -> str:
         return ""
 
 
+def workspace_fingerprint(workdir: str) -> str:
+    """T1-1: sha256 over the tracked diff vs HEAD + the untracked file list —
+    the workspace state a judge pass grades. Constant 'clean' when the
+    workdir is absent, not a git repo, or has no changes at all."""
+    if not workdir:
+        return "clean"
+    try:
+        diff = subprocess.run(["git", "-C", workdir, "diff", "HEAD"],
+                              capture_output=True, text=True, timeout=30, check=False)
+        un = subprocess.run(["git", "-C", workdir, "ls-files", "--others", "--exclude-standard"],
+                            capture_output=True, text=True, timeout=30, check=False)
+    except Exception:
+        return "clean"
+    if diff.returncode != 0:
+        return "clean"
+    d, u = (diff.stdout or ""), (un.stdout or "")
+    if not d.strip() and not u.strip():
+        return "clean"
+    return hashlib.sha256((d + "\n--UNTRACKED--\n" + u).encode("utf-8", "replace")).hexdigest()
+
+
 def make_review(conn, *, judge_cfg: dict | None = None):
     from controller import model
     def review_fn(run, step, artifacts):
@@ -405,10 +427,20 @@ def make_review(conn, *, judge_cfg: dict | None = None):
                 hist = hist + [{"tool": "contract-facts", "status": "given",
                                 "args": "confirmed before this run",
                                 "result": "\n".join(facts)}]
+            # T1-1: fingerprint the workspace BEFORE the judge grades it, so the
+            # stored pass binds to the exact state its evidence describes.
+            fp = workspace_fingerprint(workdir)
             v = _j(judge_cfg, step.get("title", "step"), hist,
                    criteria=criteria or None)
             covered = v.get("covered")
             verdict = v.get("verdict", "revise")
+            # T1-4: per-criterion machine states (not_run|failed|stale|
+            # incomplete|covered); None when the judge answered covered-only.
+            states = v.get("states")
+            detail = str(v.get("reason", ""))
+            if states:
+                detail = (detail + "\n" if detail else "") + \
+                    "CRITERION_STATES: " + json.dumps(states, ensure_ascii=False)
             # judge.review is fail-OPEN by design (advisory checkpoint); completion needs
             # fail-closed. degraded is judge.py's machine flag (HTTP down, unparsable/empty
             # completion, missing verdict field, off-whitelist verdict coerced to pass);
@@ -431,8 +463,20 @@ def make_review(conn, *, judge_cfg: dict | None = None):
                         "detail": "judge pass with zero acceptance-criteria "
                                   "coverage — name the criteria the evidence verifies",
                         "criteria_covered": []}
-            return {"verdict": verdict, "detail": v.get("reason", ""),
-                    "criteria_covered": covered}
+            if verdict == "pass":
+                # T1-1 staleness gate (machine-only, no LLM): a stored pass from an
+                # older workspace cannot be inherited when the workspace moved and
+                # this review brings no new evidence (no covered criterion).
+                prev_fp = model.last_pass_fingerprint(conn, tid) if tid else None
+                if prev_fp and prev_fp != fp and not covered:
+                    return {"verdict": "revise",
+                            "detail": "stale evidence: workspace changed since last pass",
+                            "criteria_covered": covered}
+                return {"verdict": verdict, "detail": detail,
+                        "criteria_covered": covered, "diff_fingerprint": fp,
+                        "criterion_states": states}
+            return {"verdict": verdict, "detail": detail,
+                    "criteria_covered": covered, "criterion_states": states}
         except Exception as exc:  # FAIL CLOSED unlike checkpoint judge
             return {"verdict": "needs_human", "detail": f"judge unavailable: {exc}"}
     return review_fn
