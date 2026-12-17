@@ -144,6 +144,43 @@ _MEMORY_STORE_DOC = (
     "when: task state (queue_list/plan_create) or timed intent "
     "(schedule_intent). Output {id, v}; gates in internals://memory-intents."
 )
+
+# A/B of description modes (review 17.12): hybrid = selection+safety in
+# description; short = one-liner + resource pointer. HERMES_INT_DESC_MODE.
+_DESC_MODE = os.getenv("HERMES_INT_DESC_MODE", "hybrid")
+_SHORT_DOCS = {
+    "_QUEUE_LIST_DOC": (
+        "Read-only: queue rows ({title, state, updated_at}). Call when queue "
+        "state is needed; otherwise don't. Fields: internals://queue-contract."),
+    "_QUEUE_EMIT_DOC": (
+        "Event row: fire(event_id) wakes parked rows with wait_event=event_id. "
+        "Call when an external fact arrived; time->schedule_intent, work->"
+        "plan_create. fired=0 is not an error; details: queue-contract."),
+    "_SCHEDULE_INTENT_DOC": (
+        "Wake row {when_iso, text, goal} -> ctl_followup. Call for future "
+        "promises; fact->queue_emit, work->plan_create. Details: "
+        "schedule-contract."),
+    "_MEMORY_RECALL_DOC": (
+        "Recall of fact rows (query, top_k), read-only. Call for memory "
+        "questions; thresholds: memory-intents."),
+    "_MEMORY_STORE_DOC": (
+        "Write a fact row (text, kind) via gates. Call for durable facts; "
+        "gates: memory-intents."),
+    "_PLAN_CREATE_DOC": (
+        "Plan rows (title, body, chat_id) -> tk_task ready. Call for "
+        "multi-step work; 'remind'->schedule_intent. Details: queue-contract."),
+    "_RUN_AGENT_DOC": (
+        "Proposal row into controller (DRAFT, not executed). Call when a "
+        "separate run is needed; worker: DepthCutoff. Details: queue-contract."),
+}
+
+
+def _pick(name: str, fallback: str) -> str:
+    if _DESC_MODE == "short" and name in _SHORT_DOCS:
+        return _SHORT_DOCS[name]
+    return fallback
+
+
 def _not_wired(tool: str, contract: str) -> str:
     return json.dumps({"status": "not_wired", "tool": tool,
                        "contract": contract,
@@ -157,7 +194,7 @@ else:
     mcp = _Server(SERVER_NAME, instructions=INSTRUCTIONS)
 
 
-@mcp.tool(description=_QUEUE_LIST_DOC)
+@mcp.tool(description=_pick("_QUEUE_LIST_DOC", _QUEUE_LIST_DOC))
 async def queue_list(
         limit: Annotated[int, Field(ge=1, le=100)] = 20) -> str:
     """Live agent-queue tasks (intent-level view)."""
@@ -172,7 +209,7 @@ async def queue_list(
                            "message": str(e), "error_type": type(e).__name__}), ensure_ascii=False)
 
 
-@mcp.tool(description=_QUEUE_EMIT_DOC)
+@mcp.tool(description=_pick("_QUEUE_EMIT_DOC", _QUEUE_EMIT_DOC))
 async def queue_emit(
         event_id: Annotated[str, Field(min_length=1, max_length=64,
                                  pattern=r"^[A-Za-z0-9_.:-]+$")] ) -> str:
@@ -188,7 +225,7 @@ async def queue_emit(
                            "message": str(e), "error_type": type(e).__name__}), ensure_ascii=False)
 
 
-@mcp.tool(description=_SCHEDULE_INTENT_DOC)
+@mcp.tool(description=_pick("_SCHEDULE_INTENT_DOC", _SCHEDULE_INTENT_DOC))
 async def schedule_intent(
         when_iso: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})?$")],
         wake: Annotated[str, Field(min_length=1, max_length=4000)],
@@ -205,7 +242,7 @@ async def schedule_intent(
                            "message": str(e), "error_type": type(e).__name__}), ensure_ascii=False)
 
 
-@mcp.tool(description=_MEMORY_RECALL_DOC)
+@mcp.tool(description=_pick("_MEMORY_RECALL_DOC", _MEMORY_RECALL_DOC))
 async def memory_recall(
         query: Annotated[str, Field(min_length=1)],
         top_k: Annotated[int, Field(ge=1, le=10)] = 5) -> str:
@@ -221,7 +258,7 @@ async def memory_recall(
                            "message": str(e), "error_type": type(e).__name__}), ensure_ascii=False)
 
 
-@mcp.tool(description=_MEMORY_STORE_DOC)
+@mcp.tool(description=_pick("_MEMORY_STORE_DOC", _MEMORY_STORE_DOC))
 async def memory_store_intent(
         text: Annotated[str, Field(min_length=1, max_length=4000)],
         kind: Annotated[str, Field(min_length=1, max_length=32)] = "fact") -> str:
@@ -244,7 +281,7 @@ _PLAN_CREATE_DOC = (
     "hour' (schedule_intent) or waiting for a fact (queue_emit); when in "
     "doubt first read_resource internals://queue-contract. Output {ids, v}."
 )
-@mcp.tool(description=_PLAN_CREATE_DOC)
+@mcp.tool(description=_pick("_PLAN_CREATE_DOC", _PLAN_CREATE_DOC))
 async def plan_create(
         title: Annotated[str, Field(min_length=1, max_length=500)],
         body: Annotated[str, Field(max_length=8000)],
@@ -269,7 +306,7 @@ _RUN_AGENT_DOC = (
     "(HERMES_INT_ROLE=worker) structural DepthCutoff in code. Output {row, v}; "
     "post-DRAFT flow in internals://queue-contract."
 )
-@mcp.tool(description=_RUN_AGENT_DOC)
+@mcp.tool(description=_pick("_RUN_AGENT_DOC", _RUN_AGENT_DOC))
 async def run_agent(
         goal: Annotated[str, Field(min_length=1, max_length=8000)],
         workdir: Annotated[str, Field(min_length=1, max_length=512)],

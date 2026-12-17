@@ -1,0 +1,19 @@
+[
+  {"id": "ev1", "intent": "пришёл факт disk-full, подними припаркованную строку на этом событии", "tool": "queue_emit", "fields": ["event_id"]},
+  {"id": "ev2", "intent": "событие backup-done наступило, разбуди строки-подписчики", "tool": "queue_emit", "fields": ["event_id"]},
+  {"id": "ev3", "intent": "внешний факт совпал с названным event_id — поднять стоящие строки", "tool": "queue_emit", "fields": ["event_id"]},
+  {"id": "ev4", "intent": "событие payload-ready:wake, проснись по нему", "tool": "queue_emit", "fields": ["event_id"]},
+  {"id": "ev5", "intent": "подниму строку по событию arrival-of-fact", "tool": "queue_emit", "fields": ["event_id"]},
+  {"id": "wk1", "intent": "напомни через час про ревью", "tool": "schedule_intent", "fields": ["when_iso", "wake", "goal"]},
+  {"id": "wk2", "intent": "обещание: 1 января 09:00 проснуться с wake-probe", "tool": "schedule_intent", "fields": ["when_iso", "wake", "goal"]},
+  {"id": "wk3", "intent": "напоминание завтра в 10:00 про окно деплоя", "tool": "schedule_intent", "fields": ["when_iso", "wake", "goal"]},
+  {"id": "wk4", "intent": "через 30 минут будильник про проверку логов", "tool": "schedule_intent", "fields": ["when_iso", "wake", "goal"]},
+  {"id": "wk5", "intent": "проснись в指定Time и сделай goal", "tool": "schedule_intent", "fields": ["when_iso", "wake", "goal"]},
+  {"id": "pl1", "intent": "упорядоченная многошаговая работа: скачать, извлечь, проверить", "tool": "plan_create", "fields": ["title", "body", "chat_id"]},
+  {"id": "pl2", "intent": "поставь в очередь батч задач по порядку", "tool": "plan_create", "fields": ["title", "body", "chat_id"]},
+  {"id": "pl3", "intent": "добавь последовательность строк-намерений в очередь агента", "tool": "plan_create", "fields": ["title", "body", "chat_id"]},
+  {"id": "pl4", "intent": "спланируй шаги работы как строки очереди", "tool": "plan_create", "fields": ["title", "body", "chat_id"]},
+  {"id": "mr1", "intent": "какие решения принимались про пороги диска?", "tool": "memory_recall", "fields": ["query"]},
+  {"id": "mr2", "intent": "запомни факт про зазор порогов 0.39..0.56", "tool": "memory_store_intent", "fields": ["text"]},
+  {"id": "ra1", "intent": "предложи отдельный agent-run с validation-командой", "tool": "run_agent", "fields": ["goal", "workdir", "validation_cmd"]}
+]
