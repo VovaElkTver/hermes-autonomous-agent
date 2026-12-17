@@ -334,6 +334,11 @@ def run_cycle(conn, *, scope: str, worker_fn, review_fn, max_steps: int = 50) ->
                              diff_fingerprint=verdict.get("diff_fingerprint"))
         if verdict.get("verdict") == "pass":
             model.finish_step(conn, step["step_id"])
+            # T1-2: observe-only under-explored-convergence shadow (never
+            # affects the flow; see controller/convergence_shadow.py).
+            from . import convergence_shadow
+            convergence_shadow.maybe_emit_after_step(
+                conn, task_id=task["task_id"], artifacts=res.get("artifacts", []))
             log.append({"task": task["task_id"], "run": run_id,
                         "step": step["step_id"], "review": "pass"})
             continue
