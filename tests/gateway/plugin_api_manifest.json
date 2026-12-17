@@ -1,0 +1,935 @@
+{
+ "browser/_common.py": [
+  "agent.browser_provider:BrowserProvider",
+  "agent.ssl_verify:requests_verify"
+ ],
+ "browser/browser_use/provider.py": [
+  "agent.secret_scope:get_secret",
+  "tools.managed_tool_gateway:peek_nous_access_token,resolve_managed_tool_gateway",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,managed_nous_tools_enabled,read_selection,selection_error",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,read_selection"
+ ],
+ "browser/browserbase/provider.py": [
+  "agent.secret_scope:get_secret"
+ ],
+ "browser/firecrawl/provider.py": [
+  "agent.secret_scope:get_secret"
+ ],
+ "computer_use/__init__.py": [
+  "tools.computer_use.backend:ComputerUseProvider"
+ ],
+ "computer_use/cua/__init__.py": [
+  "tools.bot_desktop:placement",
+  "tools.computer_use.backend:ComputerUseBackend,ComputerUseProvider",
+  "tools.computer_use.cua_backend:CuaDriverBackend",
+  "tools.computer_use.cua_backend_driver:cua_driver_binary_available"
+ ],
+ "config_backends/remote/credentials.py": [
+  "agent.secret_scope:is_multiplex_active,set_secret_scope",
+  "agent.secret_scope:reset_secret_scope"
+ ],
+ "context_engine/__init__.py": [
+  "agent.context_engine:ContextEngine"
+ ],
+ "controller/__init__.py": [
+  "agent:safe_mode",
+  "gateway.run_inbound:_ctl_flag_on",
+  "tools.delegate_tool_registry:_active_subagents",
+  "tools.terminal_tool"
+ ],
+ "controller/agent_tools.py": [
+  "agent.delegation_context:is_delegated_child_context",
+  "gateway.planning_graph:PlanningGraph",
+  "gateway.verdict_ledger:propose_c"
+ ],
+ "delegation/default/__init__.py": [
+  "agent.delegation_provider:DelegationProvider"
+ ],
+ "fork-guardrails/__init__.py": [
+  "gateway.service_echo_guard:is_service_echo"
+ ],
+ "google_meet/process_manager.py": [
+  "agent.secret_scope:get_secret",
+  "gateway.status:_pid_exists"
+ ],
+ "hermes-achievements/dashboard/plugin_api.py": [
+  "hermes_state:SessionDB"
+ ],
+ "image_gen/_common.py": [
+  "agent.aux_accounting:record_aux_usage",
+  "agent.image_gen_provider:ImageGenProvider,error_response,normalize_reference_images,save_b64_image,save_url_image"
+ ],
+ "image_gen/deepinfra/__init__.py": [
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,success_response",
+  "agent.secret_scope:get_secret"
+ ],
+ "image_gen/fal/__init__.py": [
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio",
+  "tools.image_generation_catalog:DEFAULT_MODEL",
+  "tools.image_generation_catalog:FAL_MODELS",
+  "tools.image_generation_tool"
+ ],
+ "image_gen/krea/__init__.py": [
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,save_url_image,success_response",
+  "agent.secret_scope:get_secret",
+  "tools.managed_tool_gateway:is_managed_tool_gateway_ready",
+  "tools.managed_tool_gateway:resolve_managed_tool_gateway",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,read_selection"
+ ],
+ "image_gen/meta-ai/__init__.py": [
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,save_b64_image,save_url_image,success_response",
+  "agent.secret_scope:get_secret,get_secret_str"
+ ],
+ "image_gen/openai/__init__.py": [
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,success_response",
+  "agent.process_bootstrap:build_keepalive_http_client",
+  "agent.secret_scope:get_secret,get_secret_str",
+  "tools.url_safety:create_ssrf_safe_client,is_safe_url"
+ ],
+ "image_gen/openai-codex/__init__.py": [
+  "agent.auxiliary_client:_resolve_codex_credential_and_base",
+  "agent.codex_headers:codex_cloudflare_headers",
+  "agent.file_safety:get_read_block_error",
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,save_b64_image,success_response",
+  "agent.image_routing:_sniff_mime_from_bytes",
+  "tools.url_safety:create_ssrf_safe_client,is_safe_url"
+ ],
+ "image_gen/openrouter/__init__.py": [
+  "agent.credential_persistence:fingerprint_secret_value",
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,ImageGenProvider,error_response,resolve_aspect_ratio,save_b64_image,save_url_image,success_response"
+ ],
+ "image_gen/xai/__init__.py": [
+  "agent.credential_persistence:fingerprint_secret_value",
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.image_gen_provider:DEFAULT_ASPECT_RATIO,resolve_aspect_ratio,success_response",
+  "tools.xai_http:build_xai_storage_options,hermes_xai_user_agent,maybe_mark_xai_storage_notice_seen,read_xai_imagine_storage_config,resolve_xai_http_credentials,xai_storage_notice_text"
+ ],
+ "memory/__init__.py": [
+  "agent.memory_provider:MemoryProvider"
+ ],
+ "memory/byterover/__init__.py": [
+  "agent.memory_provider:MemoryProvider,spawn_context_thread",
+  "agent.secret_scope:UnscopedSecretError,get_secret,is_multiplex_active",
+  "tools.environments.local:build_subprocess_env,strip_launch_profile_env",
+  "tools.registry:tool_error"
+ ],
+ "memory/query_rewrite.py": [
+  "agent.auxiliary_client:call_llm"
+ ],
+ "memory/retaindb/__init__.py": [
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.memory_provider:MemoryProvider,spawn_context_thread",
+  "agent.secret_scope:get_secret",
+  "tools.registry:tool_error"
+ ],
+ "memory/sqlite/__init__.py": [
+  "agent.memory_provider:MemoryProvider,PRE_COMPRESS_CHECKPOINT_API_VERSION,spawn_context_thread",
+  "agent.memory_provider:RecallStatus"
+ ],
+ "model-providers/actual/__init__.py": [
+  "agent.reasoning_effort:ACTUAL_RELAY_EFFORTS",
+  "agent.reasoning_effort:thinking_toggle_extras",
+  "agent.ssl_verify:certifi_bundle_path"
+ ],
+ "model-providers/alibaba/__init__.py": [
+  "agent.reasoning_effort:dashscope_preserve_thinking_extras"
+ ],
+ "model-providers/alibaba-coding-plan/__init__.py": [
+  "agent.reasoning_effort:dashscope_preserve_thinking_extras"
+ ],
+ "model-providers/custom/__init__.py": [
+  "agent.reasoning_effort:OPENAI_COMPAT_WIRE_EFFORTS,clamp_effort"
+ ],
+ "model-providers/deepinfra/__init__.py": [
+  "agent.reasoning_effort:OPENAI_COMPAT_WIRE_EFFORTS,clamp_effort,requested_effort",
+  "agent.secret_scope:get_secret"
+ ],
+ "model-providers/deepseek/__init__.py": [
+  "agent.reasoning_effort:DEEPSEEK_V4_EFFORTS,DEEPSEEK_V4_OVERRIDES,thinking_toggle_extras"
+ ],
+ "model-providers/gemini/__init__.py": [
+  "agent.gemini_long_decode:long_decode_max_output_tokens",
+  "agent.gemini_native_adapter:is_native_gemini_base_url",
+  "agent.transports.chat_completions:_build_gemini_thinking_config,_is_gemini_openai_compat_base_url,_snake_case_gemini_thinking_config"
+ ],
+ "model-providers/kimi-coding/__init__.py": [
+  "agent.reasoning_effort:KIMI_K3_EFFORTS,KIMI_K3_OVERRIDES,thinking_toggle_extras"
+ ],
+ "model-providers/lmstudio/__init__.py": [
+  "agent.lmstudio_reasoning:resolve_lmstudio_effort",
+  "agent.reasoning_effort:generic_nested_reasoning"
+ ],
+ "model-providers/meta-ai/__init__.py": [
+  "agent.reasoning_effort:META_AI_EFFORTS,clamp_effort"
+ ],
+ "model-providers/nebius-token-factory/__init__.py": [
+  "agent.reasoning_effort:NEBIUS_EFFORTS,clamp_effort"
+ ],
+ "model-providers/nous/__init__.py": [
+  "agent.portal_tags:get_affinity_scope,get_conversation_context,nous_portal_tags",
+  "agent.transports.codex:_cache_scope_from_session_id"
+ ],
+ "model-providers/ollama-cloud/__init__.py": [
+  "agent.reasoning_effort:OLLAMA_CLOUD_EFFORTS,OLLAMA_CLOUD_OVERRIDES,clamp_effort"
+ ],
+ "model-providers/opencode-zen/__init__.py": [
+  "agent.account_usage:AccountUsageSnapshot,AccountUsageWindow",
+  "agent:reasoning_effort"
+ ],
+ "model-providers/openrouter/__init__.py": [
+  "agent.portal_tags:get_affinity_scope,get_conversation_context",
+  "agent.prompt_cache_scope:GROK_AGGREGATOR_MODEL_PREFIXES,is_fork_cache_scope",
+  "agent.reasoning_effort:codex_supported_efforts",
+  "agent.transports.codex:_cache_scope_from_session_id"
+ ],
+ "model-providers/router/__init__.py": [
+  "agent.reasoning_effort:EFFORT_LADDER"
+ ],
+ "model-providers/solstice/transport.py": [
+  "agent.gemini_native_adapter:GeminiAPIError,GeminiNativeClient,gemini_http_error"
+ ],
+ "model-providers/tencent-tokenhub/__init__.py": [
+  "agent.reasoning_effort:requested_effort,tokenhub_effort"
+ ],
+ "model-providers/upstage/__init__.py": [
+  "agent.reasoning_effort:EFFORT_LADDER,SOLAR_EFFORTS,clamp_effort"
+ ],
+ "model-providers/vertex/__init__.py": [
+  "agent.transports.chat_completions:_build_gemini_thinking_config,_snake_case_gemini_thinking_config"
+ ],
+ "model-providers/zai/__init__.py": [
+  "agent:reasoning_effort"
+ ],
+ "platforms/a2a/__init__.py": [
+  "gateway.platforms._shared:env_is_connected",
+  "tools:register_tools"
+ ],
+ "platforms/a2a/adapter.py": [
+  "gateway.config:Platform",
+  "gateway.platforms._shared:coerce_port,get_scoped_secret",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.session_a2a:forward_to_owner",
+  "tools.registry:registry"
+ ],
+ "platforms/a2a/protocol.py": [
+  "gateway.platforms._shared:coerce_port"
+ ],
+ "platforms/a2a/security.py": [
+  "agent.proxy_bypass:is_loopback_host",
+  "agent.redact:redact_for_egress",
+  "agent.secret_scope:get_secret",
+  "gateway.platforms._shared:profile_scoped"
+ ],
+ "platforms/a2a/tools.py": [
+  "gateway.platforms._shared:coerce_port,get_scoped_secret"
+ ],
+ "platforms/bluebubbles/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms._shared:config_connected_extra",
+  "gateway.platforms._shared:extra_or_secret,get_scoped_secret",
+  "gateway.platforms._shared:send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,describe_proxy_error,env_proxy_for_redaction",
+  "gateway.platforms.base:cache_image_from_url",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:compile_mention_patterns,strip_markdown",
+  "gateway.platforms.media_cache:ext_for_mime",
+  "gateway.platforms.shared_ingress:bind_listener"
+ ],
+ "platforms/bluebubbles/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,home_step,int_or,mention_patterns,strip_slash,truthy_token"
+ ],
+ "platforms/buzz/adapter.py": [
+  "agent.secret_scope:is_multiplex_active",
+  "gateway.authz_mixin:_BECH32_CHARSET,_bech32_hrp_expand,_bech32_polymod,_convertbits,_npub_to_hex",
+  "gateway.config:Platform",
+  "gateway.config_loader:platform_section",
+  "gateway.platforms._shared:apply_yaml_bridge,get_scoped_secret,profile_scoped,seed_extra_from_env",
+  "gateway.platforms._shared:send_error",
+  "gateway.platforms.base:BasePlatformAdapter,CachedMedia,SendResult,cache_media_bytes_async",
+  "gateway.platforms.base:cache_media_bytes_async,validate_inbound_media_size",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:cancel_task",
+  "gateway.session_ingress_burst:when_returned_inputs_durable",
+  "tools.environments.local:hermes_subprocess_env"
+ ],
+ "platforms/buzz/send_targets.py": [
+  "gateway.platforms.send_targets:regex_stripped_parser"
+ ],
+ "platforms/dingtalk/adapter.py": [
+  "agent.i18n:t",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms._shared:apply_yaml_bridge,decode_json_list_literal,extra_or_secret,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,describe_proxy_error,env_proxy_for_redaction",
+  "gateway.platforms.event:MessageEvent",
+  "gateway.platforms.helpers:MessageDeduplicator,compile_mention_patterns",
+  "gateway.platforms.send_targets:StandaloneSendPolicy",
+  "tools.send_message_tool:_error"
+ ],
+ "platforms/dingtalk/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred"
+ ],
+ "platforms/dingtalk/inbound.py": [
+  "gateway.platforms.event:MessageType"
+ ],
+ "platforms/discord/adapter.py": [
+  "agent.async_utils:consume_detached_task_result",
+  "agent.display:ToolPreview",
+  "agent.i18n:get_language,t",
+  "agent.retry_utils:parse_retry_after_seconds",
+  "agent.secret_scope:get_secret",
+  "agent.secret_scope:is_multiplex_active",
+  "gateway.channel_directory:lookup_channel_type",
+  "gateway.config:Platform,PlatformConfig,discord_channel_id_from_link",
+  "gateway.config:load_gateway_config",
+  "gateway.pairing:PairingStore",
+  "gateway.platforms._shared:decode_json_list_literal,env_is_connected,extra_or_secret,platform_gate_env,send_error,yaml_env_setter",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SUPPORTED_DOCUMENT_TYPES,SendResult,_TEXT_INJECT_EXTENSIONS,_prefix_within_utf16_limit,cache_audio_from_bytes_async,cache_audio_from_url,cache_document_from_bytes_async,cache_image_from_bytes_async,cache_image_from_url,unauthorized_action_notice,utf16_len,validate_inbound_media_size",
+  "gateway.platforms.base:_prefix_within_utf16_limit,utf16_len",
+  "gateway.platforms.base:describe_proxy_error,proxy_kwargs_for_aiohttp,resolve_proxy_url",
+  "gateway.platforms.base:describe_proxy_error,resolve_proxy_url",
+  "gateway.platforms.base:proxy_kwargs_for_aiohttp,resolve_proxy_url",
+  "gateway.platforms.base:proxy_kwargs_for_bot,resolve_proxy_url,safe_proxy_url_for_log",
+  "gateway.platforms.base:resolve_channel_prompt",
+  "gateway.platforms.base:resolve_channel_skills",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:MessageDeduplicator,ThreadParticipationTracker,convert_table_to_bullets,is_discord_channel_obfuscated,numbered_clarify_choices",
+  "gateway.platforms.helpers:cancel_task",
+  "gateway.run:_async_profile_runtime_scope",
+  "gateway.warning_notifications:present_notification",
+  "tools.approval:observe_gateway_settle",
+  "tools.clarify_gateway:get_pending",
+  "tools.clarify_gateway:mark_awaiting_text",
+  "tools.clarify_gateway:resolve_gateway_clarify",
+  "tools.transcription_tools:transcribe_audio",
+  "tools.tts_tool:text_to_speech_tool",
+  "tools.url_safety:is_safe_url",
+  "tools.voice_mode_transcript:is_whisper_hallucination",
+  "tools:slash_confirm"
+ ],
+ "platforms/discord/adapter_authorization.py": [
+  "gateway.config:Platform,PlatformConfig,load_gateway_config",
+  "gateway.run:_profile_runtime_scope"
+ ],
+ "platforms/discord/adapter_component_auth.py": [
+  "gateway.pairing:PairingStore",
+  "gateway.platforms._shared:platform_gate_env"
+ ],
+ "platforms/discord/adapter_config_readers.py": [
+  "agent.deadline:MAX_SAFE_TIMEOUT_S",
+  "gateway.slash_access:_coerce_id_list"
+ ],
+ "platforms/discord/adapter_exec_approval_view.py": [
+  "agent.i18n:t",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "tools.approval:resolve_gateway_approval_card"
+ ],
+ "platforms/discord/adapter_media.py": [
+  "agent.i18n:t",
+  "gateway.platforms.base:SendResult",
+  "gateway.platforms.base:proxy_kwargs_for_aiohttp,resolve_proxy_url",
+  "gateway.platforms.base:transcode_to_ogg_opus"
+ ],
+ "platforms/discord/ffmpeg_utils.py": [
+  "tools.transcription_audio:_find_ffmpeg_binary"
+ ],
+ "platforms/discord/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,home_step,reply_mode_step"
+ ],
+ "platforms/discord/onboarding.py": [
+  "tools.discord_tool:DiscordAPIError",
+  "tools.discord_tool:_FLAGS_GUILD_MEMBERS,_FLAGS_MESSAGE_CONTENT,_discord_request"
+ ],
+ "platforms/discord/send_targets.py": [
+  "gateway.platforms.send_targets:StandaloneSendPolicy,regex_groups_parser"
+ ],
+ "platforms/email/adapter.py": [
+  "agent.async_utils:safe_schedule_threadsafe",
+  "agent.i18n:t",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:coerce_port,decode_json_list_literal,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_document_from_bytes,cache_image_from_bytes",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:cancel_task",
+  "gateway.platforms.send_targets:StandaloneSendPolicy,regex_stripped_parser",
+  "tools.send_message_tool:_error"
+ ],
+ "platforms/email/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,home_step"
+ ],
+ "platforms/feishu/adapter.py": [
+  "agent.async_utils:safe_schedule_threadsafe",
+  "agent.i18n:t",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:apply_yaml_bridge,extra_or_secret,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SUPPORTED_DOCUMENT_TYPES,SendResult,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,cache_image_from_url,describe_proxy_error,env_proxy_for_redaction",
+  "gateway.platforms.base:resolve_channel_prompt",
+  "gateway.platforms.base:ssrf_redirect_guard",
+  "gateway.platforms.base:transcode_to_ogg_opus",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:send_chunks",
+  "gateway.platforms.helpers:strip_markdown",
+  "gateway.platforms.shared_ingress:bind_listener",
+  "gateway.status:acquire_scoped_lock",
+  "gateway.status_scoped_locks:release_scoped_lock",
+  "tools.approval:resolve_gateway_approval_card",
+  "tools.url_safety:create_ssrf_safe_async_client,is_safe_url"
+ ],
+ "platforms/feishu/adapter_choice_cards.py": [
+  "agent.i18n:t",
+  "gateway.platforms.base:SendResult,describe_proxy_error,env_proxy_for_redaction",
+  "tools.clarify_gateway:get_pending,mark_awaiting_text",
+  "tools:clarify_gateway"
+ ],
+ "platforms/feishu/feishu_comment.py": [
+  "agent.conversation_compression_checkpoint:checkpoint_required_from_config",
+  "agent.secret_scope:current_secret_scope,is_multiplex_active",
+  "gateway.run:_load_gateway_config,_resolve_gateway_model,_resolve_runtime_agent_kwargs",
+  "tools:feishu_doc_tool,feishu_drive_tool"
+ ],
+ "platforms/feishu/feishu_meeting_invite.py": [
+  "gateway.platforms.event:MessageEvent,MessageType"
+ ],
+ "platforms/feishu/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred"
+ ],
+ "platforms/feishu/send_targets.py": [
+  "gateway.platforms.send_targets:StandaloneSendPolicy,regex_groups_parser"
+ ],
+ "platforms/google_chat/adapter.py": [
+  "agent.async_utils:safe_schedule_threadsafe",
+  "agent.i18n:t",
+  "agent.redact:redact_sensitive_text",
+  "agent.secret_scope:is_multiplex_active",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.parked_route_refusal:ParkedRouteRefused,retryable_ingress",
+  "gateway.platforms._shared:get_scoped_secret,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,cache_video_from_bytes_async,describe_proxy_error,env_proxy_for_redaction,gateway_trust_env",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:MessageDeduplicator,numbered_clarify_choices"
+ ],
+ "platforms/google_chat/setup_files.py": [
+  "agent.i18n:t"
+ ],
+ "platforms/irc/adapter.py": [
+  "agent.i18n:t",
+  "gateway.config:Platform",
+  "gateway.platform_registry:platform_registry",
+  "gateway.platforms._shared:coerce_port,get_scoped_secret,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:cancel_task"
+ ],
+ "platforms/line/adapter.py": [
+  "agent.i18n:t",
+  "gateway.config:Platform",
+  "gateway.platforms._shared:get_scoped_secret,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,cache_video_from_bytes_async,describe_proxy_error,env_proxy_for_redaction,gateway_trust_env",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,cancel_task",
+  "gateway.platforms.shared_ingress:bind_listener"
+ ],
+ "platforms/matrix/adapter.py": [
+  "agent.i18n:t",
+  "agent.secret_scope:get_secret",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platform_registry:platform_registry",
+  "gateway.platforms._shared:apply_yaml_bridge,extra_or_secret,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SendResult,describe_proxy_error,gateway_trust_env,proxy_kwargs_for_aiohttp,resolve_proxy_url,safe_proxy_url_for_log,ssrf_redirect_guard,transcode_to_ogg_opus",
+  "gateway.platforms.base:cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:ThreadParticipationTracker",
+  "gateway.service_form:is_service_form",
+  "tools.approval:resolve_gateway_approval_card",
+  "tools.url_safety:create_ssrf_safe_async_client",
+  "tools.url_safety:is_safe_url"
+ ],
+ "platforms/matrix/bang_commands.py": [
+  "agent.skill_commands:get_skill_commands"
+ ],
+ "platforms/matrix/env_config.py": [
+  "gateway.platforms._shared:get_scoped_secret",
+  "tools.approval_context:_get_approval_timeout"
+ ],
+ "platforms/matrix/gateway_env.py": [
+  "gateway.config:GatewayConfig,Platform,PlatformConfig",
+  "gateway.platform_env:EnvCred,env_extras,getenv,home_step"
+ ],
+ "platforms/matrix/recovery_key.py": [
+  "gateway.platforms._shared:get_scoped_secret"
+ ],
+ "platforms/matrix/reply_verdict.py": [
+  "gateway.platforms.event:MessageType"
+ ],
+ "platforms/matrix/session_proxy.py": [
+  "gateway.platforms.base:env_proxy_for_redaction,gateway_trust_env"
+ ],
+ "platforms/matrix/sync_token_store.py": [
+  "gateway.platforms.base:logger"
+ ],
+ "platforms/matrix/transport_observation.py": [
+  "gateway.platforms.base:logger"
+ ],
+ "platforms/mattermost/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:apply_yaml_bridge,env_is_connected,extra_or_secret,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,gateway_trust_env",
+  "gateway.platforms.base:cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async",
+  "gateway.platforms.base:describe_proxy_error,proxy_kwargs_for_aiohttp,resolve_proxy_url",
+  "gateway.platforms.base:resolve_channel_prompt",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator",
+  "gateway.platforms.helpers:cancel_task",
+  "tools.url_safety:is_safe_url"
+ ],
+ "platforms/mattermost/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,home_step"
+ ],
+ "platforms/ntfy/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:extra_or_secret,seed_extra_from_env",
+  "gateway.platforms._shared:get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,describe_proxy_error,env_proxy_for_redaction",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator",
+  "gateway.platforms.send_targets:parse_nonempty"
+ ],
+ "platforms/photon/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:coerce_port",
+  "gateway.platforms._shared:extra_or_secret,get_scoped_secret,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult",
+  "gateway.platforms.base:cache_audio_from_bytes,cache_document_from_bytes,cache_image_from_bytes",
+  "gateway.platforms.base:cache_image_from_url",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,bounded_put,cancel_task",
+  "gateway.platforms.helpers:compile_mention_patterns,strip_markdown",
+  "gateway.platforms.send_targets:regex_stripped_parser",
+  "gateway.status:_pid_exists",
+  "gateway:rich_sent_store",
+  "tools.clarify_gateway:mark_awaiting_text"
+ ],
+ "platforms/photon/auth.py": [
+  "gateway.platforms._shared:get_scoped_secret"
+ ],
+ "platforms/qqbot/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:get_scoped_secret",
+  "gateway.platforms.access_policy_mixin:OwnAccessPolicyMixin",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SendResult,cache_document_from_bytes_async,cache_image_from_bytes_async,gateway_trust_env",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,cancel_task,platform_http_client",
+  "gateway.platforms.helpers:strip_markdown",
+  "gateway.platforms.media_cache:ext_for_mime",
+  "tools.approval:resolve_gateway_approval_card",
+  "tools.transcription_common:DEFAULT_STT_TIMEOUT,_config_number",
+  "tools.url_safety:is_safe_url"
+ ],
+ "platforms/qqbot/gateway_env.py": [
+  "gateway.config:GatewayConfig,HomeChannel,Platform,PlatformConfig",
+  "gateway.platform_env:EnvCred,getenv"
+ ],
+ "platforms/qqbot/register.py": [
+  "gateway.platforms._shared:config_connected_extra",
+  "gateway.platforms._shared:env_is_connected",
+  "gateway.platforms.send_targets:StandaloneSendPolicy"
+ ],
+ "platforms/qqbot/send.py": [
+  "gateway.platforms._shared:get_scoped_secret",
+  "gateway.platforms.base:describe_proxy_error,env_proxy_for_redaction",
+  "tools.send_message_senders:_AUDIO_EXTS,_IMAGE_EXTS,_VIDEO_EXTS,_VOICE_EXTS,_error,_success"
+ ],
+ "platforms/qqbot/utils.py": [
+  "gateway.platforms.base:describe_proxy_error,env_proxy_for_redaction"
+ ],
+ "platforms/raft/adapter.py": [
+  "agent.secret_scope:get_secret",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:coerce_port,profile_scoped",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,merge_pending_message_event",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "tools.env_passthrough:register_env_passthrough",
+  "tools.environments.local:hermes_subprocess_env"
+ ],
+ "platforms/signal/adapter.py": [
+  "agent.i18n:t",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms._shared:get_scoped_secret",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,cache_image_from_url,utf16_len",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:cancel_task",
+  "gateway.platforms.helpers:redact_phone",
+  "gateway.platforms.media_cache:mime_for_ext",
+  "tools.audio_container:CONTAINER_TO_EXT,sniff_container"
+ ],
+ "platforms/signal/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,home_step"
+ ],
+ "platforms/signal/register.py": [
+  "gateway.config:PlatformConfig",
+  "gateway.platforms._shared:config_connected_extra",
+  "gateway.platforms._shared:env_is_connected",
+  "gateway.platforms.send_targets:NOT_EXPLICIT,StandaloneSendPolicy"
+ ],
+ "platforms/signal/signal_format.py": [
+  "agent.markdown_tables:is_table_divider,realign_markdown_tables"
+ ],
+ "platforms/signal/signal_rate_limit.py": [
+  "agent.i18n:t",
+  "agent.retry_utils:parse_retry_after_seconds"
+ ],
+ "platforms/signal/standalone.py": [
+  "gateway.platforms.base:describe_proxy_error,env_proxy_for_redaction",
+  "tools.send_message_senders:_error,_success"
+ ],
+ "platforms/simplex/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:decode_json_list_literal,get_scoped_secret,platform_gate_env,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,cache_image_from_url,describe_proxy_error,env_proxy_for_redaction",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:cancel_task"
+ ],
+ "platforms/slack/adapter.py": [
+  "agent.compression_marker:ELISION_MARKER_MAX_LEN,elide",
+  "agent.i18n:t",
+  "agent.retry_utils:parse_retry_after_seconds",
+  "agent.secret_scope:get_secret",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:apply_yaml_bridge,env_is_connected,extra_or_secret,get_scoped_secret,platform_gate_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SUPPORTED_DOCUMENT_TYPES,SUPPORTED_VIDEO_TYPES,SendResult,_TEXT_INJECT_EXTENSIONS,cache_document_from_bytes_async,cache_video_from_bytes_async,describe_proxy_error,gateway_trust_env,is_host_excluded_by_no_proxy,resolve_proxy_url,safe_proxy_url_for_log,ssrf_redirect_guard",
+  "gateway.platforms.base:cache_audio_from_bytes_async,cache_image_from_bytes_async",
+  "gateway.platforms.base:proxy_kwargs_for_aiohttp",
+  "gateway.platforms.base:resolve_channel_prompt",
+  "gateway.platforms.base:resolve_channel_skills",
+  "gateway.platforms.base_log_safety:safe_url_for_log",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:MessageDeduplicator,clarify_text_with_choices",
+  "gateway.session:SessionSource",
+  "gateway.session:neutralize_untrusted_inline_text",
+  "tools.approval:resolve_gateway_approval_card",
+  "tools.url_safety:create_ssrf_safe_async_client,is_safe_url",
+  "tools.url_safety:create_ssrf_safe_async_client,is_safe_url,redirect_target_from_response",
+  "tools.url_safety:redirect_target_from_response",
+  "tools:clarify_gateway",
+  "tools:slash_confirm"
+ ],
+ "platforms/slack/gateway_env.py": [
+  "gateway.config:GatewayConfig,HomeChannel,Platform,PlatformConfig",
+  "gateway.platform_env:EnvCred,getenv"
+ ],
+ "platforms/slack/send_targets.py": [
+  "gateway.platforms.send_targets:StandaloneSendPolicy"
+ ],
+ "platforms/sms/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:env_is_connected,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,gateway_trust_env",
+  "gateway.platforms.base:describe_proxy_error,proxy_kwargs_for_aiohttp,resolve_proxy_url",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:redact_phone,send_chunks,strip_markdown",
+  "gateway.platforms.send_targets:StandaloneSendPolicy",
+  "gateway.platforms.shared_ingress:bind_listener"
+ ],
+ "platforms/sms/gateway_env.py": [
+  "gateway.config:GatewayConfig,Platform,PlatformConfig",
+  "gateway.platform_env:EnvCred,getenv,home_step"
+ ],
+ "platforms/teams/adapter.py": [
+  "agent.i18n:t",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:coerce_port,extra_or_secret,get_scoped_secret,seed_extra_from_env,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SendResult,cache_image_from_url,cache_media_bytes_async,describe_proxy_error,env_proxy_for_redaction,gateway_trust_env",
+  "gateway.platforms.base:_read_httpx_body_with_limit,ssrf_redirect_guard",
+  "gateway.platforms.base_exec_approval:approval_timeout_seconds,format_approval_deadline_line",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator",
+  "gateway.platforms.shared_ingress:bind_listener",
+  "tools.approval:has_blocking_approval,resolve_gateway_approval_card",
+  "tools.url_safety:create_ssrf_safe_async_client,is_safe_url"
+ ],
+ "platforms/teams/summary_writer.py": [
+  "agent.i18n:t",
+  "gateway.config:PlatformConfig",
+  "gateway.platforms._shared:get_scoped_secret",
+  "tools.microsoft_graph_auth:MicrosoftGraphTokenProvider",
+  "tools.microsoft_graph_client:MicrosoftGraphClient"
+ ],
+ "platforms/telegram/adapter.py": [
+  "agent.deadline:run_bounded_async",
+  "agent.i18n:get_language,t",
+  "agent.redact:redact_sensitive_text",
+  "agent.ssl_verify:platform_ssl_context",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.authz_mixin:_coerce_allow_set",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:decode_json_list_literal,extra_or_secret,get_scoped_secret,platform_gate_env",
+  "gateway.platforms._shared:yaml_env_setter",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SUPPORTED_DOCUMENT_TYPES,SUPPORTED_IMAGE_DOCUMENT_TYPES,SUPPORTED_VIDEO_TYPES,SendResult,_TEXT_INJECT_EXTENSIONS,cache_audio_from_bytes_async,cache_image_from_bytes_async,cache_video_from_bytes_async,classify_send_error,describe_proxy_error,env_proxy_for_redaction,resolve_proxy_url,safe_proxy_url_for_log,unauthorized_action_notice,utf16_len",
+  "gateway.platforms.base:cache_media_bytes_async",
+  "gateway.platforms.base:resolve_channel_prompt",
+  "gateway.platforms.base:ssrf_redirect_guard",
+  "gateway.platforms.base:transcode_to_ogg_opus",
+  "gateway.platforms.event:MessageEvent,MessageType,ProcessingOutcome",
+  "gateway.platforms.helpers:TABLE_SEPARATOR_RE,compile_mention_patterns",
+  "gateway.session:SessionSource",
+  "gateway.sticker_cache:STICKER_VISION_PROMPT,build_animated_sticker_injection,build_sticker_injection,cache_sticker_description_async,get_cached_description",
+  "gateway:rich_sent_store",
+  "tools.approval:resolve_gateway_approval_card",
+  "tools.clarify_gateway:get_pending",
+  "tools.clarify_gateway:mark_awaiting_text",
+  "tools.clarify_gateway:resolve_gateway_clarify",
+  "tools.environments.local:build_subprocess_env",
+  "tools.url_safety:create_ssrf_safe_async_client",
+  "tools.url_safety:is_safe_url",
+  "tools.vision_tools:vision_analyze_tool",
+  "tools:slash_confirm"
+ ],
+ "platforms/telegram/gateway_env.py": [
+  "gateway.config:GatewayConfig,Platform,PlatformConfig",
+  "gateway.platform_env:EnvCred,csv_list,getenv,home_step,reply_mode_step"
+ ],
+ "platforms/telegram/standalone.py": [
+  "agent.redact:redact_sensitive_text",
+  "agent.secret_scope:get_secret",
+  "gateway.platforms.base:BasePlatformAdapter,utf16_len",
+  "gateway.platforms.base:describe_proxy_error,resolve_proxy_url,safe_proxy_url_for_log",
+  "gateway.platforms.base:utf16_len"
+ ],
+ "platforms/telegram/telegram_album.py": [
+  "gateway.platforms.base:SendResult"
+ ],
+ "platforms/telegram/telegram_batching.py": [
+  "gateway.platforms.event:MessageEvent"
+ ],
+ "platforms/telegram/telegram_group_observe.py": [
+  "gateway.platforms.event:MessageEvent,MessageType"
+ ],
+ "platforms/telegram/telegram_held_inbound.py": [
+  "gateway.platforms.event:MessageEvent",
+  "gateway.platforms.helpers:cancel_task"
+ ],
+ "platforms/telegram/telegram_ids.py": [
+  "gateway.platforms.send_targets:parse_nonempty,regex_groups_parser"
+ ],
+ "platforms/telegram/telegram_markdown.py": [
+  "gateway.platforms.helpers:convert_table_to_bullets"
+ ],
+ "platforms/telegram/telegram_media_flood.py": [
+  "gateway.platforms.base:SendResult"
+ ],
+ "platforms/telegram/telegram_media_group.py": [
+  "gateway.platforms.event:MessageEvent"
+ ],
+ "platforms/telegram/telegram_network.py": [
+  "agent.redact:redact_sensitive_text",
+  "agent.ssl_verify:platform_ssl_context",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms.base:resolve_proxy_url"
+ ],
+ "platforms/telegram/telegram_outbound.py": [
+  "gateway.config:PlatformConfig"
+ ],
+ "platforms/telegram/telegram_topic_transfer.py": [
+  "gateway.platforms.base:coerce_plaintext_gateway_command,resolve_channel_prompt",
+  "gateway.platforms.event:MessageEvent",
+  "gateway.session_identity:replace_source"
+ ],
+ "platforms/telegram/update_admission.py": [
+  "gateway.platforms._shared:coerce_port",
+  "gateway.platforms.helpers:bounded_put"
+ ],
+ "platforms/wecom/adapter.py": [
+  "agent.ssl_verify:certifi_bundle_path",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:get_scoped_secret,send_error",
+  "gateway.platforms.access_policy_mixin:OwnAccessPolicyMixin",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,describe_proxy_error,env_proxy_for_redaction,gateway_trust_env",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,bounded_put,send_chunks",
+  "gateway.platforms.helpers:platform_http_client",
+  "gateway.platforms.send_targets:StandaloneSendPolicy,parse_nonempty",
+  "tools.send_message_senders:_live_adapter"
+ ],
+ "platforms/wecom/callback_adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,send_chunks",
+  "gateway.platforms.shared_ingress:bind_listener,shared_ingress_profile"
+ ],
+ "platforms/wecom/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,int_or"
+ ],
+ "platforms/wecom/media.py": [
+  "agent.i18n:t",
+  "gateway.platforms.base:SendResult,cache_document_from_bytes_async,cache_image_from_bytes_async",
+  "gateway.platforms.base:ssrf_redirect_guard",
+  "tools.url_safety:create_ssrf_safe_async_client,is_safe_url"
+ ],
+ "platforms/weixin/adapter.py": [
+  "agent.i18n:t",
+  "agent.ssl_verify:certifi_bundle_path",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:env_is_connected,extra_or_secret,get_scoped_secret",
+  "gateway.platforms._shared:send_error",
+  "gateway.platforms.access_policy_mixin:OwnAccessPolicyMixin",
+  "gateway.platforms.base:BasePlatformAdapter,SendResult,_IMAGE_EXTS,_VIDEO_EXTS,cache_audio_from_bytes_async,cache_document_from_bytes_async,cache_image_from_bytes_async,describe_proxy_error,env_proxy_for_redaction,gateway_trust_env",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:MessageDeduplicator,cancel_task,greedy_pack_blocks",
+  "gateway.platforms.send_targets:StandaloneSendPolicy,regex_groups_parser",
+  "tools.url_safety:is_safe_url"
+ ],
+ "platforms/weixin/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,strip_slash"
+ ],
+ "platforms/whatsapp/adapter.py": [
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._shared:apply_yaml_bridge,extra_or_secret,get_scoped_secret,send_error",
+  "gateway.platforms.base:BasePlatformAdapter,SUPPORTED_DOCUMENT_TYPES,SendResult,cache_audio_from_url,cache_image_from_url",
+  "gateway.platforms.base:get_audio_cache_dir,get_document_cache_dir,get_image_cache_dir,get_video_cache_dir",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:cancel_task",
+  "gateway.platforms.send_targets:StandaloneSendPolicy,regex_stripped_parser",
+  "gateway.platforms.whatsapp_common:WhatsAppBehaviorMixin",
+  "gateway.platforms.whatsapp_common:resolve_whatsapp_bridge_dir",
+  "gateway.status:_pid_exists",
+  "gateway.status:get_process_start_time",
+  "gateway.whatsapp_identity:normalize_whatsapp_mention_jid,to_whatsapp_jid",
+  "gateway:rich_sent_store",
+  "gateway:status"
+ ],
+ "platforms/whatsapp/gateway_env.py": [
+  "gateway.config:GatewayConfig,Platform",
+  "gateway.platform_env:enable_from_env,getenv,home_step"
+ ],
+ "platforms/whatsapp_cloud/adapter.py": [
+  "agent.i18n:t",
+  "gateway.approval_actor:approval_refusal,refusal_text",
+  "gateway.config:Platform,PlatformConfig",
+  "gateway.platforms._http_client_limits:platform_httpx_limits",
+  "gateway.platforms._shared:config_connected_extra",
+  "gateway.platforms.access_policy_mixin:OPTIN_TRUTHY",
+  "gateway.platforms.base:BasePlatformAdapter,ExecApprovalPrompt,SendResult,transcode_to_ogg_opus",
+  "gateway.platforms.base_exec_approval:ea_header_text",
+  "gateway.platforms.event:MessageEvent,MessageType",
+  "gateway.platforms.helpers:bounded_put",
+  "gateway.platforms.media_cache:ext_for_mime",
+  "gateway.platforms.shared_ingress:bind_listener",
+  "gateway.platforms.whatsapp_common:WhatsAppBehaviorMixin,_get_wsecret",
+  "gateway:rich_sent_store"
+ ],
+ "platforms/whatsapp_cloud/gateway_env.py": [
+  "gateway.config:Platform",
+  "gateway.platform_env:EnvCred,INT,home_step"
+ ],
+ "supervisor/__init__.py": [
+  "tools.delegate_tool_registry:_active_subagents,_active_subagents_lock",
+  "tools.delegate_tool_registry:interrupt_subagent",
+  "tools.delegate_tool_registry:steer_subagent"
+ ],
+ "teams_pipeline/cli.py": [
+  "gateway.config:Platform,load_gateway_config",
+  "tools.microsoft_graph_auth:MicrosoftGraphConfigError,MicrosoftGraphTokenProvider"
+ ],
+ "teams_pipeline/meetings.py": [
+  "tools.microsoft_graph_client:MicrosoftGraphAPIError,MicrosoftGraphClient"
+ ],
+ "teams_pipeline/pipeline.py": [
+  "agent.auxiliary_client:async_call_llm,extract_content_or_reasoning",
+  "agent.secret_scope:get_secret",
+  "tools.transcription_tools:transcribe_audio"
+ ],
+ "teams_pipeline/runtime.py": [
+  "gateway.config:Platform"
+ ],
+ "teams_pipeline/subscriptions.py": [
+  "tools.microsoft_graph_auth:MicrosoftGraphTokenProvider",
+  "tools.microsoft_graph_client:MicrosoftGraphClient"
+ ],
+ "tmux-session/__init__.py": [
+  "tools:TOOLS"
+ ],
+ "video_gen/deepinfra/__init__.py": [
+  "agent.video_gen_provider:OpenAICompatibleVideoGenProvider"
+ ],
+ "video_gen/fal/__init__.py": [
+  "agent.video_gen_provider:VideoGenProvider,error_response,success_response",
+  "tools.fal_common:_ManagedFalSyncClient",
+  "tools.fal_common:_extract_http_status,_managed_fal_billing_error,submit_managed_fal_with_rate_limit_retry",
+  "tools.fal_common:import_fal_client",
+  "tools.fal_common:wait_fal_queue_result",
+  "tools.managed_tool_gateway:resolve_managed_tool_gateway",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,fal_key_is_configured,read_selection,selection_error",
+  "tools.tool_backend_helpers:fal_key_is_configured"
+ ],
+ "video_gen/openrouter/__init__.py": [
+  "agent.video_gen_provider:VideoGenProvider,error_response,save_url_video,success_response"
+ ],
+ "video_gen/xai/__init__.py": [
+  "agent.file_safety:raise_if_read_blocked",
+  "agent.video_gen_provider:VideoGenProvider,error_response,success_response",
+  "tools.xai_http:build_xai_storage_options,maybe_mark_xai_storage_notice_seen,read_xai_imagine_storage_config",
+  "tools:xai_http"
+ ],
+ "web/_common.py": [
+  "agent.web_search_provider:WebSearchProvider",
+  "agent.web_search_provider:get_provider_env",
+  "tools.interrupt:is_interrupted",
+  "tools.web_tools"
+ ],
+ "web/ddgs/provider.py": [
+  "tools.environments.local:_sanitize_subprocess_env",
+  "tools.interrupt:is_interrupted"
+ ],
+ "web/firecrawl/provider.py": [
+  "tools.interrupt:is_interrupted",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,read_web_capability_selection",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,read_web_capability_selection,selection_error",
+  "tools.url_safety:is_safe_url",
+  "tools.web_tools",
+  "tools.website_policy:check_website_access",
+  "tools:managed_tool_gateway",
+  "tools:tool_backend_helpers"
+ ],
+ "web/keenable/provider.py": [
+  "agent.ssl_verify:requests_verify"
+ ],
+ "web/keyless_mcp.py": [
+  "agent.web_search_registry:_keyless_tier_enabled",
+  "tools.web_tools"
+ ],
+ "web/perplexity/provider.py": [
+  "agent.web_search_provider:WebSearchProvider",
+  "agent.web_search_provider:get_provider_env",
+  "tools.interrupt:is_interrupted",
+  "tools.managed_tool_gateway:peek_nous_access_token",
+  "tools.managed_tool_gateway:resolve_free_search_gateway",
+  "tools.tool_backend_helpers:NOUS_MANAGED_PROVIDER,selection_error",
+  "tools.web_tools:_managed_web_search",
+  "tools:managed_tool_gateway"
+ ],
+ "web/xai/provider.py": [
+  "tools.interrupt:is_interrupted",
+  "tools.xai_http:has_xai_credentials,hermes_xai_user_agent,resolve_xai_http_credentials"
+ ]
+}
