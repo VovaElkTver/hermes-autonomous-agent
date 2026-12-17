@@ -94,7 +94,9 @@ def evaluate_acceptance(
     gain = current_score - prev_best
     hol_reg_count = len(holdout_regressions)
     
-    accepted = gain >= min_gain and hol_reg_count <= max_hol_regression
+    # Strict > at positive threshold reproduces legacy `score > prev_best` semantics
+    # at MIN_GAIN=0.0 (zero-gain ties stay rejected); MIN_GAIN>0 means strictly-better-by-that-margin.
+    accepted = (gain > min_gain if min_gain > 0 else current_score > prev_best) and hol_reg_count <= max_hol_regression
     
     result = {
         "accepted": accepted,
