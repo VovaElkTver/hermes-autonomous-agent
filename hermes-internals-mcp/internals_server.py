@@ -206,6 +206,33 @@ async def plan_create(title: str, body: str, chat_id: str) -> str:
                           ensure_ascii=False)
 
 
+_RUN_AGENT_DOC = (
+    "Последняя фаза каталога: предложение agent-run в контроллер "
+    "(ctl_enqueue) — падает как DRAFT до человеческого согласия; рантайм "
+    "не само-запускается. Рабочим (HERMES_INT_ROLE=worker) тулз не выдаётся — "
+    "структурный depth-обрыв рекурсии. Ответ — echo строки контракта.")
+
+
+@mcp.tool(description=_RUN_AGENT_DOC)
+async def run_agent(goal: str, workdir: str, validation_cmd: str, owner: str = "agent") -> str:
+    """Propose an agent-run into the controller (draft, human-agreed)."""
+    import os
+    if os.getenv("HERMES_INT_ROLE") == "worker":
+        return json.dumps({"status": "error", "tool": "run_agent",
+                           "message": "depth cutoff: workers do not get run_agent",
+                           "error_type": "DepthCutoff"}, ensure_ascii=False)
+    import internals_core
+    try:
+        row = internals_core.run_agent(goal, workdir, validation_cmd, owner)
+        return json.dumps({"status": "ok", "row": row}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("run_agent failed")
+        return json.dumps({"status": "error", "tool": "run_agent",
+                           "contract": _RES_CONTRACTS["internals://queue-contract"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
+
+
 def _register_resource(uri: str, text: str) -> None:
     @mcp.resource(uri, name=uri.split("//")[-1], description=text[:120],
                   mime_type="text/markdown")

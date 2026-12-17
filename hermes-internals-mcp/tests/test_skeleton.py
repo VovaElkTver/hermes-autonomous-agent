@@ -18,7 +18,7 @@ def test_skeleton_catalog_shape():
     tools = asyncio.run(srv.mcp.list_tools())
     names = {t.name for t in tools}
     assert names == {"queue_list", "queue_emit", "schedule_intent", "memory_recall",
-                     "memory_store_intent", "plan_create"}
+                     "memory_store_intent", "plan_create", "run_agent"}
     resources = asyncio.run(srv.mcp.list_resources())
     uris = {str(r.uri) for r in resources}
     assert uris == {"internals://queue-contract", "internals://schedule-contract",
@@ -61,6 +61,26 @@ def test_plan_create_delegates_to_tasks_kernel(monkeypatch):
     assert out["status"] == "ok" and out["ids"] == ["tid-1"]
     assert captured["chat_id"] == "chat-x"
     assert captured["items"] == [{"title": "t", "body": "b"}]
+
+
+def test_run_agent_delegates_and_worker_cutoff(monkeypatch):
+    import json
+    captured = {}
+
+    def fake_enqueue(args, **_):
+        captured.update(args)
+        return json.dumps({"ok": True, "task_id": "ct-1", "state": "draft"})
+
+    import internals_core
+    import plugins.controller.agent_tools as at
+    monkeypatch.setattr(at, "ctl_enqueue", fake_enqueue)
+    monkeypatch.delenv("HERMES_INT_ROLE", raising=False)
+    out = json.loads(asyncio.run(srv.run_agent("g", "/tmp", "true")))
+    assert out["status"] == "ok" and out["row"]["state"] == "draft"
+    assert captured["goal"] == "g" and captured["validation_cmd"] == "true"
+    monkeypatch.setenv("HERMES_INT_ROLE", "worker")
+    out2 = json.loads(asyncio.run(srv.run_agent("g", "/tmp", "true")))
+    assert out2["status"] == "error" and out2["error_type"] == "DepthCutoff"
 
 
 def test_queue_list_live_readonly():

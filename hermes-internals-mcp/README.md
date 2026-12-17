@@ -14,7 +14,7 @@ Wired: `queue_list` (ro SELECT tk_task), `queue_emit` (tasks_kernel.emit), `memo
 2. **Адаптер `hermes-internals-mcp`** — тонкий серверный слой: каталог намерений-тулзов, ресурсы-контракты, instructions-рамка. Вся валидация и жёсткие гарантии (права, лимиты, записи) — в коде сервера; модель их не обходит и не обеспечивает. Никогда не падает: каждый тулз возвращает JSON `{status: ok|error|not_wired}` + контракт; exception из internals не покидает тулз.
 3. **Внутренние API форка** (tasks_kernel, controller followups, L1-провайдер памяти) — источники истины. Адаптер делегирует каноническим поверхностям (`tasks_kernel.emit/create_batch`, `_ctl_followup`, `handle_tool_call`) и ничего не дублирует: ни очередей, ни памяти, ни планировщика.
 
-Каталог (6 тулзов): `queue_list` (read-only SELECT tk_task), `queue_emit` (tasks_kernel.emit), `schedule_intent` (_ctl_followup op=add reminder, max_repeats=1), `memory_recall` / `memory_store_intent` (L1-провайдер), `plan_create` (tasks_kernel.create_batch). `run_agent` не выставлен — последняя фаза плана (док-07).
+Каталог (7 тулзов): `queue_list` (read-only SELECT tk_task), `queue_emit` (tasks_kernel.emit), `schedule_intent` (_ctl_followup op=add reminder, max_repeats=1), `memory_recall` / `memory_store_intent` (L1-провайдер), `plan_create` (tasks_kernel.create_batch), `run_agent` (ctl_enqueue → DRAFT до человеческого согласия; workers получают DepthCutoff — структурный depth-обрыв рекурсии).
 
 Гигиена записи: живые записи в тестах запрещены — shape/shape-делегации через monkeypatch, live только read-only; probe-строки followups гасятся `followups.cancel` до «open=0». Прод-деlegации идут только через owner-APIs поверхных, не через ручные SQL.
 

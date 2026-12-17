@@ -113,6 +113,20 @@ def store_intent(text: str, kind: str = "fact") -> str:
     return str(parsed.get("id") or "")
 
 
+def run_agent(goal: str, workdir: str, validation_cmd: str, owner: str = "agent") -> dict[str, Any]:
+    """Delegate an agent-run proposal to the controller's canonical enqueue
+    surface (``ctl_enqueue``): lands as DRAFT awaiting human agreement —
+    server-side guarantee that an agent enqueue is a proposal, never a
+    self-start (Вл-доктрина: жёсткие гарантии в код сервера).
+    """
+    import importlib
+    at = importlib.import_module("plugins.controller.agent_tools")
+    raw = at.ctl_enqueue({"goal": goal, "workdir": workdir,
+                          "validation_cmd": validation_cmd, "owner": owner})
+    parsed = json.loads(raw)
+    return parsed if isinstance(parsed, dict) else {"raw": parsed}
+
+
 def plan_create(title: str, body: str, chat_id: str) -> list[str]:
     """Plan intent: append ordered tasks to the agent queue (tasks_kernel)."""
     try:
