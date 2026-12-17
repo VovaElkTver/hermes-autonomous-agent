@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import struct
 import threading
@@ -178,6 +179,9 @@ class SqliteMemoryProvider(MemoryProvider):
              "type": "integer", "required": False, "default": 5},
             {"key": "min_score", "description": "Max cosine distance to accept a recall (0..2)",
              "type": "number", "required": False, "default": 0.35},
+            {"key": "min_score_ru", "description": "Cosine-distance ceiling for Cyrillic "
+             "queries (embedding model separates ru clusters worse; measured gap 0.39..0.56)",
+             "type": "number", "required": False, "default": 0.45},
             {"key": "migrate_from", "description": "Optional legacy graph.sqlite to import once",
              "required": False, "default": ""},
             {"key": "checkpoint_keep", "description": "Pre-compress checkpoints retained (API v2)",
@@ -407,6 +411,18 @@ class SqliteMemoryProvider(MemoryProvider):
             self._conn.commit()
         return fid
 
+    def _max_score(self, query: str) -> float:
+        """Cosine-distance ceiling for the vector path.
+
+        Cyrillic queries get their own (looser) ceiling: the embedding model
+        separates ru clusters worse than latin ones (measured on prod facts:
+        relevant ru cluster 0.34..0.39 vs unrelated >=0.56), so the latin
+        ceiling cuts through the relevant cluster. Override via min_score_ru.
+        """
+        if re.search(r"[Ѐ-ӿ]", query):
+            return float(self._cfg("min_score_ru", 0.45))
+        return float(self._cfg("min_score", 0.35))
+
     def _search(self, query: str, limit: int, scope: Optional[str] = None) -> list[dict]:
         limit = max(1, min(int(limit or 5), 20))
         try:
@@ -420,7 +436,7 @@ class SqliteMemoryProvider(MemoryProvider):
                 "SELECT id,text,kind,embedding FROM facts WHERE invalid_at IS NULL"
                 " AND (? IS NULL OR source_profile=?)", (scope, scope)).fetchall()
         scored = []
-        maxd = float(self._cfg("min_score", 0.35))
+        maxd = self._max_score(query)
         for rid, rtext, rkind, blob in rows:
             if not blob:
                 continue
