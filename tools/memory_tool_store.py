@@ -792,8 +792,12 @@ class MemoryStore:
             if grows and new_total > limit:
                 single_add = len(ops) == 1 and ops[0].get("action") == "add"
                 if single_add and self.auto_retention:
-                    working, _ev = self._retain_to_fit(list(working),
+                    # Retain operates on the PRE-add entries (content is the
+                    # arriving op, not part of the store yet); the final state
+                    # is retained-entries plus the arriving content.
+                    working, _ev = self._retain_to_fit(list(entries),
                                                        (ops[0].get("content") or "").strip(), limit)
+                    working = working + [ops[0].get("content") or ""]
                     new_total = len(ENTRY_DELIMITER.join(working))
                 if new_total > limit:
                     if single_add:  # the advertised single add
