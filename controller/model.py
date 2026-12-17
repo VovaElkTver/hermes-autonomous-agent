@@ -161,6 +161,36 @@ def current_contract(conn, task_id: str) -> dict:
     return json.loads(row["fields"]) if row else {}
 
 
+_CONTRACT_ANCHOR_MAX_CHARS = 1200
+
+
+def render_contract_anchor(conn, task_id: str) -> str:
+    """Standing acceptance block for compaction summaries (mechanism concept from
+    the donor's renderTaskAnchor): acceptance criteria + machine validation_cmd +
+    restrictions, so a post-compaction worker keeps the criteria without a DB
+    re-read. '' when the task has no contract (or nothing worth anchoring)."""
+    c = current_contract(conn, task_id)
+    if not c:
+        return ""
+    lines: list[str] = []
+    acc = c.get("acceptance")
+    acc = [str(a) for a in acc if isinstance(a, str)] if isinstance(acc, list) else []
+    if acc:
+        lines.append("Acceptance criteria:")
+        lines.extend(f"- {a}" for a in acc)
+    vcmd = str(c.get("validation_cmd") or "")
+    if vcmd:
+        lines.append(f"Validation command (machine predicate): {vcmd}")
+    rest = c.get("restrictions")
+    rest = [str(r) for r in rest if isinstance(r, str)] if isinstance(rest, list) else []
+    if rest:
+        lines.append("Restrictions:")
+        lines.extend(f"- {r}" for r in rest)
+    if not lines:
+        return ""
+    return "\n".join(lines)[:_CONTRACT_ANCHOR_MAX_CHARS]
+
+
 def material_agreed(conn, task_id: str) -> bool:
     row = conn.execute(
         "SELECT agreed_at FROM ctl_contract_revision WHERE task_id=? ORDER BY version DESC LIMIT 1",

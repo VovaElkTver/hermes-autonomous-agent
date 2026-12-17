@@ -58,6 +58,29 @@ from agent.redact import redact_sensitive_text
 from agent.turn_context import drop_stale_api_content
 from tools.todo_tool import TODO_INJECTION_HEADER
 
+
+def _contract_anchor_section() -> str:
+    """Standing controller-contract block appended to a compaction summary.
+
+    Mechanism concept from the donor's renderTaskAnchor: after compaction the
+    acceptance criteria must survive. Seam: HERMES_TASK_ID (what controller
+    workers stamp into their env). Returns '' when there is no task id, no
+    contract, or no controller DB — compaction must never fail on the anchor."""
+    import os
+    task_id = os.environ.get("HERMES_TASK_ID", "")
+    if not task_id:
+        return ""
+    try:
+        from controller import model
+        conn = model.connect()
+        try:
+            block = model.render_contract_anchor(conn, task_id)
+        finally:
+            conn.close()
+        return ("\n\n## Task contract (standing acceptance anchor)\n" + block) if block else ""
+    except Exception:
+        return ""
+
 logger = logging.getLogger(__name__)
 
 
@@ -3583,7 +3606,8 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
         summary = elide(summary, _FALLBACK_SUMMARY_MAX_CHARS)
         # Re-inject AFTER the size cap: markers live at the end, where truncation cuts.
         summary = _reinject_pruned_skill_markers(summary, _pruned_names)
-        return self._augment_summary_lean(summary, turns_to_summarize)
+        result = self._augment_summary_lean(summary, turns_to_summarize)
+        return result + _contract_anchor_section()
 
     def _demote_stale_tail_tools(self, messages: list[dict[str, Any]], tail_start: int) -> list[dict[str, Any]]:
         """Lean mode: demote stale tail tool results to recovery stubs (``demote_stale_tail_tools``)."""
@@ -3948,7 +3972,7 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
 
             _raise_if_stale_attempt(self)
             self._record_summary_success(summary)
-            return self._with_summary_prefix(summary)
+            return self._with_summary_prefix(summary) + _contract_anchor_section()
         except Exception as e:  # health: allow BLE001 -- unchanged summary boundary: every failure goes to _on_summary_failure
             return self._on_summary_failure(e, turns_to_summarize, focus_topic, memory_context)
 
