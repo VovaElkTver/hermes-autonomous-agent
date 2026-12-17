@@ -54,7 +54,7 @@ def test_plan_create_delegates_to_tasks_kernel(monkeypatch):
         captured["items"] = items
         return ["tid-1"]
 
-    import internals_core  # noqa: F401 — puts fork root on sys.path
+    import internals_core
     import tasks_kernel
     monkeypatch.setattr(tasks_kernel, "create_batch", fake_batch)
     out = json.loads(asyncio.run(srv.plan_create("t", "b", "chat-x")))
