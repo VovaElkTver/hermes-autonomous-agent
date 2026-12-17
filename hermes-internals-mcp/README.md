@@ -34,3 +34,21 @@ HERMES_INT_TRANSPORT=streamable-http HERMES_INT_PORT=8099 python internals_serve
 ```
 
 Зависимость: `mcp` (как у reltime-mcp, 1.29.x). Образец — `reltime-mcp/reltime_server.py`.
+
+## Dev-документ: полные схемы строк (не для модели)
+
+Поля, которые модель НЕ заполняет и не видит в контрактах (оценка Вл
+17.12, п.4 — вынесено из model-facing контрактов):
+
+- `tk_task`: task_id, chat_id, seq, state, wait_event, note, created_at,
+  updated_at (модель трогает только title/body/chat_id через plan_create
+  и читает state/wait_event через queue_list).
+- `ctl_followup`: followup_id, kind, scope_task, scope_project, due_at,
+  period_s, state, last_fired_at, retries, repeat_beats, max_repeats,
+  created_by, created_at, provenance_json, recipient, dispatch_ref, rrule,
+  steps_json (модель даёт when_iso/text/goal; остальное дописывает сервер).
+- `memory.sqlite facts`: entities, embedding, valid_at, source_profile
+  (модель даёт text/kind; invalidate ставит invalid_at).
+
+Версия контракта: `tool_contract_version` = 2026-12-17.1 — в ресурсах и в
+поле `v` каждого ответа тулза; рассинхрон виден из лога.

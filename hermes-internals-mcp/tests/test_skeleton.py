@@ -98,9 +98,10 @@ def test_line_contracts_field_level():
     q = srv._RES_CONTRACTS["internals://queue-contract"]
     s = srv._RES_CONTRACTS["internals://schedule-contract"]
     m = srv._RES_CONTRACTS["internals://memory-intents"]
-    for field in ("task_id", "wait_event", "state", "ready", "done"):
+    for field in ("title", "body", "chat_id", "event_id", "wait_human",
+                  "ready", "done"):
         assert field in q, field
-    for field in ("followup_id", "due_at", "max_repeats", "recipient"):
+    for field in ("when_iso", "goal", "due_at", "max_repeats", "recipient"):
         assert field in s, field
     for field in ("invalid_at", "min_score_ru", "embedding"):
         assert field in m, field
