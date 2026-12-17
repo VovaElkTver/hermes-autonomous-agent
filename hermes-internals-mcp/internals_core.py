@@ -11,6 +11,8 @@ uses, with its busy-timeout), memory_recall delegates to the L1 provider.
 """
 from __future__ import annotations
 
+import importlib
+import json
 import os
 import sqlite3
 import sys
@@ -109,6 +111,25 @@ def store_intent(text: str, kind: str = "fact") -> str:
     if parsed.get("error"):
         raise InternalsUnavailable(parsed["error"])
     return str(parsed.get("id") or "")
+
+
+def schedule_intent(when_iso: str, wake: str, goal: str) -> dict[str, Any]:
+    """Future-intent acceptance: delegates to the controller's canonical wake
+    surface (``_ctl_followup`` add) so ALL validation lives in server code —
+    the model only states the intent (Вл-доктрина: процедуры в код сервера).
+    """
+    import importlib
+    from datetime import datetime
+    at = importlib.import_module("plugins.controller.agent_tools")
+    epoch = datetime.fromisoformat(when_iso).timestamp()
+    raw = at._ctl_followup({
+        "op": "add", "kind": "reminder", "text": goal, "due_at": epoch,
+        "max_repeats": 1, "scope_task": "session:hermes-internals-mcp",
+        "provenance": {"wake": wake, "via": "hermes-internals-mcp"},
+    })
+    parsed = json.loads(raw)
+    row = parsed.get("row") if isinstance(parsed, dict) else None
+    return row if isinstance(row, dict) else parsed
 
 
 def invalidate_fact(fact_id: str) -> bool:

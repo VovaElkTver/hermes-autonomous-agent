@@ -26,11 +26,23 @@ def test_skeleton_catalog_shape():
     assert srv.INSTRUCTIONS
 
 
-def test_schedule_intent_still_stub_with_contract():
+def test_schedule_intent_delegates_to_controller_surface(monkeypatch):
+    import importlib
     import json
-    out = json.loads(asyncio.run(srv.schedule_intent("2026-12-17T09:00", "wake", "goal")))
-    assert out["status"] == "not_wired" and out["tool"] == "schedule_intent"
-    assert out["contract"]
+    import internals_core
+    at = importlib.import_module("plugins.controller.agent_tools")
+    captured = {}
+
+    def fake_ctl(args, **kw):
+        captured.update(args)
+        return json.dumps({"ok": True, "row": {"id": "fu-1"}})
+
+    monkeypatch.setattr(at, "_ctl_followup", fake_ctl)
+    out = json.loads(asyncio.run(srv.schedule_intent("2026-12-17T09:00", "wake-x", "goal-y")))
+    assert out["status"] == "ok" and out["row"]["id"] == "fu-1"
+    assert captured["op"] == "add" and captured["kind"] == "reminder"
+    assert captured["text"] == "goal-y" and captured["max_repeats"] == 1
+    assert captured["provenance"]["wake"] == "wake-x"
 
 
 def test_queue_list_live_readonly():

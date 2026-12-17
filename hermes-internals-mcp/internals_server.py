@@ -143,7 +143,16 @@ async def queue_emit(event_id: str) -> str:
 @mcp.tool(description=_SCHEDULE_INTENT_DOC)
 async def schedule_intent(when_iso: str, wake: str, goal: str) -> str:
     """Accept a future-intent into the scheduler."""
-    return _not_wired("schedule_intent", _RES_CONTRACTS["internals://schedule-contract"])
+    import internals_core
+    try:
+        row = internals_core.schedule_intent(when_iso, wake, goal)
+        return json.dumps({"status": "ok", "row": row}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("schedule_intent failed")
+        return json.dumps({"status": "error", "tool": "schedule_intent",
+                           "contract": _RES_CONTRACTS["internals://schedule-contract"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
 
 
 @mcp.tool(description=_MEMORY_RECALL_DOC)
