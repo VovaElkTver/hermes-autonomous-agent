@@ -185,6 +185,27 @@ async def memory_store_intent(text: str, kind: str = "fact") -> str:
                           ensure_ascii=False)
 
 
+_PLAN_CREATE_DOC = (
+    "План-намерение: (title, body, chat_id) → добавляет упорядоченную задачу "
+    "в очередь агента (tasks_kernel.create_batch). Ответ {ids}. Тело очереди "
+    "модели не раскрывается.")
+
+
+@mcp.tool(description=_PLAN_CREATE_DOC)
+async def plan_create(title: str, body: str, chat_id: str) -> str:
+    """Create a queue task from a plan intent."""
+    import internals_core
+    try:
+        ids = internals_core.plan_create(title, body, chat_id)
+        return json.dumps({"status": "ok", "ids": ids}, ensure_ascii=False)
+    except Exception as e:
+        logger.exception("plan_create failed")
+        return json.dumps({"status": "error", "tool": "plan_create",
+                           "contract": _RES_CONTRACTS["internals://queue-contract"],
+                           "message": str(e), "error_type": type(e).__name__},
+                          ensure_ascii=False)
+
+
 def _register_resource(uri: str, text: str) -> None:
     @mcp.resource(uri, name=uri.split("//")[-1], description=text[:120],
                   mime_type="text/markdown")

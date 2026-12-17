@@ -18,7 +18,7 @@ def test_skeleton_catalog_shape():
     tools = asyncio.run(srv.mcp.list_tools())
     names = {t.name for t in tools}
     assert names == {"queue_list", "queue_emit", "schedule_intent", "memory_recall",
-                     "memory_store_intent"}
+                     "memory_store_intent", "plan_create"}
     resources = asyncio.run(srv.mcp.list_resources())
     uris = {str(r.uri) for r in resources}
     assert uris == {"internals://queue-contract", "internals://schedule-contract",
@@ -43,6 +43,24 @@ def test_schedule_intent_delegates_to_controller_surface(monkeypatch):
     assert captured["op"] == "add" and captured["kind"] == "reminder"
     assert captured["text"] == "goal-y" and captured["max_repeats"] == 1
     assert captured["provenance"]["wake"] == "wake-x"
+
+
+def test_plan_create_delegates_to_tasks_kernel(monkeypatch):
+    import json
+    captured = {}
+
+    def fake_batch(chat_id, items, deliver_target="", db_path=None):
+        captured["chat_id"] = chat_id
+        captured["items"] = items
+        return ["tid-1"]
+
+    import internals_core  # noqa: F401 — puts fork root on sys.path
+    import tasks_kernel
+    monkeypatch.setattr(tasks_kernel, "create_batch", fake_batch)
+    out = json.loads(asyncio.run(srv.plan_create("t", "b", "chat-x")))
+    assert out["status"] == "ok" and out["ids"] == ["tid-1"]
+    assert captured["chat_id"] == "chat-x"
+    assert captured["items"] == [{"title": "t", "body": "b"}]
 
 
 def test_queue_list_live_readonly():

@@ -113,6 +113,15 @@ def store_intent(text: str, kind: str = "fact") -> str:
     return str(parsed.get("id") or "")
 
 
+def plan_create(title: str, body: str, chat_id: str) -> list[str]:
+    """Plan intent: append ordered tasks to the agent queue (tasks_kernel)."""
+    try:
+        import tasks_kernel
+    except Exception as e:  # pragma: no cover - env dependent
+        raise InternalsUnavailable(f"tasks_kernel import failed: {e}") from e
+    return tasks_kernel.create_batch(chat_id, [{"title": title, "body": body}])
+
+
 def schedule_intent(when_iso: str, wake: str, goal: str) -> dict[str, Any]:
     """Future-intent acceptance: delegates to the controller's canonical wake
     surface (``_ctl_followup`` add) so ALL validation lives in server code —
