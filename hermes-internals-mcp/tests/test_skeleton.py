@@ -92,3 +92,18 @@ def test_queue_list_live_readonly():
         assert all(set(t) == {"title", "state", "updated_at"} for t in out["tasks"])
     else:
         assert out["contract"]
+
+def test_line_contracts_field_level():
+    """Ресурсы-контракты несут поля строк, а не абстракции (Вл 17.12)."""
+    q = srv._RES_CONTRACTS["internals://queue-contract"]
+    s = srv._RES_CONTRACTS["internals://schedule-contract"]
+    m = srv._RES_CONTRACTS["internals://memory-intents"]
+    for field in ("task_id", "wait_event", "state", "ready", "done"):
+        assert field in q, field
+    for field in ("followup_id", "due_at", "max_repeats", "recipient"):
+        assert field in s, field
+    for field in ("invalid_at", "min_score_ru", "embedding"):
+        assert field in m, field
+    assert "wait_human" in srv._QUEUE_EMIT_DOC
+    assert "ctl_followup" in srv._SCHEDULE_INTENT_DOC
+    assert "tk_task" in srv._PLAN_CREATE_DOC

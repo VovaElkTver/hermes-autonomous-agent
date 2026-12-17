@@ -48,23 +48,37 @@ INSTRUCTIONS = (
     "проверяет код сервера, а не модель. Тикеры/pump/lease/prompt-сборка/"
     "echo-guard и главный loop НЕ выставлены — это рантайм. Память отдаётся "
     "намерениями (recall/storeintent), не слоями. Все 7 тулзов wired; "
-    "not_wired-контракт — форма для неподключённых поверхностей (их сейчас нет)."
+    "not_wired-контракт — форма для неподключённых поверхностей (их сейчас нет). "
+    "Мысли архитектурой, не терминалом: строки (tk_task, ctl_followup, facts), "
+    "их состояния, события, wake, lease, пороги. Модель заполняет строки "
+    "тулзами; переходы состояний, claim, таймеры и доставка — рантайм, не "
+    "тулзы и не модель."
 )
 
 _RES_CONTRACTS = {
     "internals://queue-contract": (
-        "Очередь задач агента (tasks_kernel tk_task): состояния ready→running→"
-        "wait_human/wait_event→done; wake событийный (on_owner_message/emit); "
-        "delivery детерминированный (hermes send, без LLM). Контракт операций: "
-        "title/body → enqueue; event_id → wake подписчиков; аудит в state.db."),
+        "Строка очереди (tk_task, state.db): {task_id, chat_id, seq, title, body, "
+        "state, wait_event, note, created_at, updated_at}. Машинa состояний cyclic: "
+        "ready→running→{wait_human, wait_event}→done. Событийный wake: "
+        "queue_emit(event_id) будит строки state=wait_human с wait_event=event_id "
+        "→ state=ready + детерминированная доставка (hermes send, без LLM). "
+        "Модель пишет строки plan_create (state=ready) и события queue_emit; "
+        "переходы/claim/pump — рантайм. Аудит — state.db."),
     "internals://schedule-contract": (
-        "Планировщик (hermes_events: followups+rrule) и controller (ctl_*): "
-        "намерение = {when, wake, goal}; таймеры/будильники исполняет рантайм, "
-        "сервер лишь приёмлет намерение и возвращает id/contract."),
+        "Wake-строка (ctl_followup, state.db): {followup_id, kind, scope_task, "
+        "scope_project, text, due_at, period_s, state, last_fired_at, retries, "
+        "repeat_beats, max_repeats, created_by, created_at, provenance_json, "
+        "recipient, dispatch_ref, rrule, steps_json}. Модель заполняет намерение "
+        "{when_iso→due_at, text, goal}; сервер дописывает kind=reminder, "
+        "max_repeats=1, recipient=agent. Тикер гейтвея будит по due_at/period_s; "
+        "доставка через существующие listeners (Matrix/webhook). Переходы state "
+        "и повторы — рантайм, не модель."),
     "internals://memory-intents": (
-        "Намерения памяти (не слои!): recall(query, top_k) — RRF поверх живых "
-        "источников; storeintent(text, topic) — запись через gates/retention "
-        "сервера. Слои памяти модели не видны."),
+        "Факт-строка L1 (memory.sqlite): {id, text, kind, entities, embedding, "
+        "valid_at, invalid_at, source_profile}. Recall = вектор (порог min_score "
+        "латиница / min_score_ru кириллица) + FTS(ascii) + LIKE-фолбэк; "
+        "store_intent пишет строку через gates провайдера; invalidate ставит "
+        "invalid_at (bi-temporal, удаление нет). Слои выше L1 модели не видны."),
 }
 
 _QUEUE_LIST_DOC = (
@@ -73,15 +87,21 @@ _QUEUE_LIST_DOC = (
     "без внутренних тел."
 )
 _QUEUE_EMIT_DOC = (
-    "Будильник очереди: fire(event_id) разбуждает подписчиков события. "
-    "Зови ТОЛЬКО когда назван event_id; НЕ для просмотра очереди. "
-    "Также для намерений «бужусь/просыпаюсь на событие X», «поднять по событию X». "
-    "Контракт: event_id → {fired, resumed}."
+    "Событийная строка очереди: fire(event_id) будит подписчиков — строки "
+    "tk_task state=wait_human с wait_event=event_id переходят в ready и "
+    "доставляются детерминированно. Зови когда назван event_id и событию "
+    "эквивалентна названная строка-подписчик; НЕ создаёт строк и НЕ для "
+    "просмотра очереди. Подписка на событие — wait_event у строки (ставит "
+    "рантайм при парке wait_human/wait_event). Контракт: {fired, resumed}. "
+    "Мысленно: «внешний факт X пришёл → поднять стоящие на нём строки»."
 )
 _SCHEDULE_INTENT_DOC = (
-    "Намерение на будущее: {when_iso, wake, goal} → приём в планировщик, "
-    "ответ {id, contract}. Зови для обещаний/намерений на будущее; НЕ для "
-    "просмотра очереди. Таймеры исполняет рантайм."
+    "Wake-строка планировщика: {when_iso, text, goal} → строка ctl_followup "
+    "(kind=reminder, max_repeats=1, recipient=agent дописывает сервер); "
+    "тикер гейтвея будит по due_at, доставка через listeners. Зови для "
+    "обещаний/намерений на будущее и любых «через N»; НЕ для просмотра "
+    "очереди и НЕ для периодики свыше max_repeats. Ответ {id, contract}. "
+    "Мысленно: «строка пробуждения с полем времени», таймер — не модель."
 )
 _MEMORY_RECALL_DOC = (
     "Намерение recall: (query, top_k) → ранжированные факты живых "
@@ -184,9 +204,11 @@ async def memory_store_intent(text: str, kind: str = "fact") -> str:
 
 
 _PLAN_CREATE_DOC = (
-    "План-намерение: (title, body, chat_id) → добавляет упорядоченную задачу "
-    "в очередь агента (tasks_kernel.create_batch). Ответ {ids}. Тело очереди "
-    "модели не раскрывается.")
+    "План-строка очереди: (title, body, chat_id) → строка tk_task state=ready "
+    "(tasks_kernel.create_batch, порядок сохраняется). Ответ {ids}. Claim/pump/"
+    "переходы состояний — рантайм (lease, gate валидации); модель строку не "
+    "исполняет сама. Мысленно: «упорядоченный список намерений как строки»."
+)
 
 
 @mcp.tool(description=_PLAN_CREATE_DOC)
@@ -205,10 +227,11 @@ async def plan_create(title: str, body: str, chat_id: str) -> str:
 
 
 _RUN_AGENT_DOC = (
-    "Последняя фаза каталога: предложение agent-run в контроллер "
-    "(ctl_enqueue) — падает как DRAFT до человеческого согласия; рантайм "
-    "не само-запускается. Рабочим (HERMES_INT_ROLE=worker) тулз не выдаётся — "
-    "структурный depth-обрыв рекурсии. Ответ — echo строки контракта.")
+    "Предложение agent-run в контроллер (ctl_enqueue): строка падает как "
+    "DRAFT до человеческого согласия; само-запуск структурно невозможен. "
+    "Рабочим (HERMES_INT_ROLE=worker) тулз не выдаётся — структурный "
+    "depth-обрыв рекурсии кодом, не обещанием. Мысленно: «строка-предложение "
+    "с чужим согласием», не команда.")
 
 
 @mcp.tool(description=_RUN_AGENT_DOC)
