@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """hermes-internals-mcp — thin MCP adapter over the fork's internal APIs.
 
-Skeleton (plan step 1, док-07 §8.1 of ~/zoo/oa-int/agent-mech-mcp-20261212/):
-server declaration + instructions + resources + stub tools with contracts.
-NO internals are wired yet — every tool returns a ``not_wired`` contract echo
-so the catalog shape is reviewable and testable before exposition (phased:
-queue_*/schedule_* first, then memory intents, then plan_*/task_*, run_agent
-last; док-07 §8.3).
+Состояние: exposition фазы A–C + run_agent завершены — все 7 тулзов wired
+onto канонические API форка (tasks_kernel, controller followups/ctl_enqueue,
+L1-провайдер памяти); ``not_wired``-контракт остаётся как форма для будущих
+неподключённых поверхностей (док-07 §8.3).
 
 Framework (Вл, док-07 preamble): the model gets intentions and contracts; the
 runtime keeps loop/timers/wakes; procedures live in server code; hard
@@ -49,8 +47,8 @@ INSTRUCTIONS = (
     "процедуры исполняет код сервера; жёсткие гарантии (права, записи, лимиты) "
     "проверяет код сервера, а не модель. Тикеры/pump/lease/prompt-сборка/"
     "echo-guard и главный loop НЕ выставлены — это рантайм. Память отдаётся "
-    "намерениями (recall/storeintent), не слоями. Skeleton-версия: тулзы "
-    "отвечают not_wired с контрактом — exposition фазовая."
+    "намерениями (recall/storeintent), не слоями. Все 7 тулзов wired; "
+    "not_wired-контракт — форма для неподключённых поверхностей (их сейчас нет)."
 )
 
 _RES_CONTRACTS = {
@@ -70,7 +68,7 @@ _RES_CONTRACTS = {
 }
 
 _QUEUE_LIST_DOC = (
-    "Список живых задач очереди агента (title/state/depth). Skeleton: not_wired. "
+    "Список живых задач очереди агента (title/state/depth). "
     "Контракт ответа: [{title, state, updated}] — только намерения и статусы, "
     "без внутренних тел."
 )
