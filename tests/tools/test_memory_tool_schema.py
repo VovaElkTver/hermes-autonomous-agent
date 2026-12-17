@@ -74,7 +74,8 @@ def test_one_item_add_that_overflows_returns_the_live_entries_like_the_legacy_ad
     """The one-item batch is the advertised single add, so its over-budget failure carries
     current_entries: without them the model consolidates against its load-time snapshot."""
     monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
-    store = MemoryStore(memory_char_limit=60, user_char_limit=300)
+    store = MemoryStore(memory_char_limit=60, user_char_limit=300,
+                        auto_retention=False)
     store.load_from_disk()
     handler = registry.get_entry("memory").handler
     store.add("memory", "written by another session after load")
@@ -82,6 +83,25 @@ def test_one_item_add_that_overflows_returns_the_live_entries_like_the_legacy_ad
     assert result["success"] is False
     assert result["current_entries"] == ["written by another session after load"]
     assert store.memory_entries == ["written by another session after load"]
+
+
+def test_single_add_overflow_with_retention_evicts_oldest_visible(tmp_path, monkeypatch):
+    """With auto_retention on (the shipped default), a one-item add that would
+    overflow evicts the oldest entries and succeeds — the legacy refusal
+    contract only applies with the flag off."""
+    monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
+    store = MemoryStore(memory_char_limit=20, user_char_limit=300)
+    store.load_from_disk()
+    handler = registry.get_entry("memory").handler
+    store.add("memory", "old one")
+    store.add("memory", "mid one")
+    result = json.loads(handler({"target": "memory",
+                                 "operations": [{"action": "add",
+                                                 "content": "new one x"}]},
+                                store=store))
+    assert result["success"] is True
+    assert not any("old one" in e for e in store.memory_entries)
+    assert any("new one x" in e for e in store.memory_entries)
 
 
 def test_one_item_remove_or_duplicate_add_works_on_a_store_already_over_a_lowered_cap(tmp_path, monkeypatch):
