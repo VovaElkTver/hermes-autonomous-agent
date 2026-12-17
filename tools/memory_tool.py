@@ -56,7 +56,8 @@ def load_on_disk_store() -> MemoryStore:
         store = MemoryStore(int(mem_cfg.get("memory_char_limit", 2200)), int(mem_cfg.get("user_char_limit", 1375)),
                             memory_enabled=memory_enabled, user_profile_enabled=user_profile_enabled,
                             topic_gate=bool(mem_cfg.get("topic_gate", False)),
-                            topic_registry=mem_cfg.get("topic_registry"))
+                            topic_registry=mem_cfg.get("topic_registry"),
+                            auto_retention=bool(mem_cfg.get("auto_retention", True)))
     except Exception:
         store = MemoryStore()  # config optional — fall back to defaults rather than break /memory
     store.load_from_disk()

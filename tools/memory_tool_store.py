@@ -188,11 +188,13 @@ class MemoryStore:
 
     def __init__(self, memory_char_limit: int = 2200, user_char_limit: int = 1375, *,
                  memory_enabled: bool = True, user_profile_enabled: bool = True,
-                 topic_gate: bool = False, topic_registry: Optional[str] = None):
+                 topic_gate: bool = False, topic_registry: Optional[str] = None,
+                 auto_retention: bool = True):
         self.memory_entries: list[str] = []
         self.user_entries: list[str] = []
         self.memory_char_limit, self.user_char_limit = memory_char_limit, user_char_limit
         self.memory_enabled, self.user_profile_enabled = memory_enabled, user_profile_enabled
+        self.auto_retention = auto_retention
         self.topic_gate = topic_gate
         self.topic_registry = (topic_registry or None) if topic_gate else None
         self._system_prompt_snapshot: dict[str, str] = {"memory": "", "user": ""}
@@ -437,6 +439,16 @@ class MemoryStore:
         limit = self._char_limit(target)
         return f"{min(100, int((current / limit) * 100)) if limit > 0 else 0}% — {current:,}/{limit:,} chars"
 
+    def _retain_to_fit(self, entries: list[str], content: str, limit: int) -> tuple[list[str], list[str]]:
+        """Retention (Вл-доктрина 07 §8.2): a lone add that overflows the budget evicts the
+        OLDEST entries (FIFO) until it fits; the evicted texts are returned so the caller can
+        make the loss visible. Without retention the store sits at 100% of stale facts and
+        every new truth is refused — the memory layer then lies about what it remembers."""
+        evicted: list[str] = []
+        while entries and len(ENTRY_DELIMITER.join(entries + [content])) > limit:
+            evicted.append(entries.pop(0))
+        return entries, evicted
+
     def _failure_with_entries(self, target: str, message: str) -> dict[str, Any]:
         """Over-budget consolidation failure carrying the live entries so the model can consolidate."""
         return self._consolidation_failure(
@@ -524,7 +536,11 @@ class MemoryStore:
             if content in entries:
                 return self._success_response(target, "Entry already exists (no duplicate added).")
             if len(ENTRY_DELIMITER.join(entries + [content])) > limit:
-                return self._add_overflow(target, content, limit)
+                if not self.auto_retention:
+                    return self._add_overflow(target, content, limit)
+                entries, evicted = self._retain_to_fit(list(entries), content, limit)
+                note = "Entry added (retention evicted oldest: " + "; ".join(e[:60] for e in evicted) + ")." if evicted else "Entry added."
+                return entries + [content], note
             return entries + [content], "Entry added."
         # Append-only: skip the drift guard (appending never clobbers foreign
         # content) but still refuse a failed read — add rewrites the WHOLE file.
@@ -774,12 +790,18 @@ class MemoryStore:
             grows = not (all(op.get("action") == "remove" for op in ops)
                          or (len(ops) == 1 and working == entries))
             if grows and new_total > limit:
-                if len(ops) == 1 and ops[0].get("action") == "add":  # the advertised single add
-                    return self._add_overflow(target, (ops[0].get("content") or ops[0].get("new_text") or "").strip(), limit)
-                return self._batch_failure(target, (
-                    f"Applying all {len(operations)} operations {_over_limit(new_total, limit)} more. Add "
-                    f"removes or shortening patches of other stale entries to the same batch, then retry."),
-                    "over_budget")
+                single_add = len(ops) == 1 and ops[0].get("action") == "add"
+                if single_add and self.auto_retention:
+                    working, _ev = self._retain_to_fit(list(working),
+                                                       (ops[0].get("content") or "").strip(), limit)
+                    new_total = len(ENTRY_DELIMITER.join(working))
+                if new_total > limit:
+                    if single_add:  # the advertised single add
+                        return self._add_overflow(target, (ops[0].get("content") or ops[0].get("new_text") or "").strip(), limit)
+                    return self._batch_failure(target, (
+                        f"Applying all {len(operations)} operations {_over_limit(new_total, limit)} more. Add "
+                        "removes or shortening patches of other stale entries to the same batch, then retry."),
+                        "over_budget")
             if not commit:
                 return {"success": True, "matched_entries": matched}
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
