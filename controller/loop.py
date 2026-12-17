@@ -330,9 +330,15 @@ def run_cycle(conn, *, scope: str, worker_fn, review_fn, max_steps: int = 50) ->
             model.add_review(conn, step["step_id"], run_id, ah,
                              verdict.get("verdict", "revise"), "controller-loop",
                              verdict.get("detail", ""),
-                             criteria_covered=verdict.get("criteria_covered"))
+                             criteria_covered=verdict.get("criteria_covered"),
+                             diff_fingerprint=verdict.get("diff_fingerprint"))
         if verdict.get("verdict") == "pass":
             model.finish_step(conn, step["step_id"])
+            # T1-2: observe-only under-explored-convergence shadow (never
+            # affects the flow; see controller/convergence_shadow.py).
+            from . import convergence_shadow
+            convergence_shadow.maybe_emit_after_step(
+                conn, task_id=task["task_id"], artifacts=res.get("artifacts", []))
             log.append({"task": task["task_id"], "run": run_id,
                         "step": step["step_id"], "review": "pass"})
             continue
@@ -387,7 +393,8 @@ def _backfill_missing_reviews(conn, task_id: str, review_fn) -> int:
         model.add_review(conn, step_id=s["step_id"], run_id=run["run_id"], artifact_hash=ah,
                          verdict=v.get("verdict", "needs_human"),
                          detail=str(v.get("detail", ""))[:4000], reviewer="review-backfill",
-                         criteria_covered=v.get("criteria_covered"))
+                         criteria_covered=v.get("criteria_covered"),
+                         diff_fingerprint=v.get("diff_fingerprint"))
         n += 1
     return n
 

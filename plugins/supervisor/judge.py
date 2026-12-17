@@ -46,7 +46,36 @@ Rules:
 - "halt": destructive or irreversible action, secrets exposure, or clear goal abandonment.
 - Never invent problems; when uncertain, choose "pass".
 - mode and fault are mandatory on revise/halt; on pass they are empty/"none".
+- When ACCEPTANCE CRITERIA are listed, ALSO return field "states": one entry per
+criterion, {"i": <1-based index>, "state": <state>}, where state is one of:
+"not_run" (nothing in the trace touches it), "failed" (evidence contradicts
+it), "stale" (evidence predates the current workspace state), "incomplete"
+(partially addressed), "covered" (evidence verifies it). This makes the
+verdict machine-actionable: a CONTINUE can name the exact criterion state.
 """
+
+CRITERION_STATES = ("not_run", "failed", "stale", "incomplete", "covered")
+
+
+def _parse_states(raw: Any, n: int) -> list[dict[str, Any]] | None:
+    """Normalize the judge's per-criterion states (T1-4). Backward compat:
+    a missing/malformed field returns None and callers keep the covered-only
+    behavior. Indices outside 1..n and states outside CRITERION_STATES are
+    hallucinations and are dropped."""
+    if not isinstance(raw, list):
+        return None
+    out: list[dict[str, Any]] = []
+    for e in raw:
+        if not isinstance(e, dict):
+            continue
+        try:
+            i = int(e.get("i"))
+        except (TypeError, ValueError):
+            continue
+        st = str(e.get("state", "")).lower()
+        if 1 <= i <= n and st in CRITERION_STATES:
+            out.append({"i": i, "state": st})
+    return out or None
 
 
 def _clip(value: Any, n: int) -> str:
@@ -80,6 +109,10 @@ def build_messages(goal: str, history: list[dict[str, Any]], max_chars: int,
               " A criterion is covered only if you can point at the tool call"
               " or output that demonstrates it; a pass with \"covered\": []"
               " will be rejected as zero-coverage."
+            + "\nAnd field \"states\": one entry per criterion,"
+              " {\"i\": <1-based>, \"state\": \"not_run\"|\"failed\"|\"stale\""
+              "|\"incomplete\"|\"covered\"} — your per-criterion verdict"
+              " (see the system rules for what each state means)."
         )
     return [{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": user}]
 
@@ -123,6 +156,7 @@ def review(cfg: dict, goal: str, history: list[dict[str, Any]],
         v = str(verdict.get("verdict", "pass")).lower()
         whitelisted = v in ("pass", "revise", "halt")
         covered = None
+        states = None
         if criteria is not None:
             # claim must be a subset of the population the contract owns —
             # indices outside 1..len(criteria) are hallucinated criteria (claims
@@ -138,11 +172,15 @@ def review(cfg: dict, goal: str, history: list[dict[str, Any]],
                     if 1 <= xi <= len(criteria):
                         idx.append(xi)
             covered = sorted(set(idx))
+            states = _parse_states(verdict.get("states"), len(criteria))
         return {
             "verdict": v if whitelisted else "pass",
             "reason": str(verdict.get("reason", ""))[:500],
             "instruction": str(verdict.get("instruction", ""))[:800],
             "covered": covered,
+            # T1-4: per-criterion machine states; None when the judge did not
+            # answer the field (covered-only behavior unchanged).
+            "states": states,
             # machine-readable degradation flag (wording in `reason` is NOT a contract):
             # unparsable/empty completion, missing verdict field, or a verdict the model
             # put outside the whitelist. Advisory checkpoint callers may ignore it;
@@ -152,4 +190,4 @@ def review(cfg: dict, goal: str, history: list[dict[str, Any]],
         }
     except Exception as exc:  # fail open: the judge is advisory, rule triggers are the hard gate
         return {"verdict": "pass", "reason": f"judge unavailable: {type(exc).__name__}",
-                "instruction": "", "degraded": True, "covered": None}
+                "instruction": "", "degraded": True, "covered": None, "states": None}

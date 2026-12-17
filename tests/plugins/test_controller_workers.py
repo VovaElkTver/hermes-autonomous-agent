@@ -86,7 +86,7 @@ def test_workers_history_shape_reaches_http(env, monkeypatch):
     KeyError failed every LIVE judge call to needs_human regardless of endpoint state."""
     import plugins.supervisor.judge as j
     seen = {}
-    def fake(cfg, goal, history):
+    def fake(cfg, goal, history, criteria=None):
         seen['history'] = history
         return {"verdict": "pass", "reason": "fine", "instruction": "", "degraded": False}
     monkeypatch.setattr(j, "review", fake)
