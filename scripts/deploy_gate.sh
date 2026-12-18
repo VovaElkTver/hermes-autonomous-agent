@@ -60,8 +60,17 @@ run_ref() { # $1=ref $2=dir  -> stdout: failure ids; exit 0 ran, 2 infra
     # the 40s ready deadline and yields false REDs (first run pays, second reuses
     # cache — an asymmetry that blamed the candidate). Provision the carry venv.
     [ -e "$dir/.venv" ] || ln -s "$REPO/.venv" "$dir/.venv"
-    out="$(cd "$dir" && scripts/run_tests.sh "${SUITE[@]}" 2>&1)"; rc=$?
-    printf '%s\n' "$out" | sed -n 's/^FAILED \([^ ]*\).*/\1/p; s/^ERROR \([^ ]*\).*/\1/p' | sort -u
+    out="$(cd "$dir" && scripts/run_tests.sh -j 4 "${SUITE[@]}" 2>&1)"; rc=$?
+    # Extraction without pipes: sed in the old pipeline got OOM-killed under the
+    # suite's parallel load and the broken pipe silently truncated the failure list.
+    ids=""
+    while IFS= read -r line; do
+        case "$line" in
+            FAILED\ *) ids="$ids${line#FAILED }"$'\n' ;;
+            ERROR\ *)  ids="$ids${line#ERROR }"$'\n' ;;
+        esac
+    done <<<"$out"
+    printf '%s\n' "$ids" | sed 's/ .*//' | sort -u
     if [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -qE '^(FAILED|ERROR) '; then
         echo "RUNTIME-FAIL rc=$rc (no FAILED line; see summary: $(printf '%s\n' "$out" | grep -m1 '=== Summary' || echo none))"
     fi
