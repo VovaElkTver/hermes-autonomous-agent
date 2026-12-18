@@ -33,8 +33,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 # LLM endpoint (flash .100:8002 per Вл 12.12)
-LLM_ENDPOINT = "http://192.168.1.100:8002/v1/chat/completions"
-LLM_MODEL = "flash"
+LLM_ENDPOINT = "http://127.0.0.1:8002/v1/chat/completions"
+LLM_MODEL = "qwen4"
 LLM_TIMEOUT_S = 30
 
 # Evidence limit (50 rows per skill per Вл 12.12)
