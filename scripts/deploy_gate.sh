@@ -55,6 +55,11 @@ trap cleanup EXIT
 run_ref() { # $1=ref $2=dir  -> stdout: failure ids; exit 0 ran, 2 infra
     local ref="$1" dir="$2" out rc
     git -C "$REPO" worktree add --detach "$dir" "$ref" >/dev/null 2>&1 || return 2
+    # The gateway daemon fixture boots the repo hermes launcher; in a worktree
+    # without a venv it starts an isolated-runtime dependency install that blows
+    # the 40s ready deadline and yields false REDs (first run pays, second reuses
+    # cache — an asymmetry that blamed the candidate). Provision the carry venv.
+    [ -e "$dir/.venv" ] || ln -s "$REPO/.venv" "$dir/.venv"
     out="$(cd "$dir" && scripts/run_tests.sh "${SUITE[@]}" 2>&1)"; rc=$?
     printf '%s\n' "$out" | sed -n 's/^FAILED \([^ ]*\).*/\1/p; s/^ERROR \([^ ]*\).*/\1/p' | sort -u
     if [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -qE '^(FAILED|ERROR) '; then

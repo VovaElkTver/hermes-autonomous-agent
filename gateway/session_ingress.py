@@ -69,7 +69,9 @@ async def admit_message(authority, event):
     if metadata.get('sender_is_bot'):
         from gateway.relay_budget import relay_gate
         room = getattr(event, 'chat_id', None) or getattr(event, 'room_id', None) or ''
-        reason = relay_gate(str(room), getattr(event, 'text', '') or '')
+        # Only real room traffic gets the budget: transport-level events without a
+        # room id must not accumulate into one shared bucket and starve later relays.
+        reason = relay_gate(str(room), getattr(event, 'text', '') or '') if room else None
         if reason:
             logger.info("admission: relay %s suppressed room=%s reason=%s",
                         getattr(event, 'message_id', '?'), room, reason)
