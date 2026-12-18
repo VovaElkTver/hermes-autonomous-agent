@@ -36,6 +36,8 @@ from agent.compression_marker import _COMPRESSION_MARKER_PREFIX
 from agent.interrupt_control import _REASON_USER_INTERRUPT, interrupt_skip_wording
 from agent.message_sanitization import coalesce_tool_call_id
 from agent.onboarding import observe_tool_result as observe_onboarding_result
+from agent.tool_result_classification import error_preamble
+from agent.tool_executor_persisted_paths import _record_persisted_path_for_stub
 from agent import plugin_live_notes
 from agent.lsp import deferred as lsp_deferred
 from agent.prompt_cache_scope import conversation_id
@@ -82,20 +84,6 @@ _pairing_tool_call_id = coalesce_tool_call_id  # canonical id used by the persis
 
 def _tc_name(tool_call: Any) -> str:
     return getattr(getattr(tool_call, "function", None), "name", "") or "tool"
-
-
-def _record_persisted_path_for_stub(agent, tool_call_id: str, function_result) -> None:
-    """Record the spillover file path so a later result-reference stub can't dangle (best-effort)."""
-    try:
-        candidates = [function_result] if isinstance(function_result, str) else [
-            function_result.get("text_summary"),
-            *(p.get("text") for p in function_result.get("content") or [] if isinstance(p, dict)),
-        ] if _is_multimodal_tool_result(function_result) else []
-        path = next((p for p in map(extract_persisted_path, candidates) if p), None)
-        if path:
-            agent._tool_guardrails.record_persisted_result(tool_call_id, path)
-    except Exception as exc:
-        logger.debug("persisted-path record for result stub failed: %s", exc)
 
 
 def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effective_task_id: str) -> None:
@@ -287,6 +275,8 @@ class _ToolCallRef:
     task_id: str
     call_id: str
     trace: list
+    # Block type recorded at block time for the error preamble; None when unblocked.
+    block_error_type: Optional[str] = None
 
     def middleware_kwargs(self) -> dict[str, Any]:
         """Keyword form ``_run_agent_tool_execution_middleware`` (and tests patching it) expect."""
@@ -679,6 +669,7 @@ def _blocked_tool_result(agent, ref: _ToolCallRef, *, block_body: dict[str, Any]
         result = agent._guardrail_block_result(guardrail_decision)
         error_type = "guardrail_block"
         error_message = getattr(guardrail_decision, "message", None) or "Tool blocked by guardrail policy"
+    ref.block_error_type = error_type
     ref.emit_post(agent, result, status="blocked", error_type=error_type, error_message=error_message)
     return result
 
@@ -1164,6 +1155,12 @@ def _commit_tool_result(
         )
     _record_persisted_path_for_stub(agent, tool_call_id, persisted_result)
     note_tool_result(agent, function_name, tool_call_id, function_result, persisted_result)
+    # Machine-readable error preamble for the model only: one JSON line classifying the
+    # failure (raw body stays verbatim for observation, persistence and UI callbacks).
+    if (is_error or blocked) and isinstance(persisted_result, str):
+        persisted_result = error_preamble(
+            persisted_result, blocked=blocked, block_error_type=ref.block_error_type
+        ) + "\n" + persisted_result
 
     subdir_hints = agent._subdirectory_hints.check_tool_call(function_name, function_args)
     if subdir_hints:

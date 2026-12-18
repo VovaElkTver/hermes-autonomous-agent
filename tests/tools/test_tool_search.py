@@ -393,6 +393,41 @@ class TestBridgeDispatch:
         assert group["hint"]
         assert "available_sources" not in result
 
+    def test_search_response_states_the_deferred_protocol(self):
+        """Matched tools are inactive until tool_describe loads their schema; the response
+        must say so and mark every record deferred."""
+        from tools.registry import registry
+        from tools.tool_search import dispatch_tool_search
+
+        name = "protocol_catalog_create_record"
+        tool_def = _td(name, "Create a record in the connected protocol service.")
+        registry.register(
+            name=name,
+            handler=lambda args, **kwargs: "{}",
+            schema=tool_def,
+            toolset="mcp-protocol-test",
+        )
+
+        result = json.loads(dispatch_tool_search(
+            {"queries": ["protocol create record"]},
+            current_tool_defs=[tool_def],
+        ))
+
+        assert "tool_describe" in result["protocol"]
+        assert "tool_call" in result["protocol"]
+        assert result["tools"][name]["deferred"] is True
+
+    def test_describe_schema_states_schemas_do_not_activate(self):
+        """tool_describe loads schemas without adding a direct function: the schema text
+        must route invocation through tool_call."""
+        from tools.tool_search import bridge_tool_schemas
+
+        describe = next(s for s in bridge_tool_schemas(3)
+                        if s["function"]["name"] == "tool_describe")
+        desc = describe["function"]["description"]
+        assert "does not activate" in desc
+        assert "tool_call" in desc
+
 
     def test_resolve_underlying_call_parses_object_args(self):
         from tools.tool_search import resolve_underlying_call
