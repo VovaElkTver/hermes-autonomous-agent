@@ -726,6 +726,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self._room_identity_ttl_seconds = _env_number("MATRIX_ROOM_IDENTITY_TTL_SECONDS", 60.0, float)
         self._room_identity_cache_max = 256
         self._joined_rooms: set[str] = set()
+        self._recount_scheduled: set[str] = set()
         from collections import deque
         self._processed_events: deque = deque(maxlen=1000)  # event dedup, newest kept
         self._processed_events_set: set = set()
@@ -2075,6 +2076,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         if initial:
             logger.info("Matrix: initial sync complete, joined %d rooms", len(self._joined_rooms))
             await self._refresh_dm_cache()
+            await self._backfill_auto_mute_sweep()
         try:
             await self._dispatch_sync(sync_data)
         except Exception as exc:
@@ -2750,10 +2752,50 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         except Exception as exc:
             logger.debug("Matrix: member count unknown for %s after join: %s", room_id, exc)
             return
-        if count is not None and count > 2:
+        if count is None:
+            # Вл 19.12: right-after-join count is often None; re-measure once after a delay
+            # instead of silently skipping the >2 auto-mute rule.
+            self._schedule_member_recount(room_id)
+            return
+        if count > 2:
             self._bans().ban(room_id, source="auto_invite", set_by="system",
                              reason=f"auto-mute on invite: {count} joined members (>2)")
             logger.info("Matrix: auto-muted sends in %s (%s members > 2)", room_id, count)
+
+    def _schedule_member_recount(self, room_id: str, delay: float = 30.0) -> None:
+        """Re-measure a joined room's member count once after a delay (per-room guard)."""
+        if room_id in self._recount_scheduled:
+            return
+        self._recount_scheduled.add(room_id)
+        loop = asyncio.get_running_loop()
+
+        def _fire() -> None:
+            loop.create_task(self._recount_then_maybe_ban(room_id))
+
+        loop.call_later(delay, _fire)
+
+    async def _recount_then_maybe_ban(self, room_id: str) -> None:
+        self._recount_scheduled.discard(room_id)
+        if room_id not in self._joined_rooms or room_id in self._forced_room_rooms:
+            return
+        await self._maybe_auto_mute_joined_room(room_id)
+
+    async def _backfill_auto_mute_sweep(self) -> None:
+        """Вл 19.12: one sweep per connect: every joined room outside room_rooms with
+        >2 joined members gets a send-ban (storm guard for misclassified groups)."""
+        banned = self._bans()
+        for room_id in sorted(self._joined_rooms):
+            if room_id in self._forced_room_rooms or banned.is_banned(room_id):
+                continue
+            try:
+                count = await self._get_room_member_count(room_id)
+            except Exception as exc:
+                logger.debug("Matrix: sweep member count unknown for %s: %s", room_id, exc)
+                continue
+            if count is not None and count > 2:
+                banned.ban(room_id, source="auto_backfill", set_by="system",
+                           reason=f"auto-mute backfill: {count} joined members (>2)")
+                logger.info("Matrix: backfill auto-muted %s (%s members > 2)", room_id, count)
 
     def _resolve_room_query(self, query: str) -> list[tuple[str, str]]:
         """Sync room lookup over CACHED identities (tool handlers are sync): exact room ID
