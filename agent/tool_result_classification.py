@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Optional
+from utils import safe_json_loads
 
 
 FILE_MUTATING_TOOL_NAMES = frozenset({"write_file", "patch"})
@@ -119,3 +120,64 @@ def file_mutation_result_landed(tool_name: str, result: Any) -> bool:
     if tool_name == "patch":
         return data.get("success") is True
     return False
+
+
+# Machine-readable error preamble: one compact JSON line the executor prepends to a failed
+# tool result so the model reads the failure class in a single pass instead of parsing the
+# body. ``retryable: false`` marks outcomes where an unchanged retry is structurally futile
+# (harness blocks, non-consent); the hint tells the model what to change instead.
+_TIMEOUT_HINT_RE = re.compile(r"timed out after", re.IGNORECASE)
+
+# error_type -> (retryable, cause_hint, suggestion)
+_ERROR_PREAMBLE_CLASSES: dict[str, tuple[bool, str, str]] = {
+    "tool_blocked": (False, "the harness blocked the call", "do not retry; follow the block message"),
+    "guardrail_block": (False, "harness guardrail policy blocked the call",
+                        "do not retry unchanged; change strategy or explain the blocker"),
+    "tool_scope_block": (False, "tool is outside this session's scope",
+                         "tool_search for an in-scope tool instead"),
+    "plugin_block": (False, "a plugin pre-hook blocked the call", "do not retry; follow the block message"),
+    "suspected_pruned_tool_arguments": (False, "arguments carried a context-compression artifact",
+                                        "recover the exact content from its durable source, then issue a complete new call"),
+    "approval_denied": (False, "the user did not consent",
+                        "do not retry or rephrase; wait for the user"),
+    "rate_limit": (True, "the backend throttled the call",
+                   "retry after the reported retry-after window, with fewer calls"),
+    "tool_timeout": (True, "the call exceeded its execution deadline",
+                     "split the work or retry only if it can finish in time"),
+    "command_failed": (True, "the command exited non-zero", "read the output; fix the command before retrying"),
+    "tool_error": (True, "the tool reported failure",
+                   "read the error; rephrase arguments or change approach before retrying"),
+}
+
+
+def _unblocked_error_class(result: Any) -> str:
+    """Class of a result the executor already judged failed: approval non-consent shape,
+    backend throttle, synthesized timeout, non-zero command exit, else generic tool_error."""
+    data = result if isinstance(result, dict) else safe_json_loads(result) if isinstance(result, str) else None
+    if isinstance(data, dict):
+        if data.get("approved") is False or data.get("user_consent") is False:
+            return "approval_denied"
+        if is_rate_limited(data):
+            return "rate_limit"
+        exit_code = data.get("exit_code")
+        if isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0:
+            return "command_failed"
+        return "tool_error"
+    if isinstance(result, str) and _TIMEOUT_HINT_RE.search(result[:200]):
+        return "tool_timeout"
+    return "tool_error"
+
+
+def error_preamble(result: Any, *, blocked: bool = False, block_error_type: Optional[str] = None) -> str:
+    """One compact JSON line (error_type/retryable/cause_hint/suggestion) classifying a
+    failed tool result. Blocked calls carry the block type recorded at block time; every
+    other class comes from the payload helpers above — never a second failure theory."""
+    if blocked:
+        error_type = block_error_type or "tool_blocked"
+    else:
+        error_type = _unblocked_error_class(result)
+    retryable, cause_hint, suggestion = _ERROR_PREAMBLE_CLASSES.get(
+        error_type, _ERROR_PREAMBLE_CLASSES["tool_error"])
+    return json.dumps({"error_type": error_type, "retryable": retryable,
+                       "cause_hint": cause_hint, "suggestion": suggestion},
+                      ensure_ascii=False, separators=(",", ":"))

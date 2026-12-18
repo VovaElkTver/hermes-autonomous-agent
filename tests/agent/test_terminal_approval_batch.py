@@ -215,7 +215,7 @@ def test_cancelled_preparation_drains_requests_without_reusing_once(tmp_path, mo
             retry_worker.join(5)
             assert not retry_worker.is_alive()
             assert errors == []
-            assert json.loads(retry_rows[0]["content"])["status"] == "blocked"
+            assert json.loads(retry_rows[0]["content"].split("\n", 1)[1])["status"] == "blocked"
             assert not (tmp_path / "effect.txt").exists()
             assert approval.list_gateway_approvals(key) == []
         finally:
@@ -309,7 +309,11 @@ def test_failed_command_re_gates_later_prepared_approvals(tmp_path, monkeypatch)
             assert errors == []
             assert executed == [("failing", commands["failing"]), ("later", commands["later"])]
             assert [m["tool_call_id"] for m in messages] == [c.id for c in calls]
-            results = {m["tool_call_id"]: json.loads(m["content"]) for m in messages}
+            def _body(content):
+                head, sep, rest = content.partition("\n")
+                return rest if sep and head.startswith('{"error_type"') else content
+
+            results = {m["tool_call_id"]: json.loads(_body(m["content"])) for m in messages}
             assert results["failing"]["exit_code"] == 1
             assert results["later"]["exit_code"] == 0
             assert effect.exists() and effect.read_text() == "ran"

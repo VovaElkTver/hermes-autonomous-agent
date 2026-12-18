@@ -397,7 +397,7 @@ def test_context_pruned_effectful_call_blocks_before_dispatch():
 
     plugin.assert_called_once()
     dispatch.assert_not_called()
-    payload = json.loads(messages[0]["content"])
+    payload = json.loads(messages[0]["content"].split("\n", 1)[1])
     assert payload["error"] == "suspected_pruned_tool_arguments"
     assert payload["argument_paths"] == ["$.body"]
     assert "Recover the exact content from its durable source" in payload["message"]

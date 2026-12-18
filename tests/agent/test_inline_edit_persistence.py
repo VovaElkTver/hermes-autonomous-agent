@@ -103,7 +103,7 @@ def test_edit_preview_is_durable_before_emission_and_display_only(
             )
             completion = next(payload for kind, payload in emitted if kind == "tool.complete")
             row = next(row for row in at_emission if row["role"] == "tool")
-            raw = json.loads(row["content"])
+            raw = json.loads(row["content"].split("\n", 1)[1] if edit == "failed" else row["content"])
             assert raw == completion["result"]
             assert "inline_diff" not in raw
             changed = edit not in {"noop", "failed"}
