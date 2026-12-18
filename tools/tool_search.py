@@ -294,7 +294,8 @@ def bridge_tool_schemas(deferred_count: int, listing: Optional[str] = None,
             TOOL_DESCRIBE_NAME,
             f"Load the full JSON schemas for tools returned by `{TOOL_SEARCH_NAME}`. "
             f"Required before `{TOOL_CALL_NAME}` if a tool's parameters are unknown. "
-            "Batch every schema you need into one call.",
+            "Batch every schema you need into one call. Loading a schema does not activate "
+            f"anything: invoke deferred tools only through `{TOOL_CALL_NAME}`.",
             {
                 "names": {
                     "type": "array",
@@ -403,6 +404,7 @@ def _shared_tool_record(entry: CatalogEntry) -> dict[str, Any]:
         required = []
     return {"source": entry.source, "source_name": entry.source_name,
             "description": _clip_description(entry.description or ""),
+            "deferred": True,
             "required": [r[:64] for r in (required if isinstance(required, list) else [])
                          if isinstance(r, str)][:32]}
 
@@ -474,7 +476,10 @@ def dispatch_tool_search(args: dict[str, Any], *, current_tool_defs: list[dict[s
         results.append(group)
     remote_count = sum(1 for name in tools_map if is_connector_name(name))
     payload: dict[str, Any] = {"queries": queries, "total_available": len(catalog) + remote_count,
-                               "results": results, "tools": tools_map}
+                               "results": results, "tools": tools_map,
+                               "protocol": ("Matched tools are deferred and inactive until "
+                                            "`tool_describe` loads their schema; invoke them "
+                                            "only through `tool_call`, never directly.")}
     if hosted_failure:
         payload["connectors"] = connectors_unavailable(hosted_failure, verb="searched")
     _record_search_metric(current_tool_defs, catalog=catalog, hits=len(tools_map),
