@@ -100,8 +100,9 @@ def test_single_add_overflow_with_retention_evicts_oldest_visible(tmp_path, monk
                                                  "content": "new one x"}]},
                                 store=store))
     assert result["success"] is True
-    assert not any("old one" in e for e in store.memory_entries)
-    assert any("new one x" in e for e in store.memory_entries)
+    disk = (tmp_path / "MEMORY.md").read_text(encoding="utf-8")
+    assert "new one x" in disk
+    assert "old one" not in disk
 
 
 def test_one_item_remove_or_duplicate_add_works_on_a_store_already_over_a_lowered_cap(tmp_path, monkeypatch):
