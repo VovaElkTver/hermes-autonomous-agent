@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- storm root fix (19.12): structural service-notice marking at the two existing send chokepoints (send_final_ledgered, _notify_turn_error); the machinery lives in the sibling gateway/service_echo_guard.py, the added lines are minimal branches + imports at those funnels
 """Base platform adapter interface; every platform adapter inherits from BasePlatformAdapter."""
 
 import asyncio
@@ -4262,6 +4263,13 @@ class BasePlatformAdapter(ABC):
         Returns the result with the adapter that sent it: that adapter owns ``result.message_id``
         (an ephemeral delete must go to the same transport)."""
         delivery_adapter = self._final_delivery_adapter(event.source)
+        # Storm root fix (19.12): a recognized service form riding as the turn-final (failed-turn
+        # boundary copy, queue rail, autoretry terminal) is marked for the wire only — the
+        # transcript keeps the clean text; the ledger records what was actually sent.
+        from gateway.service_echo_guard import mark_service_notice, notice_template_id
+        _svc_family = notice_template_id(text_content)
+        if _svc_family is not None:
+            text_content = mark_service_notice(text_content, _svc_family)
         logger.info("[%s] Sending response (%d chars) to %s", delivery_adapter.name,
                     len(text_content), event.source.chat_id)
         obligation_id = await self._record_delivery_obligation(
@@ -4310,7 +4318,10 @@ class BasePlatformAdapter(ABC):
                     logical_platform=event.source.platform, chat_id=event.source.chat_id, metadata=_thread_metadata)
             if content is None:
                 return _thread_metadata
-            await self.send(chat_id=event.source.chat_id, content=content, metadata=_thread_metadata)
+            from gateway.service_echo_guard import mark_service_notice
+            await self.send(chat_id=event.source.chat_id,
+                            content=mark_service_notice(content, "turn-error"),
+                            metadata=_thread_metadata)
         except Exception as notify_err:
             logger.error(
                 "[%s] Failed to send error notification to user: %s", self.name, notify_err, exc_info=True)

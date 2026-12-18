@@ -231,7 +231,8 @@ def test_discord_handoff_without_thread_filters_blocked_warning_by_home_type(hom
     warning = CONTEXT_OVERFLOW_BLOCKED_WARNING_TEMPLATE.format(
         tokens=85_000, threshold=72_000, reason="structural_backoff:295",
     )
-    expected_output = warning if expected_chat_type == "dm" else None
+    from gateway.service_echo_guard import mark_service_notice
+    expected_output = mark_service_notice(warning, "diagnostic") if expected_chat_type == "dm" else None
     assert _prepare_gateway_status_message(
         Platform.DISCORD, "warn", warning, dest.source.chat_type,
     ) == expected_output

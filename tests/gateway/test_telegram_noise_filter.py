@@ -184,7 +184,8 @@ def test_manual_compress_feedback_and_failure_notices_stay_visible(platform, mes
     regex must not start eating them. Pinned in a DM: the blocked-overflow
     warning is DM-only since #101003.
     """
-    assert _prepare_gateway_status_message(platform, "warn", message, "dm") == message
+    from gateway.service_echo_guard import mark_service_notice
+    assert _prepare_gateway_status_message(platform, "warn", message, "dm") == mark_service_notice(message, "diagnostic")
 
 
 @pytest.mark.parametrize("platform", ["slack", "matrix"])

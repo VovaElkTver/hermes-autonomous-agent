@@ -52,17 +52,18 @@ async def admit_message(authority, event):
         logger.info("admission: unaddressed peer-bot message %s dropped (Д7)",
                     getattr(event, 'message_id', '?'))
         return None
-    # TZ-echo (02.12): a bare gateway service form is never a human request, whoever
-    # carried it back — self-transport or a peer gateway re-ingesting the notice (the
-    # 773-echo-session storm). Dropped before admit_native: no turn, no session, no lease.
-    from gateway.service_echo_guard import notice_template_id
-    echo_family = notice_template_id(getattr(event, 'text', '') or '')
-    if echo_family is not None:
-        # The family id is the read-back handle for the per-family drop counters
-        # (echo-guard v2 gap-list 03.12: holo_in/work_in/branch_in vs echo_drop).
-        logger.info("admission: service-echo %s dropped family=%s "
-                    "(TZ-echo: service form is not a turn)",
-                    getattr(event, 'message_id', '?'), echo_family)
+    # Storm root fix (19.12) + TZ-echo (02.12): a service notice entering inbound —
+    # structural [svc:<family>] tail first (dictionary-agnostic), regex dictionary as
+    # layer 2 for unmarked legacy forms — never reaches admit_native: no turn, no
+    # session, no lease (the 773-echo-session storm). Human quotes keep their turn:
+    # decoration (in-reply block, "> " fallback lines) is stripped before the marker
+    # check. The family id is the read-back handle for the per-family drop counters.
+    from gateway.service_echo_guard import service_notice_admission_drop
+    drop = service_notice_admission_drop(getattr(event, 'text', '') or '')
+    if drop is not None:
+        family, marked = drop
+        logger.info("admission: service-%s %s dropped family=%s",
+                    "notice" if marked else "echo", getattr(event, 'message_id', '?'), family)
         return None
     # Bounded relays (hive port): agent-to-agent chatter gets a hop budget, a
     # fan-out cap and self-exclusion; suppressions are logged, never silent.
