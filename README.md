@@ -33,7 +33,7 @@
 >   mandatory `from` / `to` / `about` envelope, so "who speaks about whom" is a resolved
 >   field, not a guess from text.
 >
-> Mechanisms added 2026-11-18 … 2026-12-17:
+> Mechanisms added 2026-11-18 … 2026-12-18:
 >
 > - **Hermes-internals MCP adapter** — the agent's own runtime as seven MCP tools
 >   (`queue_emit`, `schedule_intent`, `plan_create`, `memory_recall`, `memory_store_intent`,
@@ -55,6 +55,15 @@
 >   under-explored-convergence shadow telemetry (concept donor: Primordial-Order/Tianshu-harness, Apache-2.0).
 > - **Memory recall hardening** — FTS Cyrillic LIKE-fallback and dual relevance
 >   thresholds (latin/ru), service-echo guard for gateway self-notices.
+> - **Reply-context (Matrix)** — the adapter resolves the original of a reply sent
+>   without an inline quote: GET by event_id with a 3 s budget, E2EE decrypt with our
+>   own OlmMachine behind a runtime capability probe (no platform strings), media
+>   labels, 2000/500 slices, is_own marking. Contract: RECEPT-reply-context-v2;
+>   executable tests: `tests/plugins/platforms/matrix/test_reply_context_fetch.py`
+>   (needs `uv sync --frozen --extra matrix --all-groups`).
+> - **Local-patch rule** — a host-local patch is admissible only after origin/main is
+>   checked for the BEHAVIOUR under any name; features live in main and reach every
+>   node through the ordinary update, never through per-host reinstall procedures.
 >
 > Mechanics: [`docs/controller.md`](docs/controller.md) · fork-only slash commands
 > (`/for`, `/fork`, `/join`, `/att`, `/initiate-setup`): [`docs/controller.md#слэш-команды-этого-форка`](docs/controller.md#слэш-команды-этого-форка).
