@@ -48,8 +48,12 @@ class TaskRoute:
 
     def refused_entry(self, index: int) -> dict[str, Any]:
         """Result entry for a task this route refused: no child was built for it."""
-        return {"task_index": index, "status": "error", "summary": None, "error": self.error, "api_calls": 0,
-                "duration_seconds": 0, "route": {**(self.report() or {"backend": self.backend}), "refused": True}}
+        entry = {"task_index": index, "status": "error", "summary": None, "error": self.error, "api_calls": 0,
+                 "duration_seconds": 0, "route": {**(self.report() or {"backend": self.backend}), "refused": True}}
+        from agent.result_provenance import UNKNOWN, label
+        if (lab := label("delegate_task", UNKNOWN)):
+            entry["provenance"] = lab
+        return entry
 
 
 def _active_provider(config: Mapping[str, Any]) -> DelegationProvider:

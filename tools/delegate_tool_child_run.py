@@ -93,6 +93,12 @@ def _route_report(child: Any) -> Optional[dict[str, Any]]:
             "service_tier": service_tier_word(_tier_in_effect(child)),
             **({"fallback_activated": True} if getattr(child, "_fallback_activated", False) is True else {})}
 
+def _provenance_label(tool_trace: Any) -> Optional[str]:
+    """Task 5b: label for a result entry from its observed tool trace (categories only);
+    None when the flag is OFF. Degraded entries (no trace) pass [] → unknown."""
+    from agent.result_provenance import categorize_tool_names, label
+    return label("delegate_task", categorize_tool_names(t.get("tool", "") for t in tool_trace))
+
 def _fabricated_entry(idx: int, status: str, error: str, child: Any, duration: float = 0) -> dict[str, Any]:
     """Result entry for a child that raised, never finished, or was abandoned."""
     entry = {
@@ -102,6 +108,8 @@ def _fabricated_entry(idx: int, status: str, error: str, child: Any, duration: f
     route = _route_report(child)
     if route is not None:
         entry["route"] = route
+    if (lab := _provenance_label([])):
+        entry["provenance"] = lab
     return entry
 
 def _append_missed_steer(entry: dict[str, Any], late_steer: Optional[str]) -> None:
@@ -686,6 +694,8 @@ def _build_result_entry(
     _route = _route_report(child)
     if _route is not None:
         entry["route"] = _route
+    if (lab := _provenance_label(entry["tool_trace"])):
+        entry["provenance"] = lab
     if status == "failed":
         entry["error"] = result.get("error", "Subagent did not produce a response.")
         # Classified reason from the child loop (e.g. "rate_limit", "billing")
@@ -1044,6 +1054,8 @@ class _ChildRun:
             "_child_role": getattr(child, "_delegate_role", None),
             "diagnostic_path": diagnostic_path,
         }
+        if (lab := _provenance_label([])):
+            _error_entry["provenance"] = lab
         _error_entry = self.finish_failed(_error_entry, _late_pending_steer, preview=f"Timed out after {duration}s" if is_timeout else str(exc))
         close_deferred = is_timeout and not future.done()
         if close_deferred:

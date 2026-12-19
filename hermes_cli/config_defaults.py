@@ -2084,6 +2084,13 @@ DEFAULT_CONFIG = {
     "untrusted_wrap_extension": {
         "enabled": False,
     },
+    # Task 5b: structural provenance labels for delegate_task / execute_code / session_search
+    # results — a [hermes-provenance producer=… source=… n=…] metadata field computed from
+    # harness observations (tool traces, DB rows), never parsed from result text. OFF (default):
+    # every seam is a zero-work passthrough — byte-identical output, no label field, no new state.
+    "result_provenance": {
+        "enabled": False,
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
