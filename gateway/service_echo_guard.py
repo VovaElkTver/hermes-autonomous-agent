@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 import time
 
+from gateway.service_form import service_form
+
 # Reply decoration a body can arrive wrapped in: the persisted "[Replying to your
 # previous message: ...]" block and the Matrix/TG reply-fallback quote lines.
 _QUOTE_BLOCK_RE = re.compile(r"\[Replying to your previous message:.*?\]\s*", re.DOTALL)
@@ -109,12 +111,86 @@ _NOTICE_FAMILIES: list[tuple[str, re.Pattern]] = [
 
 _TEMPLATE_ONLY_RE = re.compile(r"^[\s\"'«»“”]+|[\s\"'«»“”]+$")
 
+# Canonical structural marker tail (storm root fix, 19.12): every service send ends
+# with a ``[svc:<family>]`` line; admission reads it back without the regex dictionary.
+_MARKER_LINE_RE = re.compile(r"^\[svc:([a-z][a-z-]*)\]$")
+
 
 def _bare_body(text: str) -> str:
-    """Strip reply decoration and surrounding quotes, keep the human remainder."""
+    """Strip reply decoration and a trailing structural marker tail, keep the human remainder."""
     body = _QUOTE_BLOCK_RE.sub("", text)
     body = _REPLY_FALLBACK_LINE_RE.sub("", body)
-    return _TEMPLATE_ONLY_RE.sub("", body)
+    body = _TEMPLATE_ONLY_RE.sub("", body)
+    if "[svc:" in body:
+        lines = body.splitlines()
+        # Drop the marker tail ONLY while it is the last non-empty line: a marker
+        # followed by human words is a quote-paste (a human remainder), not transport.
+        while lines and _MARKER_LINE_RE.fullmatch(lines[-1].strip()):
+            lines.pop()
+        body = "\n".join(lines)
+    return body
+
+
+# ── structural marker (storm root fix, 19.12) ─────────────────────────────────
+# Every service send carries a canonical ``[svc:<family>]`` tail line: transport-agnostic
+# (admission sees it everywhere, no notice class required) and read back without the
+# regex dictionary, so a form the dictionary never saw still drops before session/lease.
+# The marker rides the DELIVERY, never the stored copy: transcripts keep the clean text.
+
+# Fixed family enum: the dictionary template ids (legacy known forms, used when a
+# delivery funnel marks a recognized body) plus the delivery-funnel ids.
+SERVICE_NOTICE_FAMILIES = frozenset({
+    "shutdown",    # run_shutdown._send_notice_logged: shutdown/restart notices
+    "diagnostic",  # run._prepare_gateway_status_message: engine warning/diagnostic statuses
+    "turn-error",  # base._notify_turn_error: last-resort turn failure notice
+} | {template_id for template_id, _ in _NOTICE_FAMILIES})
+
+
+def mark_service_notice(text: str, family: str) -> str:
+    """Wrap a service notice for delivery: canonical ``[svc:<family>]`` tail line +
+    ServiceForm (m.notice on transports that carry the class). Idempotent: a body that
+    already ends with a canonical marker is only class-upgraded. Never apply to the
+    stored copy — the marker is delivery state, not transcript state."""
+    if not text.strip():
+        return service_form(text)
+    body = text.rstrip()
+    last = body.splitlines()[-1].strip()
+    if _MARKER_LINE_RE.fullmatch(last):
+        return service_form(body)
+    return service_form(f"{body}\n[svc:{family}]")
+
+
+def service_notice_marker_family(text: object) -> str | None:
+    """Family when the inbound body ENDS with the canonical marker line and nothing
+    human follows it. Quote decoration is stripped first: a Matrix in-reply embeds no
+    text at all and a quote-fallback ``> `` line dies with the decoration, so a human
+    quoting a marked notice stays a turn; words after the paste keep the turn — the
+    marker is a transport tail token, not a search key."""
+    if not isinstance(text, str) or not text:
+        return None
+    body = _QUOTE_BLOCK_RE.sub("", text)
+    body = _REPLY_FALLBACK_LINE_RE.sub("", body)
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    match = _MARKER_LINE_RE.fullmatch(lines[-1])
+    if match is None or match.group(1) not in SERVICE_NOTICE_FAMILIES:
+        return None
+    return match.group(1)
+
+
+def service_notice_admission_drop(body: str) -> tuple[str, bool] | None:
+    """``(family, marked)`` when the inbound body is a service notice — the marker
+    layer first (structural tail, dictionary-agnostic), the regex dictionary as layer
+    2 for unmarked legacy forms — else None. One call site keeps admission at one
+    drop branch (health CC ratchet)."""
+    family = service_notice_marker_family(body)
+    if family is not None:
+        return family, True
+    family = notice_template_id(body)
+    if family is not None:
+        return family, False
+    return None
 
 
 def notice_template_id(text: object) -> str | None:

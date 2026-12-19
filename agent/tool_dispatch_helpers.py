@@ -451,10 +451,15 @@ def make_tool_result_message(
     tool_call_id: str,
     *,
     effect_disposition: str | None = None,
+    tool_args: dict | None = None,
+    terminal_cwd: str | None = None,
 ) -> dict:
     """Build a tool-result message: OpenAI ``name`` (wire format) plus internal ``tool_name``
     (session DB). High-risk tool content (web_extract, web_search, browser_*, mcp_*) is
     wrapped in untrusted-data delimiters — the defense against indirect prompt injection.
+    Foreign-provenance results (read_file/search_files/terminal touching paths outside the
+    session project root) get the nonce'd extension block instead, when
+    ``untrusted_wrap_extension.enabled`` (default OFF → passthrough).
     """
     # Replay-recovery callers bypass the executor's canonical-id helper, so normalize here too.
     tool_call_id = _normalize_tool_call_id(tool_call_id)
@@ -466,6 +471,8 @@ def make_tool_result_message(
     from agent.tool_output_ccr import maybe_compress as _ccr_maybe_compress
     content = _ccr_maybe_compress(name, content)
     wrapped = _maybe_wrap_untrusted(name, _maybe_append_elision_notice(name, content))
+    from agent.tool_result_trust import maybe_extend
+    wrapped = maybe_extend(name, wrapped, tool_args, terminal_cwd)
     message = stamp_message_timestamp({
         "role": "tool",
         "name": name,

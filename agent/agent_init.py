@@ -1293,6 +1293,10 @@ def _apply_agent_section(agent, _agent_cfg):
         "environment_probe", "bot_mode_protocol",
     ):
         setattr(agent, f"_{_key}", bool(_agent_section.get(_key, True)))
+    # Opt-in race fix (task 4 step 0): the probe line races the first build
+    # (env_probe fails open while the worker is slow); True moves the line to
+    # the volatile tail so a late arrival never rewrites a cacheable tier.
+    agent._environment_probe_volatile_tier = bool(_agent_section.get("environment_probe_volatile_tier", False))
     # Warm the probe (~0.5s of subprocesses) off-thread so the first prompt build finds it cached.
     if agent._environment_probe:
         with suppress(Exception):

@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- storm root fix (19.12): structural service-notice marking at the existing status funnel (_prepare_gateway_status_message); the machinery lives in the sibling gateway/service_echo_guard.py, the added lines are a minimal branch + imports
 """Gateway runner - entry point for messaging platform integrations.
 
 Provides ``start_gateway()`` (start all configured adapters) and ``GatewayRunner`` (lifecycle).
@@ -734,7 +735,14 @@ def _prepare_gateway_status_message(platform: Any, event_type: str, message: str
     ):
         return None
     if _looks_like_gateway_provider_error(text):
-        return _gateway_provider_error_reply(text)
+        text = _gateway_provider_error_reply(text)
+    # Storm root fix (19.12): engine warnings/diagnostics are service notices — mark them
+    # at the messaging-surface funnel (local surfaces returned raw above), so a peer
+    # gateway re-ingesting "❌ ... rejected the request ..." drops before minting a turn.
+    from gateway.warning_notifications import is_warning_status
+    if is_warning_status(event_type, message):
+        from gateway.service_echo_guard import mark_service_notice
+        return mark_service_notice(text, "diagnostic")
     return text
 
 

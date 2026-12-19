@@ -262,7 +262,8 @@ class TestWarningSurvivesNoiseFilter:
         from gateway.run import _prepare_gateway_status_message
 
         message = self._emitted_warning("cooldown:30")
+        from gateway.service_echo_guard import mark_service_notice
         assert (
             _prepare_gateway_status_message(Platform.TELEGRAM, "warn", message, "dm")
-            == message
+            == mark_service_notice(message, "diagnostic")
         )

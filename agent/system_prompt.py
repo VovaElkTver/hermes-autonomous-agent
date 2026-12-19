@@ -686,12 +686,16 @@ def _coding_parts(agent: Any) -> tuple[list[str], list[str], list[str]]:
     return [], [], []
 
 
-def _post_workspace_parts(agent: Any) -> list[str]:
+def _post_workspace_parts(agent: Any, *, include_probe: bool = True) -> list[str]:
     """Blocks that follow the worktree-specific context: environment probe
     (config.yaml agent.environment_probe; one line, nothing when clean, skipped
     for remote backends), bot-mode protocol, platform hint."""
     parts: list[str] = []
-    if getattr(agent, "_environment_probe", True):
+    # include_probe=False moves the probe line to the volatile tail
+    # (environment_probe_volatile_tier): the probe warms off-thread and the first
+    # build fails open ("") when it is slow (tools/env_probe.py:193-202); the late
+    # line would otherwise rewrite the cacheable tier it lands in mid-session.
+    if include_probe and getattr(agent, "_environment_probe", True):
         try:
             from tools.env_probe import get_environment_probe_line
             parts.append(get_environment_probe_line())
@@ -771,7 +775,13 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     environment_hints = _pb.build_environment_hints()
     coding_prefix_parts, coding_workspace_parts, coding_trailing_parts = _coding_parts(agent)
     stable_parts.extend(coding_prefix_parts)
-    post_workspace_parts = _post_workspace_parts(agent)
+    # The env-probe line races the first build (fail-open while the worker is
+    # slow); the flag moves it to the volatile tail so a late arrival never
+    # rewrites a cacheable tier and breaks the longest-prefix cache. Default off
+    # keeps the legacy placement byte-identical.
+    _probe_volatile = (bool(getattr(agent, "_environment_probe_volatile_tier", False))
+                       and bool(getattr(agent, "_environment_probe", True)))
+    post_workspace_parts = _post_workspace_parts(agent, include_probe=not _probe_volatile)
     # ── Context tier (project/worktree-dependent, may change between sessions) ──
     context_parts: list[str] = []
     # ephemeral_system_prompt is injected at API-call time only, never cached.
@@ -799,6 +809,14 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # prefix then stays byte-identical across every profile (and home) on the host.
     volatile_parts.append(_active_profile_line(agent))
     volatile_parts.append(_timestamp_line(agent))
+    if _probe_volatile:
+        try:
+            from tools.env_probe import get_environment_probe_line
+            _probe_line = get_environment_probe_line()
+            if _probe_line:
+                volatile_parts.append(_probe_line)
+        except Exception:
+            pass  # Probe failure must never block prompt build.
     # Keep the renderer-owned runtime anchor after all user/plugin prose so quoted
     # host examples cannot shadow it during persisted-prompt validation.
     if environment_hints:

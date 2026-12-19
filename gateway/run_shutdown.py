@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- storm root fix (19.12): structural service-notice marking at the existing shutdown-notice funnel (_send_notice_logged); the machinery lives in the sibling gateway/service_echo_guard.py, the added lines are a minimal branch + imports
 """Stop/drain/restart, scale-to-zero and active-work accounting methods for GatewayRunner.
 
 Split out of ``gateway/run.py``; bound onto ``GatewayRunner`` via the MRO.
@@ -918,9 +919,13 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
     ) -> bool:
         """``adapter.send`` whose failure is debug-logged as ``fmt % (platform, chat, error)`` — ``fail_fmt``
         for success=False, ``raise_fmt`` (default ``fail_fmt``) for a raise; True only on a delivered send.
-        Every shutdown notice races live turns, so it always carries the interim marker (#98432)."""
+        Every shutdown notice races live turns, so it always carries the interim marker (#98432).
+        The structural [svc:shutdown] tail rides this funnel: every shutdown/restart notice
+        leaves marked, so a peer gateway re-ingesting it drops before minting a turn."""
         from gateway.run import _interim_metadata
+        from gateway.service_echo_guard import mark_service_notice
         kw["metadata"] = _interim_metadata(kw.get("metadata"))
+        msg = mark_service_notice(msg, "shutdown")
         try:
             result = await adapter.send(chat_id, msg, **kw)
         except Exception as e:

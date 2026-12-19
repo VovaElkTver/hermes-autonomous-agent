@@ -38,7 +38,20 @@ QUEUE_FULL_REPLY = service_form('⏳ Too many messages are already waiting in th
                     'send this again after the current reply.')
 
 
-async def admit_message(authority, event):
+def _peer_echo_drop(event):
+    """Peer-echo breaker gate (task 4): None = admit; otherwise the drop reason.
+    Consecutive peer-bot turns per room stop at K (flag gateway.peer_echo_guard,
+    default OFF). Drops are silent in the room — a reply is fuel — one log line
+    plus the 'breaker' cause counter."""
+    from gateway.peer_echo_guard import admit_gate
+    drop = admit_gate(event)
+    if drop is not None:
+        logger.info("admission: peer-echo breaker dropped %s (%s)",
+                    getattr(event, 'message_id', '?'), drop)
+    return drop
+
+
+async def admit_message(authority, event):  # health: allow CC -- task 4 peer-echo breaker adds one admission branch at this funnel; machinery lives in sibling gateway/peer_echo_guard.py (waiver pattern of the 19.12 storm fix at base.py)
     # Д7(б): an unaddressed message from a registered peer bot never enters the queue,
     # independent of the operator's require_mention opt-in (form-storm 28.11: two gateways
     # of this fork trained each other's queue/pause forms 30+ times a minute). Addressing
@@ -52,17 +65,22 @@ async def admit_message(authority, event):
         logger.info("admission: unaddressed peer-bot message %s dropped (Д7)",
                     getattr(event, 'message_id', '?'))
         return None
-    # TZ-echo (02.12): a bare gateway service form is never a human request, whoever
-    # carried it back — self-transport or a peer gateway re-ingesting the notice (the
-    # 773-echo-session storm). Dropped before admit_native: no turn, no session, no lease.
-    from gateway.service_echo_guard import notice_template_id
-    echo_family = notice_template_id(getattr(event, 'text', '') or '')
-    if echo_family is not None:
-        # The family id is the read-back handle for the per-family drop counters
-        # (echo-guard v2 gap-list 03.12: holo_in/work_in/branch_in vs echo_drop).
-        logger.info("admission: service-echo %s dropped family=%s "
-                    "(TZ-echo: service form is not a turn)",
-                    getattr(event, 'message_id', '?'), echo_family)
+    # Storm root fix (19.12) + TZ-echo (02.12): a service notice entering inbound —
+    # structural [svc:<family>] tail first (dictionary-agnostic), regex dictionary as
+    # layer 2 for unmarked legacy forms — never reaches admit_native: no turn, no
+    # session, no lease (the 773-echo-session storm). Human quotes keep their turn:
+    # decoration (in-reply block, "> " fallback lines) is stripped before the marker
+    # check. The family id is the read-back handle for the per-family drop counters.
+    from gateway.service_echo_guard import service_notice_admission_drop
+    drop = service_notice_admission_drop(getattr(event, 'text', '') or '')
+    if drop is not None:
+        family, marked = drop
+        from gateway.peer_echo_guard import record_cause
+        record_cause("marker" if marked else "regex")  # counter only, flag-independent
+        logger.info("admission: service-%s %s dropped family=%s",
+                    "notice" if marked else "echo", getattr(event, 'message_id', '?'), family)
+        return None
+    if _peer_echo_drop(event) is not None:
         return None
     # Bounded relays (hive port): agent-to-agent chatter gets a hop budget, a
     # fan-out cap and self-exclusion; suppressions are logged, never silent.

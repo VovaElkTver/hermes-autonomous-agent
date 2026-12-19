@@ -8,6 +8,7 @@ import pytest
 from agent.conversation_compression import CONTEXT_OVERFLOW_BLOCKED_WARNING_TEMPLATE
 from gateway.config import Platform
 from gateway.run import _prepare_gateway_status_message
+from gateway.service_echo_guard import mark_service_notice
 
 
 @pytest.mark.parametrize(
@@ -61,9 +62,10 @@ def test_blocked_overflow_warning_through_production_callback(chat_type):
         await asyncio.to_thread(emit)
 
     asyncio.run(exercise())
+    marked = mark_service_notice(warning, "diagnostic")
     assert delivered == (
         [] if chat_type == "group" else
-        [("destination", warning, {"thread_id": "topic"})]
+        [("destination", marked, {"thread_id": "topic"})]
     )
 
 
@@ -75,7 +77,7 @@ def test_blocked_overflow_warning_stays_visible_in_dm_and_raw_surfaces():
         _prepare_gateway_status_message(
             Platform.TELEGRAM, "warn", warning, "dm"
         )
-        == warning
+        == mark_service_notice(warning, "diagnostic")
     )
     for platform in ("local", "api_server", "webhook", "msgraph_webhook"):
         assert (
@@ -96,7 +98,7 @@ def test_similar_blocked_overflow_text_is_not_suppressed(affix):
         _prepare_gateway_status_message(
             Platform.TELEGRAM, "warn", message, "group"
         )
-        == message.strip()
+        == mark_service_notice(message.strip(), "diagnostic")
     )
 
 
@@ -125,7 +127,7 @@ def test_malformed_token_counts_are_not_suppressed(tokens):
         _prepare_gateway_status_message(
             Platform.TELEGRAM, "warn", warning, "group"
         )
-        == warning
+        == mark_service_notice(warning, "diagnostic")
     )
 
 

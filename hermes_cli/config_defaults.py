@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- config defaults data table; the 19.12 storm fixes each add one flat config block (service-notice marking, peer-echo breaker, task 4); machinery lives in siblings (service_echo_guard, peer_echo_guard), the file is a dict of defaults
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
@@ -297,6 +298,12 @@ DEFAULT_CONFIG = {
         # something non-default is detected (no pip module, pip/python mismatch, PEP 668 without
         # uv); zero tokens when clean. Skipped for docker/modal/ssh backends (own probe).
         "environment_probe": True,
+        # Race fix (task 4 step 0): the probe warms off-thread; a slow probe makes the
+        # first prompt build fail open (""), and the line lands in the stable/context
+        # tier only on a later rebuild — rewriting a cacheable tier mid-session and
+        # breaking the longest-prefix cache. True moves the line to the volatile tail.
+        # Default false keeps the legacy placement byte-identical.
+        "environment_probe_volatile_tier": False,
         # Bot Mode teammate-messaging protocol section (silent unless desktop Bot Mode manages it).
         "bot_mode_protocol": True,
         # Embedder-supplied text appended to the system prompt's environment-hints block, so a host
@@ -2054,6 +2061,14 @@ DEFAULT_CONFIG = {
         # Tools whose own contracts already bound/paginate output; never cut again.
         "exempt_tools": ["read_file", "execute_code", "session_search", "ccr_retrieve", "search_files", "skill_view"],
     },
+    # Task 5: untrusted-wrap extension — read_file/search_files/terminal results are wrapped in
+    # the nonce'd untrusted block when the touched path/cwd is outside the session project root
+    # (foreign checkout, download, mount). Content stays byte-exact inside the wrapper (the nonce,
+    # not sanitisation, is the boundary). Opt-in: default OFF is a zero-work passthrough; the
+    # stable tier (system prompt / context files) is deliberately untouched.
+    "untrusted_wrap_extension": {
+        "enabled": False,
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
@@ -2291,6 +2306,12 @@ DEFAULT_CONFIG = {
         "allow_all_users": False,
         # Bot-to-bot loop guard: max_events per window before a cooldown; max_hops bot messages per exchange.
         "bot_loop_guard": {"enabled": True, "max_events": 20, "window_seconds": 300, "cooldown_seconds": 600, "max_hops": 4, "bot_replies_expect_reply": False},
+        # Peer-bot echo breaker (task 4; incident 17.12: 4 gateways trained each
+        # other 645 msgs/7 min). Every turn final carries a [bot:<identity>] tail;
+        # per room, K consecutive bot turns (marker or platform sender_is_bot flag)
+        # trip a silent breaker — drops are logged, never answered. A human message
+        # or the TTL reopens the chain. Default OFF.
+        "peer_echo_guard": {"enabled": False, "max_consecutive_bot_turns": 8, "chain_ttl_seconds": 600},
         # Startup-liveness watchdog: stdlib-only daemon thread armed at process entry that
         # hard-exits 75 if the loop isn't live within the deadline. Armed before config loads, so
         # run_gateway() bridges these to HERMES_STARTUP_WATCHDOG / HERMES_STARTUP_WATCHDOG_TIMEOUT_S
