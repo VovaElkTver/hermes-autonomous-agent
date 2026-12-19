@@ -219,6 +219,16 @@ def _head_tail_with_footer(summary: str, cap: int, spill_path: Optional[str]) ->
     nl = tail.find("\n")
     if 0 <= nl < tail_budget * 0.5:
         tail = tail[nl + 1:]
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
+    body = head + "\n\n[... middle omitted — see footer ...]\n\n" + tail
+    if _unified():
+        if spill_path:
+            marker = _render("file", shown=f"{len(head)}+{len(tail)}", total=original_len,
+                             via=f"read_file:{spill_path}", more=True)
+        else:
+            marker = _render("elided", shown=f"{len(head)}+{len(tail)}", total=original_len,
+                             via="none", more=False)
+        return body + "\n" + marker
     footer_lines = [
         "", "─" * 8 + " [SUMMARY TRUNCATED] " + "─" * 8,
         f"Showing {len(head):,} chars (head) + {len(tail):,} chars (tail) "
@@ -235,7 +245,7 @@ def _head_tail_with_footer(summary: str, cap: int, spill_path: Optional[str]) ->
     else:
         footer_lines.append("Full output could not be stored to disk; the head+tail above is all that was preserved.")
     footer_lines.append("─" * 37)
-    return head + "\n\n[... middle omitted — see footer ...]\n\n" + tail + "\n".join(footer_lines)
+    return body + "\n".join(footer_lines)
 
 def _parent_prompt_size_tokens(parent_agent) -> Optional[int]:
     """The parent's current prompt size: the aggregator's own last ``prompt_tokens`` (pre-MoA-fold), else

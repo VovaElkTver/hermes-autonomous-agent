@@ -286,6 +286,10 @@ def build_catalog_listing_with_form(
         """Render one server's block. mode: 'full' | 'names' | 'summary'."""
         tools = sorted(groups[label])
         if mode == "summary":
+            from agent.truncation_markers import render as _render, unified_enabled as _unified
+            if _unified():
+                return (f"{label} ({len(tools)} tools)\n"
+                        + _render("elided", via="tool_search", more=True))
             return (f"{label} ({len(tools)} tools — names not listed; "
                     f"discover via `{TOOL_SEARCH_NAME}`)")
         if mode == "full":

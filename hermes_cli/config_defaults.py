@@ -2061,6 +2061,11 @@ DEFAULT_CONFIG = {
         # Tools whose own contracts already bound/paginate output; never cut again.
         "exempt_tools": ["read_file", "execute_code", "session_search", "ccr_retrieve", "search_files", "skill_view"],
     },
+    # Task 6b: unified truncation marker. When ON, every truncation/persist footer becomes a
+    # single self-describing last line ([hermes-trunc kind=… shown=… total=… via=… more=… n=…]).
+    # OFF (default): every site keeps its legacy formatter byte-for-byte. Legacy formats are
+    # permanent — old history rows are never rewritten and both formats stay readable.
+    "tool_markers": {"unified": False},
     # Task 5: untrusted-wrap extension — read_file/search_files/terminal results are wrapped in
     # the nonce'd untrusted block when the touched path/cwd is outside the session project root
     # (foreign checkout, download, mount). Content stays byte-exact inside the wrapper (the nonce,

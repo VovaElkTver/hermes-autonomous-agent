@@ -250,9 +250,15 @@ def ensure_no_accept_key_in_schema(tools: Any) -> bool:
 # ── the gate ────────────────────────────────────────────────────────────────
 
 
-def _refusal_message(output_chars: int) -> str:
+def _refusal_message(output_chars: int, tool_name: str = "") -> str:
     """Marker + the two opt-ins named in the message itself (donor oversized_output_refusal:
     the key is not in any schema, so the refusal message is where the model learns it)."""
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
+    if _unified():
+        # ON: the marker IS the whole message (design: withheld = marker only); the via
+        # carries the consent contract (repeat the same call with the accept key).
+        return _render("withheld", total=output_chars,
+                       via=f"repeat:{tool_name}+{ACCEPT_LARGE_OUTPUT_KEY}", more=False)
     return (
         f"{OUTPUT_WITHHELD_MARKER}: this result is {output_chars:,} characters, above the "
         f"{threshold_chars():,}-character withhold threshold, so it was not returned. "
@@ -268,7 +274,12 @@ def _refusal_message(output_chars: int) -> str:
 
 
 def _is_marker_text(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith(OUTPUT_WITHHELD_MARKER)
+    if isinstance(value, str) and value.startswith(OUTPUT_WITHHELD_MARKER):
+        return True
+    if not isinstance(value, str):
+        return False
+    from agent.truncation_markers import MARKER_PREFIX, looks_like_marker, unified_enabled
+    return unified_enabled() and MARKER_PREFIX in value and looks_like_marker(value)
 
 
 def text_view(content: ToolResultContent) -> str:
@@ -307,7 +318,7 @@ def maybe_withhold(agent, tool_name: str, args: Any, result: Any, *, is_error: b
             "withheld oversized tool result: %s (%d chars > %d threshold)",
             tool_name, len(result), threshold_chars(),
         )
-        return _refusal_message(len(result))
+        return _refusal_message(len(result), tool_name)
     except Exception as exc:  # fail-open: a broken gate must never break the tool path
         logger.debug("withhold gate skipped for %s: %s", tool_name, exc)
         return result

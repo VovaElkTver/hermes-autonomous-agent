@@ -27,6 +27,7 @@ import os
 import re
 import tempfile
 from typing import Any, Optional
+from agent.truncation_markers import looks_like_marker
 
 # Matches the footer marker; the same token guards idempotency (re-compression skip).
 # Anchored on the footer's fixed prose: the hash is NOT followed by ``]`` in the real
@@ -136,7 +137,8 @@ def maybe_compress(name: str, content: Any) -> Any:
         return content
     cfg = _cfg()
     min_chars, head, tail, exempt = _params(cfg)
-    if name in exempt or len(text) < min_chars or _MARKER_RE.search(text):
+    if (name in exempt or len(text) < min_chars or _MARKER_RE.search(text)
+            or looks_like_marker(text)):
         return content
     try:
         omitted = len(text) - head - tail
@@ -149,6 +151,10 @@ def maybe_compress(name: str, content: Any) -> Any:
         if len(view) + len(footer_tpl) >= len(text):
             return content  # never-grows: compression must pay for itself
         h = store(text)
+        from agent.truncation_markers import render as _render, unified_enabled as _unified
+        if _unified():
+            return view + "\n" + _render("ccr", shown=f"{head}+{tail}", total=len(text),
+                                         via=f"ccr_retrieve:{h}", more=True)
         footer = footer_tpl.replace("XXXXXXXXXXXXXXXX", h).replace("HASH", h)
         return view + footer
     except Exception:
