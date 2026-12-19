@@ -98,11 +98,21 @@ def identity_generation() -> int:
     """
     raw = _identity_block().get("generation")
     if raw in (None, ""):
-        return 0
+        seed = 0
+    else:
+        try:
+            seed = max(0, int(raw))
+        except (TypeError, ValueError):
+            seed = 0
+    # Genome doctrine (Architect, 20 Dec 2026): the deployed code itself
+    # determines the generation at boot time; the config value is only a
+    # first-boot seed.  Any failure here degrades to the config seed.
     try:
-        return max(0, int(raw))
-    except (TypeError, ValueError):
-        return 0
+        from hermes_cli.genome import boot_generation  # noqa: WPS433
+
+        return boot_generation(seed)
+    except Exception:
+        return seed
 
 
 def node_identity() -> str:

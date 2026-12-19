@@ -5,6 +5,9 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
+# Test THIS checkout's code, never an installed shadow copy.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 # Create a temp HERMES_HOME with identity config
 tmp = tempfile.mkdtemp(prefix="hermes-testhome-")
 os.environ["HERMES_HOME"] = tmp
@@ -71,7 +74,13 @@ from hermes_cli.identity_resolver import (
 )
 
 results["identity_generation"] = identity.identity_generation()
-assert results["identity_generation"] == 0, f"Default generation: expected 0, got {results['identity_generation']}"
+from hermes_cli.genome import GENOME_FILENAME, parse_genome
+
+_expected_default = parse_genome(Path(__file__).resolve().parents[1] / GENOME_FILENAME)
+assert results["identity_generation"] == _expected_default, (
+    f"Default generation: expected genome-derived {_expected_default}, "
+    f"got {results['identity_generation']}"
+)
 print(f"PASS: identity.generation default = {results['identity_generation']}")
 
 # 5a. Legacy 7-field line parses with generation=0 (no marker = ancient signal)

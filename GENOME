@@ -1,0 +1,6 @@
+# Agent genome — fleet-wide generation marker carried by the code itself.
+# Bump this number in the same commit/merge as a mass code update;
+# boot-time resolver adopts it and persists the derivation into
+# <HERMES_HOME>/genome_state.json (hermes_cli/genome.py).
+generation: 2
+wave: 2026-12-20 (.100 task8c + -next ETI v0.2 merges)
