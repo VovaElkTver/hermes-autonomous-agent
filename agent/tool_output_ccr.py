@@ -29,7 +29,9 @@ import tempfile
 from typing import Any, Optional
 
 # Matches the footer marker; the same token guards idempotency (re-compression skip).
-_MARKER_RE = re.compile(r"\[ccr:([0-9a-f]{16})\]")
+# Anchored on the footer's fixed prose: the hash is NOT followed by ``]`` in the real
+# footer, so a ``\[ccr:HASH\]`` regex would never fire and marked content re-compressed.
+_MARKER_RE = re.compile(r"\[ccr:([0-9a-f]{16}) — full output cached")
 
 # Tools whose output contracts already bound/paginate the payload — cutting them again
 # would break their own continuation semantics (offset/next_offset, head/tail notices).
