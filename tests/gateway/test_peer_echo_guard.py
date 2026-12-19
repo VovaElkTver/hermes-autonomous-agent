@@ -297,3 +297,32 @@ def test_cause_metrics_marker_and_regex(guard, monkeypatch):
     asyncio.run(_admit(_event(
         "Stopped before this turn started. Your message was not processed.", mid="$s2")))
     assert guard.cause_counts()["regex"] == before["regex"] + 1
+
+
+# ---------------------------------------------------------------- (g) svc-note neutrality (task 7b)
+
+def test_svc_note_is_neutral_in_chain(guard, monkeypatch):
+    """K-1 bot turns → marked svc-note → one more bot turn: the breaker trips at
+    K and the svc-note counts as neither bot turn nor human. The marked notice
+    is dropped by the service guard BEFORE admit_gate runs (session_ingress.py:
+    service drop at admit_message:74-82 precedes _peer_echo_drop at :83), so
+    note_human never sees it. Reordering the admission funnel breaks this test:
+    the svc-note would fall into the fail-open human branch and reset the chain.
+    """
+    if guard is None:
+        pytest.fail("guard module missing")
+    k = 4
+    _enable(guard, monkeypatch, k=k)
+    from gateway.service_echo_guard import mark_service_notice
+    for i in range(k - 1):
+        assert asyncio.run(_admit(
+            _event(f"turn {i}\n[bot:alpha]", profile="beta", mid=f"$b{i}")))
+    assert guard.chain_hops("room1") == k - 1
+    assert asyncio.run(_admit(
+        _event(mark_service_notice("restarting", "task-stalled"), mid="$s"))) is False
+    assert guard.chain_hops("room1") == k - 1  # neutral: no count, no reset
+    assert asyncio.run(_admit(
+        _event(f"turn {k}\n[bot:alpha]", profile="beta", mid=f"$b{k}")))
+    assert guard.chain_hops("room1") == k  # trips at exactly K
+    assert asyncio.run(_admit(
+        _event("after trip\n[bot:alpha]", profile="beta", mid="$bX"))) is False

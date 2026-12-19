@@ -473,6 +473,10 @@ def make_tool_result_message(
     wrapped = _maybe_wrap_untrusted(name, _maybe_append_elision_notice(name, content))
     from agent.tool_result_trust import maybe_extend
     wrapped = maybe_extend(name, wrapped, tool_args, terminal_cwd)
+    # task 8b P2: structural external signals (untrusted wrap / provenance label /
+    # delegate trace with observed categories) open the memory provenance window.
+    from agent.memory_provenance import note_external_signal
+    note_external_signal(wrapped)
     message = stamp_message_timestamp({
         "role": "tool",
         "name": name,

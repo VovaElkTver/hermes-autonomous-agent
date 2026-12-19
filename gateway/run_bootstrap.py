@@ -396,6 +396,7 @@ def _start_gateway_periodic_threads(runner):
             from hermes_events import Clock, EventProcessor, EventStore, Registry
             from hermes_events.handlers import register_code_owned_handlers
             from hermes_events.dispatcher_handlers import register_skill_health_handlers
+            from hermes_events.task_watchdog_handlers import register_task_watchdog_handlers, task_boot_scan
 
             _ev_clock = Clock()
             _ev_registry = Registry(_ev_clock, store=EventStore())
@@ -406,6 +407,13 @@ def _start_gateway_periodic_threads(runner):
             # Skill-health dispatcher pump (Layer B, 12.12): daily pass selection_log
             # → ctl_followup; gate skill_health.dispatcher.enabled (default false).
             register_skill_health_handlers(_ev_registry)
+            # tasks_kernel stalled-task watchdog (task 7): periodic queue scan on
+            # this same ticker; gate tasks_kernel.watchdog.enabled (default false).
+            register_task_watchdog_handlers(_ev_registry)
+            # Boot-scan (task 7b): running rows belonged to the dead process —
+            # reconcile them to stalled at startup, before the ticker's first
+            # periodic scan. Same flag; the surrounding try keeps it fail-open.
+            task_boot_scan()
             _ev_journal_dir = get_hermes_home() / "events"
             _ev_journal_dir.mkdir(parents=True, exist_ok=True)
             _events_processor = EventProcessor(

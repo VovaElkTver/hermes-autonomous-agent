@@ -40,6 +40,11 @@ DEFAULT_EXEMPT_TOOLS = frozenset({
     "read_file", "execute_code", "session_search", "ccr_retrieve", "search_files",
 })
 
+# Delegate results are one JSON document whose own contract forbids head+tail cuts: a cut
+# breaks the JSON for strict consumers and would eat the task-5b provenance field. Code-side
+# set (not config ``exempt_tools``) so it holds for existing configs that override the list.
+ALWAYS_EXEMPT_TOOLS = frozenset({"delegate_task"})
+
 _MIN_CHARS_FLOOR = 512          # below this, compression never pays off meaningfully
 _STORE_SUBPATH = ("cache", "ccr")  # under HERMES_HOME, same family as documents cache
 
@@ -137,7 +142,7 @@ def maybe_compress(name: str, content: Any) -> Any:
         return content
     cfg = _cfg()
     min_chars, head, tail, exempt = _params(cfg)
-    if (name in exempt or len(text) < min_chars or _MARKER_RE.search(text)
+    if (name in exempt or name in ALWAYS_EXEMPT_TOOLS or len(text) < min_chars or _MARKER_RE.search(text)
             or looks_like_marker(text)):
         return content
     try:

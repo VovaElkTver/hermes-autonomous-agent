@@ -714,6 +714,13 @@ def _execute_remote(code: str, task_id: Optional[str], enabled_tools: Optional[l
 # ---- Main entry point ----
 
 
+def _stamp_provenance(text: str) -> str:
+    """Task 5b: label code execution output. source stays unknown: the script's
+    inputs (direct network, files, RPC tool calls) are not cheaply observable, and
+    stdout strings or code promises are never treated as provenance."""
+    from agent.result_provenance import UNKNOWN, stamp_json_result
+    return stamp_json_result(text, "execute_code", UNKNOWN)
+
 def execute_code(
     code: str,
     task_id: Optional[str] = None,
@@ -799,15 +806,15 @@ def execute_code(
         clear_current_thread_interrupt()
     from hermes_cli.observability.shared_metrics_loop import record_execution_backend
     if env_type != "local":
-        return record_execution_backend("code", "remote", _execute_remote(code, task_id, enabled_tools, reset=bool(reset),
-                                                                         session_id=session_id, turn_id=turn_id))
+        return _stamp_provenance(record_execution_backend("code", "remote", _execute_remote(
+            code, task_id, enabled_tools, reset=bool(reset), session_id=session_id, turn_id=turn_id)))
     from tools.interrupt import is_interrupted as _is_interrupted
     # Session kernels are always on locally (one interpreter per conversation); the guards above
     # already ran for this cell, and the kernel path shares env builder, RPC server and redaction.
     from tools.code_kernel import execute_in_session_kernel
     _cfg = _load_config()
     _mode = _get_execution_mode()
-    return record_execution_backend("code", "local", execute_in_session_kernel(
+    return _stamp_provenance(record_execution_backend("code", "local", execute_in_session_kernel(
         code, task_id=task_id or "", mode=_mode, child_python=_resolve_child_python(_mode),
         child_cwd=_resolve_child_cwd(_mode, "", task_id=task_id or ""),
         sandbox_tools=frozenset(_sandbox_tools_for(enabled_tools)),
@@ -815,7 +822,7 @@ def execute_code(
         max_tool_calls=_cfg.get("max_tool_calls", DEFAULT_MAX_TOOL_CALLS),
         reset=bool(reset), is_interrupted=_is_interrupted,
         session_id=session_id, turn_id=turn_id,
-    ))
+    )))
 
 
 def _kill_process_group(proc, escalate: bool = False):

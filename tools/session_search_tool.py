@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from datetime import datetime, timezone, UTC
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 from hermes_state_common import _BOUNDARY_END_REASONS
 from hermes_time import safe_strftime
@@ -102,6 +102,62 @@ def _ok(**payload) -> str:
 
 def _is_compaction_summary(content: str) -> bool:
     return bool(content) and content.lstrip().startswith(_COMPACTION_PREFIXES)
+
+
+_EXTERNAL_TOOL_PREFIXES = ("web_", "browser_", "mcp_", "delegate_task")
+
+
+def _payload_dicts(payload: Any) -> Iterator[dict[str, Any]]:
+    """Every dict inside a (possibly nested) payload: result rows, message rows, meta blocks."""
+    stack: list[Any] = [payload]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            yield cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+
+
+def _session_source_status(result: dict[str, Any]) -> str:
+    """Task 5b: session_history plus observed flags. ``external``: rows carrying
+    web/browser/mcp/delegation tool content. ``unknown``: compacted or lossy rows,
+    or session metadata missing — never a verified-local claim."""
+    from agent.result_provenance import UNKNOWN
+    if not result.get("success", True) or result.get("error"):
+        return UNKNOWN
+    external = unknown = False
+    for row in _payload_dicts(result):
+        tool_name = row.get("tool_name")
+        if isinstance(tool_name, str) and tool_name.startswith(_EXTERNAL_TOOL_PREFIXES):
+            external = True
+        content = row.get("content")
+        if isinstance(content, str) and _is_compaction_summary(content):
+            unknown = True
+        if "source" in row and row["source"] in (None, "", "unknown"):
+            unknown = True
+    parts = ["session_history"]
+    if external:
+        parts.append("external")
+    if unknown:
+        parts.append("unknown")
+    return ",".join(parts)
+
+
+def _stamp_session_provenance(text: str) -> str:
+    """Add the provenance label to a serialized session_search payload; OFF (or
+    non-object JSON) passes the text through byte-identical."""
+    from agent.result_provenance import enabled, render
+    if not enabled():
+        return text
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    if not isinstance(payload, dict):
+        return text
+    payload["provenance"] = render("session_search", _session_source_status(payload))
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def _resolve_to_parent(db, session_id: str) -> tuple[str, bool]:
@@ -644,9 +700,9 @@ def session_search(query: str = "", role_filter: str | None = None, limit: int |
             return tool_error(format_session_db_unavailable(), success=False)
         owned_dbs.append(db)
     try:
-        return _dispatch(query, role_filter, limit, db, current_session_id, session_id,
-                         around_message_id, window, sort, profile, detail,
-                         after=after, before=before, exclude_session_ids=exclude_session_ids)
+        return _stamp_session_provenance(_dispatch(query, role_filter, limit, db, current_session_id, session_id,
+                                                   around_message_id, window, sort, profile, detail,
+                                                   after=after, before=before, exclude_session_ids=exclude_session_ids))
     finally:
         for owned_db in reversed(owned_dbs):
             _quiet(lambda: release_or_close(owned_db), None, "Failed to close session_search SessionDB")

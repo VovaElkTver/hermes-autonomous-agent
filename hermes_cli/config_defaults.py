@@ -134,6 +134,16 @@ DEFAULT_CONFIG = {
     # default: the manifest only TRACKS runs the wake seam already started — it
     # never schedules (cron law). Rollback = enabled: false here.
     "overnight": {"manifest": {"enabled": True}},
+    # tasks_kernel stalled-task watchdog (task 7): a periodic hermes_events handler
+    # flags queue heads without progress (running > T, wait_human > T_wait) as
+    # stalled and notifies the owner once per threshold with a doubling backoff
+    # (cap per scan). No LLM, no task work; revival is owner-event-only
+    # (skip/emit/cancel). Default OFF (INERT): the handler exits before the DB.
+    "tasks_kernel": {"watchdog": {"enabled": False,
+                                  "stall_threshold_s": 1800.0,
+                                  "wait_threshold_s": 86400.0,
+                                  "scan_period_s": 300.0,
+                                  "notify_cap": 10}},
     # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
     # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
     # and planning artifact search. ON by default (primary toolkit, Vovak 2026-12-13);
@@ -2072,6 +2082,19 @@ DEFAULT_CONFIG = {
     # not sanitisation, is the boundary). Opt-in: default OFF is a zero-work passthrough; the
     # stable tier (system prompt / context files) is deliberately untouched.
     "untrusted_wrap_extension": {
+        "enabled": False,
+    },
+    # Task 5b: structural provenance labels for delegate_task / execute_code / session_search
+    # results — a [hermes-provenance producer=… source=… n=…] metadata field computed from
+    # harness observations (tool traces, DB rows), never parsed from result text. OFF (default):
+    # every seam is a zero-work passthrough — byte-identical output, no label field, no new state.
+    "result_provenance": {
+        "enabled": False,
+    },
+    # Task 8b: structural origin labels on built-in memory entries (MEMORY.md/USER.md) —
+    # "[hermes-memory origin=… by=…]\\n<body>", minimum-trust merges, human-only promotion.
+    # OFF (default): every seam is a zero-work passthrough — byte-identical store files.
+    "memory_provenance": {
         "enabled": False,
     },
     # Tool Search replaces deferred tools in the model-facing array with the

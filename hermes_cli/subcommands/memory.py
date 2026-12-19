@@ -42,4 +42,16 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
     _reset_parser.add_argument(
         "--target", choices=["all", "memory", "user"], default="all",
         help="Which store to reset: 'all' (default), 'memory', or 'user'")
+    _trust_parser = memory_sub.add_parser(
+        "trust", help="Review unlabeled legacy memory entries (memory_provenance)")
+    _trust_sub = _trust_parser.add_subparsers(dest="trust_command")
+    _trust_list = _trust_sub.add_parser("list", help="List unlabeled entries awaiting review")
+    _trust_list.add_argument("--target", choices=["memory", "user"], default="memory",
+                             help="Which store to list (default: memory)")
+    _trust_promote = _trust_sub.add_parser(
+        "promote", help="Promote entries to user_explicit (interactive human terminal only)")
+    _trust_promote.add_argument("--target", choices=["memory", "user"], default="memory",
+                                help="Which store to promote in (default: memory)")
+    _trust_promote.add_argument("--match", default=None,
+                                help="Body substring to match (promotes ALL matches)")
     memory_parser.set_defaults(func=cmd_memory)

@@ -1250,6 +1250,12 @@ def build_turn_context(
         persist_user_timestamp, persist_user_platform_id,
     )
     _reset_per_turn_agent_state(agent)
+    # task 8b P2: bind the turn agent for external-signal marking; a non-bot message
+    # closes the previous external window (bot-to-bot chains keep it open).
+    from agent.memory_provenance import bind_turn_agent, clear_external_window, enabled as _prov_enabled
+    if _prov_enabled():
+        bind_turn_agent(agent)
+        clear_external_window(agent, turn_author)
 
     _preview_text = summarize_user_message_for_log(user_message)
     _msg_preview = _preview_text[:80] + ("..." if len(_preview_text) > 80 else "")
