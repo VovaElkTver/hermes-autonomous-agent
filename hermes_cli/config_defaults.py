@@ -297,6 +297,12 @@ DEFAULT_CONFIG = {
         # something non-default is detected (no pip module, pip/python mismatch, PEP 668 without
         # uv); zero tokens when clean. Skipped for docker/modal/ssh backends (own probe).
         "environment_probe": True,
+        # Race fix (task 4 step 0): the probe warms off-thread; a slow probe makes the
+        # first prompt build fail open (""), and the line lands in the stable/context
+        # tier only on a later rebuild — rewriting a cacheable tier mid-session and
+        # breaking the longest-prefix cache. True moves the line to the volatile tail.
+        # Default false keeps the legacy placement byte-identical.
+        "environment_probe_volatile_tier": False,
         # Bot Mode teammate-messaging protocol section (silent unless desktop Bot Mode manages it).
         "bot_mode_protocol": True,
         # Embedder-supplied text appended to the system prompt's environment-hints block, so a host
