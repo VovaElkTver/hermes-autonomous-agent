@@ -53,11 +53,18 @@ def load_on_disk_store() -> MemoryStore:
         config = load_config() or {}
         mem_cfg = get_builtin_memory_config(config)
         memory_enabled, user_profile_enabled = get_builtin_memory_store_flags(config)
+        # task 8b: agentless writes (gateway /memory, CLI) carry the same origin labels as
+        # agent writes; MemoryProvenance(None) resolves to agent_inferred/assistant_tool.
+        prov = None
+        from agent.memory_provenance import MemoryProvenance, enabled as _prov_enabled
+        if _prov_enabled():
+            prov = MemoryProvenance(None)
         store = MemoryStore(int(mem_cfg.get("memory_char_limit", 2200)), int(mem_cfg.get("user_char_limit", 1375)),
                             memory_enabled=memory_enabled, user_profile_enabled=user_profile_enabled,
                             topic_gate=bool(mem_cfg.get("topic_gate", False)),
                             topic_registry=mem_cfg.get("topic_registry"),
-                            auto_retention=bool(mem_cfg.get("auto_retention", True)))
+                            auto_retention=bool(mem_cfg.get("auto_retention", True)),
+                            provenance=prov)
     except Exception:
         store = MemoryStore()  # config optional — fall back to defaults rather than break /memory
     store.load_from_disk()

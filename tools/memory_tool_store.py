@@ -170,6 +170,68 @@ def _stale_entry_message(entry: str) -> str:
             f"pending record has been preserved.")
 
 
+def _prov_arriving(prov: Any, text: str) -> str:
+    """Harness-labeled arriving content (task 8b ON): P6 neutralizes the label token first."""
+    from agent.memory_provenance import neutralize_label_token, render_label
+    return render_label(prov.new_content_origin(), prov.created_by()) + "\n" + neutralize_label_token(text)
+
+
+def _prov_add_entry(working: list[str], content: str, prov: Any) -> None:
+    """ON add: dedupe in body space (Q3), then append a harness-labeled entry."""
+    from agent.memory_provenance import split_entry
+    if any(split_entry(e)[2] == content for e in working):  # idempotent -- skip duplicate
+        return
+    working.append(_prov_arriving(prov, content))
+
+
+def _prov_merge_write(working: list[str], idx: int, act: str, content: str, old_text: str,
+                      pos: str, prov: Any) -> tuple[Optional[str], str, Optional[str]]:
+    """ON replace/patch: merge the old entry and the new content at MINIMUM trust (P4),
+    harness-labeled. ``(error, failure class, patched entry or None)``."""
+    from agent.memory_provenance import min_origin, render_label, split_entry
+    old_origin, _, old_body = split_entry(working[idx])
+    origin = min_origin(old_origin, prov.new_content_origin())
+    by = prov.created_by()
+    if act == "replace":
+        working[idx:idx + 1] = [render_label(origin, by) + "\n" + content]
+        return None, "none", None
+    patched_body, message, failure_class = _patch_entry(old_body, old_text, content)
+    if patched_body is None:
+        return f"{pos}: {message}", failure_class, None
+    patched = render_label(origin, by) + "\n" + patched_body
+    working[idx:idx + 1] = [patched]
+    return None, "none", patched
+
+
+def _prov_consolidate_floor(working: list[str], ops: list[dict[str, Any]], matched: list,
+                            added_bodies: list[str]) -> None:
+    """P7: batch consolidation — an added entry inherits the MINIMUM trust of the batch's
+    removed constituents (unlabeled ⇒ unknown). Never inferred from text."""
+    from agent.memory_provenance import min_origin, render_label, split_entry
+    removed_origins = [split_entry(m)[0] for op, m in zip(ops, matched)
+                       if op.get("action") == "remove" and m is not None]
+    if not removed_origins:
+        return
+    floor = min_origin(*removed_origins)
+    for body in added_bodies:
+        for pos, e in enumerate(working):
+            o, b, eb = split_entry(e)
+            if eb == body:
+                working[pos] = render_label(min_origin(o, floor), b) + "\n" + eb
+                break
+
+
+def _prov_result_fields(prov: Any, entries: list[str], working: list[str]) -> dict[str, Any]:
+    """Result origin = the minimum trust of everything the batch changed (task 8b ON)."""
+    from agent.memory_provenance import min_origin, split_entry
+    original = set(entries)
+    changed = [e for e in working if e not in original]
+    if not changed:
+        return {}
+    return {"origin": min_origin(*[split_entry(e)[0] for e in changed]),
+            "created_by": prov.created_by()}
+
+
 # Optional third value of an _apply closure: a dict merged into the success payload —
 # e.g. the full text an entry-level replace overwrote, so a whole-entry write is never
 # silent about the loss (#117952). Same convention as _error(**extra).
@@ -189,7 +251,7 @@ class MemoryStore:
     def __init__(self, memory_char_limit: int = 2200, user_char_limit: int = 1375, *,
                  memory_enabled: bool = True, user_profile_enabled: bool = True,
                  topic_gate: bool = False, topic_registry: Optional[str] = None,
-                 auto_retention: bool = True):
+                 auto_retention: bool = True, provenance: Any = None):
         self.memory_entries: list[str] = []
         self.user_entries: list[str] = []
         self.memory_char_limit, self.user_char_limit = memory_char_limit, user_char_limit
@@ -197,6 +259,7 @@ class MemoryStore:
         self.auto_retention = auto_retention
         self.topic_gate = topic_gate
         self.topic_registry = (topic_registry or None) if topic_gate else None
+        self._prov = provenance  # task 8b: MemoryProvenance hook; None ⇒ every branch below is the legacy path
         self._system_prompt_snapshot: dict[str, str] = {"memory": "", "user": ""}
         self._consolidation_failures = 0  # per turn; reset by reset_consolidation_failures()
 
@@ -527,24 +590,41 @@ class MemoryStore:
         content = content.strip()
         if not content:
             return _error("Content cannot be empty.", "missing_content")
+        if self._prov is not None:
+            # P6: neutralize the label token BEFORE the scan — a zero-width forged label
+            # is stored defanged instead of rejected as invisible unicode; the scanner
+            # still sees every other byte of the content unchanged.
+            from agent.memory_provenance import neutralize_label_token
+            content = neutralize_label_token(content)
         if scan_error := _scan_memory_content(content):
             return _error(scan_error, "scan_blocked")
         if target == "memory" and (rule := self._gate_topic(content)):
             return self._topic_add(rule, content)
 
         def _add(entries, limit):
-            if content in entries:
-                return self._success_response(target, "Entry already exists (no duplicate added).")
-            if len(ENTRY_DELIMITER.join(entries + [content])) > limit:
+            if self._prov is not None:
+                from agent.memory_provenance import render_label, split_entry
+                # P4: duplicate by BODY — a same-body re-add never changes the label.
+                if any(split_entry(e)[2] == content for e in entries):
+                    return self._success_response(target, "Entry already exists (no duplicate added).")
+                # P5: the label rides the entry — budget/retention charge it too.
+                entry = render_label(self._prov.new_content_origin(), self._prov.created_by()) + "\n" + content
+            else:
+                if content in entries:
+                    return self._success_response(target, "Entry already exists (no duplicate added).")
+                entry = content
+            if len(ENTRY_DELIMITER.join(entries + [entry])) > limit:
                 if not self.auto_retention:
-                    return self._add_overflow(target, content, limit)
-                entries, evicted = self._retain_to_fit(list(entries), content, limit)
+                    return self._add_overflow(target, entry, limit)
+                entries, evicted = self._retain_to_fit(list(entries), entry, limit)
                 note = "Entry added (retention evicted oldest: " + "; ".join(e[:60] for e in evicted) + ")." if evicted else "Entry added."
-                return entries + [content], note
-            return entries + [content], "Entry added."
+                return entries + [entry], note
+            return entries + [entry], "Entry added."
         # Append-only: skip the drift guard (appending never clobbers foreign
         # content) but still refuse a failed read — add rewrites the WHOLE file.
         resp = self._mutate(target, _add, skip_drift=True)
+        if self._prov is not None and isinstance(resp, dict) and resp.get("success"):
+            self._report_origin(resp, target, content)
         # Gate ON and the topic probe MISSED: say so in the response. A silent
         # global write hides the only signal that the registry lacks a topic for
         # the project being worked on (Вл 09.11: the topicality question must be
@@ -599,9 +679,23 @@ class MemoryStore:
             if isinstance(idx, dict):
                 return idx
             before = entries[idx]
-            after, message, failure_class = _patch_entry(before, old_text, new_text)
-            if after is None:
-                return _error(message, failure_class)
+            if self._prov is not None:
+                # P4: a patch merges the old entry and the new span — MINIMUM trust.
+                # Q3: the span space is the body; the label is harness-rendered.
+                from agent.memory_provenance import (min_origin, neutralize_label_token,
+                                                     render_label, split_entry)
+                old_origin, _, old_body = split_entry(before)
+                origin = min_origin(old_origin, self._prov.new_content_origin())
+                by = self._prov.created_by()
+                after_body, message, failure_class = _patch_entry(
+                    old_body, old_text, neutralize_label_token(new_text))
+                if after_body is None:
+                    return _error(message, failure_class)
+                after = render_label(origin, by) + "\n" + after_body
+            else:
+                after, message, failure_class = _patch_entry(before, old_text, new_text)
+                if after is None:
+                    return _error(message, failure_class)
             patched = entries[:idx] + [after] + entries[idx + 1:]
             new_total = len(ENTRY_DELIMITER.join(patched))
             if new_total > limit:
@@ -609,8 +703,10 @@ class MemoryStore:
                     f"Patch would put memory at {new_total:,}/{limit:,} chars. Shorten the new "
                     f"text, or 'remove' other stale or less important entries to make room "
                     f"(see current_entries below), then retry — all in this turn."))
-            return patched, "Entry patched.", {
-                "patched_entry_before": before, "patched_entry_after": after}
+            extra = {"patched_entry_before": before, "patched_entry_after": after}
+            if self._prov is not None:
+                extra["origin"], extra["created_by"] = origin, by
+            return patched, "Entry patched.", extra
         return self._mutate(target, _apply)
 
     def remove(self, target: str, old_text: str, matched_entry: Optional[str] = None) -> dict[str, Any]:
@@ -618,6 +714,17 @@ class MemoryStore:
         if not old_text.strip():
             return _error("old_text cannot be empty.", "missing_old_text")
         return self._edit(target, old_text.strip(), None, matched_entry)
+
+
+    def _report_origin(self, resp: dict[str, Any], target: str, body: str) -> None:
+        """Attach the stored entry's (origin, created_by) to a success response — ON only,
+        so the mirror metadata can carry what the label actually says."""
+        from agent.memory_provenance import split_entry
+        for e in self._entries_for(target):
+            o, b, eb = split_entry(e)
+            if eb == body:
+                resp["origin"], resp["created_by"] = o, b
+                return
 
     def _locate(self, entries: list[str], old_text: str, verb: str, matched_entry: Optional[str] = None):
         """Index of the entry *old_text* selects, or the error dict the edit returns. A write
@@ -627,13 +734,19 @@ class MemoryStore:
         if matched_entry is not None:
             idx = _pinned_index(entries, matched_entry)
             return idx if idx is not None else _error(_stale_entry_message(matched_entry), "stale_entry")
-        idx, ambiguous = _find_unique_match(entries, old_text)
+        if self._prov is not None:
+            # Q3: the model's old_text space is the body — the label is harness-rendered.
+            from agent.memory_provenance import split_entry
+            view = [split_entry(e)[2] for e in entries]
+        else:
+            view = entries
+        idx, ambiguous = _find_unique_match(view, old_text)
         if ambiguous:
             return _error(f"Multiple entries matched '{old_text}'. Be more specific.", "ambiguous",
                           matches=[entries[i][:80] + ("..." if len(entries[i]) > 80 else "")
-                                   for i in _substring_matches(entries, old_text)])
+                                   for i in _substring_matches(view, old_text)])
         if idx is None:
-            return self._consolidation_failure(_no_match_error(entries, old_text, verb, current_entries=entries))
+            return self._consolidation_failure(_no_match_error(view, old_text, verb, current_entries=view))
         return idx
 
     def resolve_entry(self, target: str, old_text: str, verb: str) -> dict[str, Any]:
@@ -656,31 +769,50 @@ class MemoryStore:
             idx = self._locate(entries, old_text, "replace" if new_content else "remove", matched_entry)
             if isinstance(idx, dict):
                 return idx
-            replaced = entries[:idx] + ([] if new_content is None else [new_content]) + entries[idx + 1:]
             if new_content is None:
+                replaced = entries[:idx] + entries[idx + 1:]
                 return replaced, "Entry removed.", {"removed_entry": entries[idx]}
+            if self._prov is not None:
+                # P4: a replace merges the old entry and the new content — MINIMUM trust.
+                from agent.memory_provenance import (min_origin, neutralize_label_token,
+                                                     render_label, split_entry)
+                old_origin = split_entry(entries[idx])[0]
+                origin = min_origin(old_origin, self._prov.new_content_origin())
+                by = self._prov.created_by()
+                entry = render_label(origin, by) + "\n" + neutralize_label_token(new_content)
+            else:
+                entry = new_content
+            replaced = entries[:idx] + [entry] + entries[idx + 1:]
             new_total = len(ENTRY_DELIMITER.join(replaced))
             if new_total > limit:
                 return self._failure_with_entries(target, (
                     f"Replacement {_over_limit(new_total, limit)}. Shorten the new content, or retry as ONE "
                     f"'operations' batch with this replace plus removes/shortenings of other stale entries "
                     f"(see current_entries below) — the limit is checked only on the batch result."))
-            return replaced, "Entry replaced.", {"replaced_entry": entries[idx]}
+            extra = {"replaced_entry": entries[idx]}
+            if self._prov is not None:
+                extra["origin"], extra["created_by"] = origin, by
+            return replaced, "Entry replaced.", extra
         return self._mutate(target, _apply)
 
     @staticmethod
     def _apply_batch_op(working: list[str], act: str, content: str, old_text: str, pos: str,
-                        matched_entry: Optional[str] = None) -> tuple[Optional[str], Any, str, Optional[str]]:
+                        matched_entry: Optional[str] = None, prov: Any = None) -> tuple[Optional[str], Any, str, Optional[str]]:
         """Apply one batch op to *working*; return ``(error message, previous content, failure class,
         patched entry)`` — on a zero-match error the second value is that op's ``closest_entries``
         instead, and the fourth is the entry a patch produced (None for every other op).
         Previous content is captured before each replace/remove, under the store lock.
         It is published only after the entire batch has been validated and persisted.
         A staged op's *matched_entry* selects exactly that entry, as in ``_locate``.
+        *prov* (task 8b, ON only): the provenance hook — matching is body-space (Q3),
+        every written entry is harness-labeled, and merges take the MINIMUM trust (P4).
         """
         if act == "add":
             if not content:
                 return f"{pos}: content is required.", None, "missing_content", None
+            if prov is not None:
+                _prov_add_entry(working, content, prov)
+                return None, None, "none", None
             if content not in working:  # idempotent -- skip duplicate, don't fail the batch
                 working.append(content)
             return None, None, "none", None
@@ -699,14 +831,29 @@ class MemoryStore:
             if idx is None:
                 return f"{pos}: {_stale_entry_message(matched_entry)}", None, "stale_entry", None
         else:
-            idx, ambiguous = _find_unique_match(working, old_text)
+            if prov is not None:
+                from agent.memory_provenance import split_entry
+                view = [split_entry(e)[2] for e in working]
+            else:
+                view = working
+            idx, ambiguous = _find_unique_match(view, old_text)
             if ambiguous:
                 return (f"{pos}: '{old_text}' matched multiple distinct entries -- be more specific.", None,
                         "ambiguous", None)
             if idx is None:
-                miss = _no_match_error(working, old_text, act)
+                miss = _no_match_error(view, old_text, act)
                 return f"{pos}: {miss['error']}", miss.get("closest_entries"), "no_match", None
         previous_content = working[idx]
+        if act == "remove":
+            working[idx:idx + 1] = []
+            return None, previous_content, "none", None
+        if prov is not None:
+            # P4: replace/patch merge the old entry and the new content — MINIMUM trust.
+            msg, failure_class, patched = _prov_merge_write(
+                working, idx, act, content, old_text, pos, prov)
+            if msg:
+                return msg, None, failure_class, None
+            return None, previous_content, "none", patched
         if act != "patch":
             working[idx:idx + 1] = [content] if act == "replace" else []
             return None, previous_content, "none", None
@@ -759,19 +906,29 @@ class MemoryStore:
             working = list(entries)  # only committed if the whole batch validates
             matched = []  # per op, the entry a replace/patch/remove selected (None for add)
             produced = {}  # 1-based op index -> the entry a patch produced
+            added_bodies = []  # task 8b: bodies committed by add ops (P7 relabel lookup)
             for i, op in enumerate(ops):
                 act = op.get("action")
                 content, old_text = op.get("content") or op.get("new_text") or "", op.get("old_text") or ""
                 if act != "patch":  # whole-entry actions; a patch span keeps its whitespace
                     content, old_text = content.strip(), old_text.strip()
+                if self._prov is not None and act in ("add", "replace", "patch"):
+                    # P6: neutralize the label token before it can ride in as a forged label.
+                    from agent.memory_provenance import neutralize_label_token
+                    content = neutralize_label_token(content)
+                before_len = len(working)
                 msg, previous_content, failure_class, after = self._apply_batch_op(
                     working, act, content, old_text, f"Operation {i + 1} ({act or 'unknown'})",
-                    op.get("matched_entry"))
+                    op.get("matched_entry"), prov=self._prov)
                 if msg:  # a failed op's second value is its closest_entries (or None)
                     return self._batch_failure(target, msg, failure_class, closest_entries=previous_content)
                 matched.append(previous_content)
                 if after is not None:
                     produced[i + 1] = after
+                if self._prov is not None and act == "add" and len(working) > before_len:
+                    added_bodies.append(content)
+            if self._prov is not None and added_bodies:
+                _prov_consolidate_floor(working, ops, matched, added_bodies)
             if entries and not working and not (len(ops) == 1 and ops[0].get("action") == "remove"):
                 # #103419: a consolidation batch that removes the last entry would
                 # commit an empty file as a normal successful write. Refuse; a batch of
@@ -784,28 +941,11 @@ class MemoryStore:
                     f"previously non-empty store. Keep at least one entry — merge overlapping "
                     f"entries into a shorter one instead of removing the last one. To delete the "
                     f"final entry deliberately, remove it alone in a one-item batch."), "would_empty")
-            new_total = len(ENTRY_DELIMITER.join(working))  # budget check against the FINAL state only
-            # A remove-only batch or a lone duplicate add never grows the store, so like the
-            # legacy remove/add it is not refused for excess left by a lowered cap.
-            grows = not (all(op.get("action") == "remove" for op in ops)
-                         or (len(ops) == 1 and working == entries))
-            if grows and new_total > limit:
-                single_add = len(ops) == 1 and ops[0].get("action") == "add"
-                if single_add and self.auto_retention:
-                    # Retain operates on the PRE-add entries (content is the
-                    # arriving op, not part of the store yet); the final state
-                    # is retained-entries plus the arriving content.
-                    working, _ev = self._retain_to_fit(list(entries),
-                                                       (ops[0].get("content") or "").strip(), limit)
-                    working = working + [ops[0].get("content") or ""]
-                    new_total = len(ENTRY_DELIMITER.join(working))
-                if new_total > limit:
-                    if single_add:  # the advertised single add
-                        return self._add_overflow(target, (ops[0].get("content") or ops[0].get("new_text") or "").strip(), limit)
-                    return self._batch_failure(target, (
-                        f"Applying all {len(operations)} operations {_over_limit(new_total, limit)} more. Add "
-                        "removes or shortening patches of other stale entries to the same batch, then retry."),
-                        "over_budget")
+            working, _, overflow = self._batch_overflow(
+                target, operations, ops, entries, working,
+                len(ENTRY_DELIMITER.join(working)), limit)
+            if overflow is not None:
+                return overflow
             if not commit:
                 return {"success": True, "matched_entries": matched}
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
@@ -822,8 +962,46 @@ class MemoryStore:
                 replaced_fields["patched_entries_after"] = produced
             if removed:
                 replaced_fields["removed_entries"] = removed
+            if self._prov is not None:
+                replaced_fields.update(_prov_result_fields(self._prov, entries, working))
             return working, f"Applied {len(operations)} operation(s).", replaced_fields
         return self._mutate(target, _apply, skip_drift=not commit)
+
+    def _batch_overflow(self, target: str, operations: list[dict[str, Any]], ops: list[dict[str, Any]],
+                        entries: list[str], working: list[str], new_total: int,
+                        limit: int) -> tuple[list[str], int, Optional[dict[str, Any]]]:
+        """Budget verdict against the FINAL state; third value ``None`` ⇒ fits.
+        A remove-only batch or a lone duplicate add never grows the store, so like the
+        legacy remove/add it is not refused for excess left by a lowered cap."""
+        grows = not (all(op.get("action") == "remove" for op in ops)
+                     or (len(ops) == 1 and working == entries))
+        if not (grows and new_total > limit):
+            return working, new_total, None
+        single_add = len(ops) == 1 and ops[0].get("action") == "add"
+        if single_add and self.auto_retention:
+            # Retain operates on the PRE-add entries (content is the
+            # arriving op, not part of the store yet); the final state
+            # is retained-entries plus the arriving content.
+            arriving = (ops[0].get("content") or "").strip()
+            if self._prov is not None:
+                entry = _prov_arriving(self._prov, arriving)
+                working, _ev = self._retain_to_fit(list(entries), entry, limit)
+                working = working + [entry]
+            else:
+                working, _ev = self._retain_to_fit(list(entries), arriving, limit)
+                working = working + [(ops[0].get("content") or "")]
+            new_total = len(ENTRY_DELIMITER.join(working))
+        if new_total > limit:
+            if single_add:  # the advertised single add
+                arriving = (ops[0].get("content") or ops[0].get("new_text") or "").strip()
+                if self._prov is not None:
+                    arriving = _prov_arriving(self._prov, arriving)
+                return working, new_total, self._add_overflow(target, arriving, limit)
+            return working, new_total, self._batch_failure(target, (
+                f"Applying all {len(operations)} operations {_over_limit(new_total, limit)} more. Add "
+                "removes or shortening patches of other stale entries to the same batch, then retry."),
+                "over_budget")
+        return working, new_total, None
 
     def format_for_system_prompt(self, target: str) -> Optional[str]:
         """Frozen load-time snapshot (NOT live state — mid-session writes don't touch

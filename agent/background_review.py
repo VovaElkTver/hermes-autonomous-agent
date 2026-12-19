@@ -775,6 +775,7 @@ def summarize_background_review_actions(
 def build_memory_write_metadata(
     agent: Any, *, write_origin: Optional[str] = None, execution_context: Optional[str] = None,
     task_id: Optional[str] = None, tool_call_id: Optional[str] = None,
+    origin: Optional[str] = None, created_by: Optional[str] = None,
 ) -> dict[str, Any]:
     """Build provenance metadata for external memory-provider mirrors."""
     metadata: dict[str, Any] = {
@@ -786,6 +787,10 @@ def build_memory_write_metadata(
         "tool_name": "memory",
         "task_id": task_id or None,
         "tool_call_id": tool_call_id or None,
+        # task 8b: the label the store actually wrote — present only when the write
+        # result carried it (memory_provenance.enabled); the strip below drops None.
+        "origin": origin,
+        "created_by": created_by,
     }
     return {k: v for k, v in metadata.items() if v not in {None, ""}}
 

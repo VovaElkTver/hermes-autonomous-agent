@@ -57,17 +57,66 @@ def _cmd_memory_reset(args):
     print(f"  Files were in: {display_hermes_home()}/memories/\n")
 
 
+def _cmd_memory_trust(args):
+    """``hermes memory trust list|promote`` — the human review channel (task 8b P1/P3).
+    Promotion writes ``user_explicit``: interactive terminal + explicit confirmation only."""
+    from agent.memory_provenance import list_unreviewed, promote_entries
+    from hermes_cli.main import _require_tty
+    tsub = getattr(args, "trust_command", None)
+    target = getattr(args, "target", "memory")
+    if tsub == "list":
+        rows = list_unreviewed(target)
+        if not rows:
+            print(f"\n  No unlabeled {target} entries — nothing awaiting review.\n")
+            return
+        print(f"\n  Unlabeled {target} entries:")
+        for row in rows:
+            print(f"    [{row['index']}] {row['body']}")
+        print("\n  Promote with: hermes memory trust promote --target "
+              f"{target} --match \"<body substring>\"\n")
+        return
+    if tsub == "promote":
+        _require_tty("memory trust promote")
+        match = getattr(args, "match", None)
+        if not match:
+            print("\n  --match is required: the body substring to promote.\n", file=sys.stderr)
+            sys.exit(1)
+        try:
+            answer = input(f"\n  Promote ALL {target} entries matching '{match}' to "
+                           f"user_explicit? Type 'yes': ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\n  Cancelled.\n")
+            return
+        if answer != "yes":
+            print("  Cancelled.\n")
+            return
+        r = promote_entries(target, match)
+        if r.get("success"):
+            n = r["promoted"]
+            print(f"\n  ✓ Promoted {n} entr{'y' if n == 1 else 'ies'} to user_explicit.\n")
+        else:
+            print(f"\n  Refused: {r.get('error')}\n", file=sys.stderr)
+            sys.exit(1)
+        return
+    print("\n  Usage: hermes memory trust list|promote ...\n", file=sys.stderr)
+    sys.exit(1)
+
+
+_MEMORY_COMMANDS = {
+    "off": lambda args: _cmd_memory_off(),
+    "reset": _cmd_memory_reset,
+    "trust": _cmd_memory_trust,
+    "consolidate": lambda args: _cmd_memory_consolidate(args),
+}
+
+
 def cmd_memory(args):
-    sub = getattr(args, "memory_command", None)
-    if sub == "off":
-        _cmd_memory_off()
-    elif sub == "reset":
-        _cmd_memory_reset(args)
-    elif sub == "consolidate":
-        _cmd_memory_consolidate(args)
-    else:
-        from hermes_cli.memory_setup import memory_command
-        memory_command(args)
+    handler = _MEMORY_COMMANDS.get(getattr(args, "memory_command", None))
+    if handler is not None:
+        handler(args)
+        return
+    from hermes_cli.memory_setup import memory_command
+    memory_command(args)
 
 
 # (args attribute, acp flag) — forwarded in this order.

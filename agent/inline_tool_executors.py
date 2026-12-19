@@ -192,12 +192,23 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
     # Mirror built-in memory writes to external providers; gating lives in
     # MemoryManager.notify_memory_tool_write.
     if agent._memory_manager:
+        # task 8b: the origin/created_by the store labeled the write with (present
+        # only when memory_provenance.enabled); absent ⇒ the keys stay out of metadata.
+        origin = created_by = None
+        try:
+            parsed = json.loads(result) if isinstance(result, str) else result
+            if isinstance(parsed, dict):
+                origin, created_by = parsed.get("origin"), parsed.get("created_by")
+        except ValueError:  # unparseable result ⇒ no provenance keys; the tool's own error JSON never reaches here
+            origin = created_by = None
         agent._memory_manager.notify_memory_tool_write(
             result,
             args,
             build_metadata=lambda: agent._build_memory_write_metadata(
                 task_id=ctx.effective_task_id,
                 tool_call_id=ctx.tool_call_id,
+                origin=origin,
+                created_by=created_by,
             ),
         )
     return result

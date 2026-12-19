@@ -2091,6 +2091,12 @@ DEFAULT_CONFIG = {
     "result_provenance": {
         "enabled": False,
     },
+    # Task 8b: structural origin labels on built-in memory entries (MEMORY.md/USER.md) —
+    # "[hermes-memory origin=… by=…]\\n<body>", minimum-trust merges, human-only promotion.
+    # OFF (default): every seam is a zero-work passthrough — byte-identical store files.
+    "memory_provenance": {
+        "enabled": False,
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
