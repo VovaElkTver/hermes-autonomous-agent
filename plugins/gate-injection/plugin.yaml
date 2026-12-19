@@ -1,0 +1,7 @@
+name: gate-injection
+version: "0.1.0"
+description: "Inject context when gates block tool calls (by error_type discriminator) and when agency decisions pend (DB poll, fail-open)."
+manifest_version: 2
+provides_hooks:
+  - pre_llm_call
+  - post_tool_call

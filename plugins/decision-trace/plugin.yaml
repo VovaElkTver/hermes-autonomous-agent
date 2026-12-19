@@ -1,0 +1,5 @@
+name: decision-trace
+version: "0.2.0"
+description: Loop-suspected injection — identical consecutive actions trigger a must-differ marker (ETI phase 1)
+manifest_version: 2
+provides_hooks: [pre_llm_call, post_tool_call]

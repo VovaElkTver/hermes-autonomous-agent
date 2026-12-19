@@ -2096,7 +2096,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                     logger.error("Matrix: permanent auth error, stopping sync: %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
                     self._clear_persisted_batch()  # next boot must not resume a dead stream
                     return
-                logger.warning("Matrix: sync error: %s — retrying in 5s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                logger.warning("Matrix: sync error: %s — retrying in 5s",
+                               describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or repr(exc),
+                               exc_info=True)
                 await asyncio.sleep(5)
 
     async def _absorb_sync(self, client: Any, sync_data: dict[str, Any], *, initial: bool = False) -> Optional[str]:

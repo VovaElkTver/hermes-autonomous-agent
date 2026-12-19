@@ -1,0 +1,30 @@
+# agent-fence ownership table — exclusive work roots per fleet agent.
+#
+# Verified from systemd units 19.12 (not guessed):
+#   rtx5000: hermes-gateway-dev.service → HERMES_HOME=/home/qwen/.hermes-dev,
+#            ExecStart=/home/qwen/hermes-autonomous-agent-next/venv/bin/python
+#   rtx5090: hermes-gateway.service → HERMES_HOME=/home/qwen/.hermes,
+#            ExecStart=/home/qwen/rtx5090-agent/.hermes/bin/hermes-venv
+#
+# Rules:
+# - Only roots listed here are fenced. Everything else (~/projects, ~/zoo,
+#   ~/.hermes/state of the RUNNING agent, agency DB, scratch) stays open.
+# - Reads are never fenced; only mutations (file tools, mutating shell verbs).
+# - Identity = HERMES_HOME env (verified distinct per instance).
+# - Add/remove roots HERE — no code change needed.
+#
+# Activation for the OTHER agent is done by that agent itself from this repo
+# (copy dir to its runtime plugins/, add to plugins.enabled, restart).
+# Never activate by hand into another agent's runtime.
+
+identity_by_hermes_home:
+  /home/qwen/.hermes-dev: rtx5000
+  /home/qwen/.hermes: rtx5090
+
+exclusive_roots:
+  rtx5000:
+    - /home/qwen/.hermes-dev
+    - /home/qwen/hermes-autonomous-agent-next
+  rtx5090:
+    - /home/qwen/.hermes
+    - /home/qwen/rtx5090-agent

@@ -1,0 +1,5 @@
+name: progress-reminder
+version: "0.2.0"
+description: Open-questions injection on events — pre_verify nudge; always-mode muted by default (ETI phase 1)
+manifest_version: 2
+provides_hooks: [pre_llm_call, pre_verify]

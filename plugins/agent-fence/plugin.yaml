@@ -1,0 +1,5 @@
+name: agent-fence
+version: "0.1.0"
+description: Directory-territory fence between fleet agents of one fork (Вл 19.12). v0.1 log-only observation week; enforcement via settings.enforce. Terminal scan is a speed bump, not a sandbox.
+manifest_version: 2
+provides_hooks: [pre_tool_call]

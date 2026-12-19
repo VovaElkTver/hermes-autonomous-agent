@@ -1,0 +1,5 @@
+name: state-check
+version: "0.2.0"
+description: World-state drift snapshot on delegation-return (git/files/services) (ETI phase 1)
+manifest_version: 2
+provides_hooks: [pre_llm_call, post_tool_call]
