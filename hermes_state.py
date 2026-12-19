@@ -19,6 +19,7 @@ import stat
 import sys
 import threading
 import time
+_STATE_WRITE_GATE = threading.RLock()  # in-process single-writer gate (serialisation, Вл 19.12)
 import uuid
 from collections import deque
 from contextlib import contextmanager, suppress
@@ -1025,114 +1026,122 @@ class SessionDB(
         if patience_s is None:
             patience_s = self._WRITE_PATIENCE_S
         deadline = time.monotonic() + patience_s
-        compression_deadline: Optional[float] = None  # set on the first compression-busy collision
-        # One retry for SQLITE_IOERR raised by BEGIN IMMEDIATE itself (callback not run: nothing
-        # replayed). Once fn has started, an IOERR leaves settlement unknown and must propagate.
-        # The callback has not run at that point, so there is no durable effect to replay and the retry is
-        # exactly-once safe (#99502's contract). Once the callback starts, an IOERR leaves the write's
-        # settlement unknown and must propagate — this helper owns non-idempotent transcript/counter
-        # mutations, not just idempotent UPSERTs.
-        ioerr_begin_retried = False
-        while True:
-            self._raise_if_db_corrupt(storage=True)
-            # NOTE: the replaced/generation live probe runs INSIDE the lock below,
-            # not here. close() mutates _conn and _db_sidecar_identity under that
-            # same lock, ending the WAL generation (SQLite unlinks the -wal/-shm
-            # sidecars on a clean close). A lock-free probe that races close() can
-            # observe the mid-teardown state — sidecars already unlinked while
-            # _db_sidecar_identity is not yet cleared — and misclassify this
-            # process's OWN clean close as an externally deleted generation,
-            # raising a sticky DeletedWalGenerationError that permanently refuses
-            # later writes (#105567). Inside the lock the probe only ever sees the
-            # stable post-close state (identity cleared → adopt / reopen path).
-            fn_started = False
-            try:
-                with self._lock:
-                    self._raise_if_db_replaced()
-                    if self._conn is None:  # close() raced this writer
-                        self._reopen_after_close_locked(context="write")
-                    self._conn.execute("BEGIN IMMEDIATE")
-                    try:
-                        fn_started = True
-                        result = fn(self._conn)
-                        self._conn.commit()
-                    except BaseException:
+        # Serialize in-process writers (planning turns vs gateway routing saves): one writer at
+        # a time inside this process; cross-process order stays on the flock. Contenders that
+        # cannot queue within the same patience budget proceed ungated (pre-patch behaviour).
+        _gated = _STATE_WRITE_GATE.acquire(timeout=patience_s)
+        try:
+            compression_deadline: Optional[float] = None  # set on the first compression-busy collision
+            # One retry for SQLITE_IOERR raised by BEGIN IMMEDIATE itself (callback not run: nothing
+            # replayed). Once fn has started, an IOERR leaves settlement unknown and must propagate.
+            # The callback has not run at that point, so there is no durable effect to replay and the retry is
+            # exactly-once safe (#99502's contract). Once the callback starts, an IOERR leaves the write's
+            # settlement unknown and must propagate — this helper owns non-idempotent transcript/counter
+            # mutations, not just idempotent UPSERTs.
+            ioerr_begin_retried = False
+            while True:
+                self._raise_if_db_corrupt(storage=True)
+                # NOTE: the replaced/generation live probe runs INSIDE the lock below,
+                # not here. close() mutates _conn and _db_sidecar_identity under that
+                # same lock, ending the WAL generation (SQLite unlinks the -wal/-shm
+                # sidecars on a clean close). A lock-free probe that races close() can
+                # observe the mid-teardown state — sidecars already unlinked while
+                # _db_sidecar_identity is not yet cleared — and misclassify this
+                # process's OWN clean close as an externally deleted generation,
+                # raising a sticky DeletedWalGenerationError that permanently refuses
+                # later writes (#105567). Inside the lock the probe only ever sees the
+                # stable post-close state (identity cleared → adopt / reopen path).
+                fn_started = False
+                try:
+                    with self._lock:
+                        self._raise_if_db_replaced()
+                        if self._conn is None:  # close() raced this writer
+                            self._reopen_after_close_locked(context="write")
+                        self._conn.execute("BEGIN IMMEDIATE")
                         try:
-                            self._conn.rollback()
-                        except Exception:
-                            pass
-                        raise
-                # Success — periodic best-effort checkpoint + FTS merge.
-                self._write_count += 1
-                if self._write_count % self._CHECKPOINT_EVERY_N_WRITES == 0:
-                    self._try_wal_checkpoint()
-                if self._write_count % self._FTS_MERGE_EVERY_N_WRITES == 0:
-                    self._try_incremental_merge_fts()
-                return result
-            except SessionCompressionInProgressError:
-                # Transient (see _COMPRESSION_BUSY_WAIT_S): a steer landing mid-compression must not abort.
-                # A live foreign compression lock is transient: the compressor publishes in a couple of
-                # seconds. Without any wait, a steer that lands mid-compression aborts the user's turn as
-                # session_persistence_failed and sends the operator hunting disk space that was never the
-                # problem (#75083). The budget is _COMPRESSION_BUSY_WAIT_S, not the write-lock patience: the
-                # lease is a correctness boundary, so a writer still locked out after a short wait must be
-                # refused rather than left to land a stale turn once a long-running or wedged compression
-                # finally lets go.
-                if compression_deadline is None:
-                    compression_deadline = min(time.monotonic() + self._COMPRESSION_BUSY_WAIT_S, deadline)
-                if self._sleep_before_write_retry(
-                    compression_deadline, self._COMPRESSION_BUSY_WAIT_S
-                ):
-                    continue
-                raise
-            except sqlite3.Error as exc:
-                # 'no more rows' is a transient engine error on contended WAL appends (some builds
-                # raise it as InterfaceError, a sibling of DatabaseError): retry like locked/busy.
-                if _is_no_more_rows(exc) and self._sleep_before_write_retry(deadline, patience_s):
-                    continue
-                err_msg = str(exc).lower()
-                if isinstance(exc, sqlite3.OperationalError):
-                    if is_sqlite_lock_error(exc):
-                        if self._sleep_before_write_retry(deadline, patience_s):
+                            fn_started = True
+                            result = fn(self._conn)
+                            self._conn.commit()
+                        except BaseException:
+                            try:
+                                self._conn.rollback()
+                            except Exception:
+                                pass
+                            raise
+                    # Success — periodic best-effort checkpoint + FTS merge.
+                    self._write_count += 1
+                    if self._write_count % self._CHECKPOINT_EVERY_N_WRITES == 0:
+                        self._try_wal_checkpoint()
+                    if self._write_count % self._FTS_MERGE_EVERY_N_WRITES == 0:
+                        self._try_incremental_merge_fts()
+                    return result
+                except SessionCompressionInProgressError:
+                    # Transient (see _COMPRESSION_BUSY_WAIT_S): a steer landing mid-compression must not abort.
+                    # A live foreign compression lock is transient: the compressor publishes in a couple of
+                    # seconds. Without any wait, a steer that lands mid-compression aborts the user's turn as
+                    # session_persistence_failed and sends the operator hunting disk space that was never the
+                    # problem (#75083). The budget is _COMPRESSION_BUSY_WAIT_S, not the write-lock patience: the
+                    # lease is a correctness boundary, so a writer still locked out after a short wait must be
+                    # refused rather than left to land a stale turn once a long-running or wedged compression
+                    # finally lets go.
+                    if compression_deadline is None:
+                        compression_deadline = min(time.monotonic() + self._COMPRESSION_BUSY_WAIT_S, deadline)
+                    if self._sleep_before_write_retry(
+                        compression_deadline, self._COMPRESSION_BUSY_WAIT_S
+                    ):
+                        continue
+                    raise
+                except sqlite3.Error as exc:
+                    # 'no more rows' is a transient engine error on contended WAL appends (some builds
+                    # raise it as InterfaceError, a sibling of DatabaseError): retry like locked/busy.
+                    if _is_no_more_rows(exc) and self._sleep_before_write_retry(deadline, patience_s):
+                        continue
+                    err_msg = str(exc).lower()
+                    if isinstance(exc, sqlite3.OperationalError):
+                        if is_sqlite_lock_error(exc):
+                            if self._sleep_before_write_retry(deadline, patience_s):
+                                continue
+                            # Say what actually happened, not disk/permission damage. The holder goes to
+                            # the log, not the message: classify_persistence_error() buckets by phrase and
+                            # a holder's argv (a worktree named fix-corrupt-db) would flip the bucket.
+                            log_write_lock_holders(self.db_path, patience_s)
+                            raise sqlite3.OperationalError(
+                                f"database is locked (another Hermes process held the "
+                                f"state.db write lock for over {patience_s:.0f}s — "
+                                "likely a long maintenance operation such as VACUUM, "
+                                "a large WAL checkpoint, or an older pre-update "
+                                "process; the database itself is healthy)"
+                            ) from exc
+                        if (
+                            _DISK_IO_ERROR_MARKER in err_msg and not fn_started and not ioerr_begin_retried
+                            and self._sleep_before_write_retry(deadline, patience_s)
+                        ):
+                            # Retry on the SAME connection: close()+reopen would cancel this process's
+                            # POSIX locks for every sibling (howtocorrupt §2.2).
+                            ioerr_begin_retried = True
                             continue
-                        # Say what actually happened, not disk/permission damage. The holder goes to
-                        # the log, not the message: classify_persistence_error() buckets by phrase and
-                        # a holder's argv (a worktree named fix-corrupt-db) would flip the bucket.
-                        log_write_lock_holders(self.db_path, patience_s)
-                        raise sqlite3.OperationalError(
-                            f"database is locked (another Hermes process held the "
-                            f"state.db write lock for over {patience_s:.0f}s — "
-                            "likely a long maintenance operation such as VACUUM, "
-                            "a large WAL checkpoint, or an older pre-update "
-                            "process; the database itself is healthy)"
-                        ) from exc
-                    if (
-                        _DISK_IO_ERROR_MARKER in err_msg and not fn_started and not ioerr_begin_retried
-                        and self._sleep_before_write_retry(deadline, patience_s)
-                    ):
-                        # Retry on the SAME connection: close()+reopen would cancel this process's
-                        # POSIX locks for every sibling (howtocorrupt §2.2).
-                        ioerr_begin_retried = True
-                        continue
-                    raise  # non-lock error, callback already ran, or patience exhausted
-                if isinstance(exc, sqlite3.DatabaseError):
-                    # An out-of-band replace surfaces as this same corruption class; in-file repair
-                    # on a NEW generation amplifies the damage.
-                    if (
-                        "not a database" in err_msg or is_malformed_db_error(exc)
-                        or self._is_fts_write_corruption_error(exc)
-                    ):
-                        with self._lock:
-                            self._raise_if_db_replaced()
-                    # Corrupt FTS shadow tables fail every write via the sync triggers while canonical
-                    # rows are intact: detach the derived indexes atomically and retry (never rebuild here).
-                    if self._enter_fts_fail_open(exc, deadline=deadline, patience_s=patience_s):
-                        continue
-                    # What survives both checks is structural damage: quarantine.
-                    if self._is_structural_corruption_error(exc):
-                        self._halt_db_corrupt(exc)
-                raise
+                        raise  # non-lock error, callback already ran, or patience exhausted
+                    if isinstance(exc, sqlite3.DatabaseError):
+                        # An out-of-band replace surfaces as this same corruption class; in-file repair
+                        # on a NEW generation amplifies the damage.
+                        if (
+                            "not a database" in err_msg or is_malformed_db_error(exc)
+                            or self._is_fts_write_corruption_error(exc)
+                        ):
+                            with self._lock:
+                                self._raise_if_db_replaced()
+                        # Corrupt FTS shadow tables fail every write via the sync triggers while canonical
+                        # rows are intact: detach the derived indexes atomically and retry (never rebuild here).
+                        if self._enter_fts_fail_open(exc, deadline=deadline, patience_s=patience_s):
+                            continue
+                        # What survives both checks is structural damage: quarantine.
+                        if self._is_structural_corruption_error(exc):
+                            self._halt_db_corrupt(exc)
+                    raise
 
+        finally:
+            if _gated:
+                _STATE_WRITE_GATE.release()
     def _write_sql(
         self, sql: str, params: Any = (), *, many: bool = False, patience_s: Optional[float] = None,
     ) -> None:
