@@ -143,6 +143,7 @@ SERVICE_NOTICE_FAMILIES = frozenset({
     "shutdown",    # run_shutdown._send_notice_logged: shutdown/restart notices
     "diagnostic",  # run._prepare_gateway_status_message: engine warning/diagnostic statuses
     "turn-error",  # base._notify_turn_error: last-resort turn failure notice
+    "task-stalled",  # tasks_kernel watchdog: stalled-head notice (task 7)
 } | {template_id for template_id, _ in _NOTICE_FAMILIES})
 
 

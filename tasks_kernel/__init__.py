@@ -36,10 +36,11 @@ import uuid
 READY = "ready"
 RUNNING = "running"
 WAIT_HUMAN = "wait_human"
+STALLED = "stalled"  # task 7: no progress for T — owner notified; revival owner-only (skip/emit/cancel)
 DONE = "done"
 CANCELLED = "cancelled"
 
-_OPEN_STATES = (READY, RUNNING, WAIT_HUMAN)
+_OPEN_STATES = (READY, RUNNING, WAIT_HUMAN, STALLED)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tk_task (
@@ -86,6 +87,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tk_task ADD COLUMN parent_id TEXT")
     if "open_q" not in cols:
         conn.execute("ALTER TABLE tk_task ADD COLUMN open_q TEXT NOT NULL DEFAULT '[]'")
+    if "last_progress_at" not in cols:
+        # task 7 watchdog: separate progress clock — updated_at is touched by the
+        # watchdog itself, so a shared clock would reset on its own report.
+        conn.execute("ALTER TABLE tk_task ADD COLUMN last_progress_at REAL")
+        conn.execute("UPDATE tk_task SET last_progress_at=updated_at WHERE last_progress_at IS NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS tk_task_stall ON tk_task(state, last_progress_at)")
 
 
 def _meta(task: dict) -> dict:
@@ -176,9 +183,9 @@ def create_batch(chat_id: str, items: list[dict], deliver_target: str = "",
             tid = uuid.uuid4().hex[:12]
             conn.execute(
                 "INSERT INTO tk_task (task_id, chat_id, seq, title, body, state,"
-                " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                " created_at, updated_at, last_progress_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (tid, chat_id, base + off, item.get("title") or f"task-{off}",
-                 item.get("body", ""), READY, now, now))
+                 item.get("body", ""), READY, now, now, now))
             ids.append(tid)
         conn.commit()
     if deliver_target:
@@ -225,15 +232,15 @@ def _deliver_and_park(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     raised as ValueError: caller decides retry policy; never silently lost."""
     task = _row_to_dict(row)
     assert task is not None
-    conn.execute("UPDATE tk_task SET state=?, updated_at=? WHERE task_id=?",
-                 (RUNNING, time.time(), task["task_id"]))
+    conn.execute("UPDATE tk_task SET state=?, updated_at=?, last_progress_at=? WHERE task_id=?",
+                 (RUNNING, time.time(), time.time(), task["task_id"]))
     conn.commit()
     task["_line"] = _task_line(conn, task)
     ok = deliver_fn(task)
     if not ok:
         raise ValueError(f"delivery failed for task {task['task_id']}")
-    conn.execute("UPDATE tk_task SET state=?, updated_at=? WHERE task_id=?",
-                 (WAIT_HUMAN, time.time(), task["task_id"]))
+    conn.execute("UPDATE tk_task SET state=?, updated_at=?, last_progress_at=? WHERE task_id=?",
+                 (WAIT_HUMAN, time.time(), time.time(), task["task_id"]))
     conn.commit()
     return task
 
@@ -243,8 +250,9 @@ def start(chat_id: str, db_path: str | None = None) -> dict | None:
     with _connect(db_path) as conn:
         init_schema(conn)
         active = conn.execute(
-            "SELECT * FROM tk_task WHERE chat_id=? AND state IN (?,?)"
-            " ORDER BY seq LIMIT 1", (chat_id, RUNNING, WAIT_HUMAN)).fetchone()
+            "SELECT * FROM tk_task WHERE chat_id=? AND state IN (?,?,?)"
+            " ORDER BY seq LIMIT 1",
+            (chat_id, RUNNING, WAIT_HUMAN, STALLED)).fetchone()
         if active is not None:
             return _row_to_dict(active)          # already walking
         head = conn.execute(
@@ -303,7 +311,8 @@ def on_owner_message(chat_id: str, db_path: str | None = None) -> dict | None:
             return {"task_id": task["task_id"], "title": task["title"],
                     "refused_wake_check": True}
         conn.execute("UPDATE tk_task SET state='done', note=COALESCE(note,''),"
-                     " updated_at=? WHERE task_id=?", (time.time(), head["task_id"]))
+                     " updated_at=?, last_progress_at=? WHERE task_id=?",
+                     (time.time(), time.time(), head["task_id"]))
         nxt = conn.execute(
             "SELECT * FROM tk_task WHERE chat_id=? AND state=? ORDER BY seq LIMIT 1",
             (chat_id, READY)).fetchone()
@@ -323,16 +332,17 @@ def skip(chat_id: str, db_path: str | None = None) -> dict | None:
     with _connect(db_path) as conn:
         init_schema(conn)
         head = conn.execute(
-            "SELECT * FROM tk_task WHERE chat_id=? AND state=? AND wait_event IS NULL"
-            " ORDER BY seq LIMIT 1", (chat_id, WAIT_HUMAN)).fetchone()
+            "SELECT * FROM tk_task WHERE chat_id=? AND state IN (?,?) AND wait_event IS NULL"
+            " ORDER BY seq LIMIT 1", (chat_id, WAIT_HUMAN, STALLED)).fetchone()
         if head is None:
             return None
         skipped = _row_to_dict(head)
         assert skipped is not None
         tail = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM tk_task"
                             " WHERE chat_id=?", (chat_id,)).fetchone()[0]
-        conn.execute("UPDATE tk_task SET state=?, seq=?, updated_at=? WHERE task_id=?",
-                     (READY, tail + 1, time.time(), head["task_id"]))
+        conn.execute("UPDATE tk_task SET state=?, seq=?, updated_at=?, last_progress_at=?"
+                     " WHERE task_id=?",
+                     (READY, tail + 1, time.time(), time.time(), head["task_id"]))
         conn.commit()
         nxt = conn.execute(
             "SELECT * FROM tk_task WHERE chat_id=? AND state=? ORDER BY seq LIMIT 1",
@@ -380,11 +390,12 @@ def emit(event_id: str, db_path: str | None = None) -> int:
     with _connect(db_path) as conn:
         init_schema(conn)
         rows = conn.execute(
-            "SELECT * FROM tk_task WHERE state=? AND wait_event=? ORDER BY seq",
-            (WAIT_HUMAN, event_id)).fetchall()
+            "SELECT * FROM tk_task WHERE state IN (?,?) AND wait_event=? ORDER BY seq",
+            (WAIT_HUMAN, STALLED, event_id)).fetchall()
         for row in rows:
             conn.execute("UPDATE tk_task SET state='ready', wait_event=NULL,"
-                         " updated_at=? WHERE task_id=?", (time.time(), row["task_id"]))
+                         " updated_at=?, last_progress_at=? WHERE task_id=?",
+                         (time.time(), time.time(), row["task_id"]))
             conn.commit()
             fresh = conn.execute("SELECT * FROM tk_task WHERE task_id=?",
                                  (row["task_id"],)).fetchone()
@@ -392,8 +403,8 @@ def emit(event_id: str, db_path: str | None = None) -> int:
                 _deliver_and_park(conn, fresh)
                 resumed += 1
             except ValueError:
-                conn.execute("UPDATE tk_task SET state='running', updated_at=?"
-                             " WHERE task_id=?", (time.time(), row["task_id"]))
+                conn.execute("UPDATE tk_task SET state='running', updated_at=?, last_progress_at=?"
+                             " WHERE task_id=?", (time.time(), time.time(), row["task_id"]))
                 conn.commit()
     return resumed
 
@@ -432,9 +443,9 @@ def fanout(chat_id: str, goal: str, branches: list[dict], criteria: str = "",
             jmeta["deliver_target"] = deliver_target
         conn.execute(
             "INSERT INTO tk_task (task_id, chat_id, seq, title, body, state,"
-            " note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            " note, created_at, updated_at, last_progress_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (join_id, chat_id, base + len(branches) + 1, f"СЛИЯНИЕ: {goal}",
-             criteria, READY, json.dumps(jmeta, ensure_ascii=False), now, now))
+             criteria, READY, json.dumps(jmeta, ensure_ascii=False), now, now, now))
         ids = []
         for off, b in enumerate(branches, start=1):
             bid = uuid.uuid4().hex[:12]
@@ -444,11 +455,11 @@ def fanout(chat_id: str, goal: str, branches: list[dict], criteria: str = "",
                 bm["deliver_target"] = deliver_target
             conn.execute(
                 "INSERT INTO tk_task (task_id, chat_id, seq, title, body,"
-                " state, note, parent_id, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " state, note, parent_id, created_at, updated_at, last_progress_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (bid, chat_id, base + off, (b.get("title") or "").strip(),
                  b.get("body", ""), READY,
-                 json.dumps(bm, ensure_ascii=False), join_id, now, now))
+                 json.dumps(bm, ensure_ascii=False), join_id, now, now, now))
             ids.append(bid)
         conn.commit()
     return {"join_id": join_id, "branch_ids": ids}
@@ -467,8 +478,8 @@ def _merge_note(task_id: str, updates: dict, db_path: str | None) -> dict:
             raise ValueError(f"task {task_id} is {task['state']}, not open")
         meta = _meta(task)
         meta.update(updates)
-        conn.execute("UPDATE tk_task SET note=?, updated_at=? WHERE task_id=?",
-                     (json.dumps(meta, ensure_ascii=False), time.time(), task_id))
+        conn.execute("UPDATE tk_task SET note=?, updated_at=?, last_progress_at=? WHERE task_id=?",
+                     (json.dumps(meta, ensure_ascii=False), time.time(), time.time(), task_id))
         conn.commit()
         return meta
 
@@ -494,8 +505,8 @@ def add_question(task_id: str, q: str, db_path: str | None = None) -> int:
         if not isinstance(qs, list):
             qs = []
         qs.append(q)
-        conn.execute("UPDATE tk_task SET open_q=?, updated_at=? WHERE task_id=?",
-                     (json.dumps(qs, ensure_ascii=False), time.time(), task_id))
+        conn.execute("UPDATE tk_task SET open_q=?, updated_at=?, last_progress_at=? WHERE task_id=?",
+                     (json.dumps(qs, ensure_ascii=False), time.time(), time.time(), task_id))
         conn.commit()
         return len(qs)
 
@@ -529,8 +540,8 @@ def drop_question(task_id: str, q, db_path: str | None = None) -> int:
         if idx is None:
             raise ValueError(f"no open question matching {q!r} on {task_id}")
         qs.pop(idx)
-        conn.execute("UPDATE tk_task SET open_q=?, updated_at=? WHERE task_id=?",
-                     (json.dumps(qs, ensure_ascii=False), time.time(), task_id))
+        conn.execute("UPDATE tk_task SET open_q=?, updated_at=?, last_progress_at=? WHERE task_id=?",
+                     (json.dumps(qs, ensure_ascii=False), time.time(), time.time(), task_id))
         conn.commit()
         return len(qs)
 
@@ -547,7 +558,7 @@ def cancel(task_id: str, db_path: str | None = None) -> bool:
     with _connect(db_path) as conn:
         init_schema(conn)
         cur = conn.execute("UPDATE tk_task SET state=?, updated_at=? WHERE task_id=?"
-                           " AND state IN (?,?,?)",
+                           " AND state IN (?,?,?,?)",
                            (CANCELLED, time.time(), task_id, * _OPEN_STATES))
         conn.commit()
         return cur.rowcount > 0
@@ -568,6 +579,6 @@ def waiting_head_for_bridge(chat_id: str, db_path: str | None = None) -> bool:
     """Cheap check used by the platform bridge: does ANY open task exist here?"""
     with _connect(db_path) as conn:
         init_schema(conn)
-        n = conn.execute("SELECT COUNT(*) FROM tk_task WHERE chat_id=? AND state IN (?,?,?)",
+        n = conn.execute("SELECT COUNT(*) FROM tk_task WHERE chat_id=? AND state IN (?,?,?,?)",
                          (chat_id, *_OPEN_STATES)).fetchone()[0]
         return n > 0
