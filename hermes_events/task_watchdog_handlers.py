@@ -56,6 +56,19 @@ def task_watchdog_scan(ts: float) -> None:
         logger.info("task watchdog: %s", res)
 
 
+def task_boot_scan() -> None:
+    """Startup reconciliation (task 7b): flag running rows stalled at process
+    start, before the ticker's first periodic scan — a restart must never leave
+    tasks waiting in an undefined state. Same gate as the periodic scan
+    (``tasks_kernel.watchdog.enabled``, default false)."""
+    if not _watchdog_cfg().get("enabled", False):
+        return
+    from tasks_kernel import watchdog  # late import: facade seam
+    res = watchdog.boot_scan()
+    if res["stalled"]:
+        logger.info("task watchdog boot-scan: %s", res)
+
+
 def register_task_watchdog_handlers(registry) -> None:
     """Register the watchdog as a periodic event — idempotent across restarts
     (same pattern as dispatcher_handlers.register_dispatcher_handlers)."""

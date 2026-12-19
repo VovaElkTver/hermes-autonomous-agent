@@ -6,7 +6,10 @@ Injectable clock only — no sleeps (HX013). Staleness is simulated by rewinding
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -222,6 +225,97 @@ def test_restart_stale_running_head_blocks_next_start(db, sent):
     assert sent == []
     res = watchdog.scan(time.time(), db_path=db, t_run=1800)
     assert res["stalled"] == [tid]
+
+
+# ── boot-scan (task 7b): restart reconciliation at bootstrap ────────────────
+
+def test_boot_scan_flags_running_not_waiting_done_ready(db):
+    tids = tk.create_batch("c1", [{"title": "a"}, {"title": "b"},
+                                  {"title": "c"}, {"title": "d"}], db_path=db)
+    _set_state(db, tids[0], "running")   # delivery subprocess died with the process
+    _set_state(db, tids[1], "wait_human")
+    _set_state(db, tids[2], "done")
+    # tids[3] stays ready
+    res = watchdog.boot_scan(db_path=db)
+    assert res["stalled"] == [tids[0]]
+    row = _rows(db)[tids[0]]
+    assert row["state"] == "stalled"
+    wd = json.loads(row["note"])["watchdog"]
+    assert wd["stalled_at"] == res["now"] and wd["notify_count"] == 0
+    for tid, state in ((tids[1], "wait_human"), (tids[2], "done"),
+                       (tids[3], "ready")):
+        assert _rows(db)[tid]["state"] == state
+    assert watchdog.boot_scan(db_path=db)["stalled"] == []  # idempotent
+
+
+def test_boot_scan_excludes_held_chat_and_returns_after_resume(db):
+    """Held chats are explicit parks (module invariant): boot-scan leaves them;
+    resume puts the rows back into scan — a hold is not a permanent exclusion."""
+    tid = tk.create_batch("c1", [{"title": "t"}], db_path=db)[0]
+    _set_state(db, tid, "running")
+    _rewind(db, tid, 5000)
+    assert tk.hold("c1", db_path=db)
+    assert watchdog.boot_scan(db_path=db)["stalled"] == []
+    assert watchdog.scan(time.time(), db_path=db, t_run=1800)["stalled"] == []
+    assert tk.resume("c1", db_path=db)
+    assert watchdog.boot_scan(db_path=db)["stalled"] == [tid]
+
+
+def test_boot_scan_catches_null_progress_row(db):
+    """Crash between INSERT and the progress write: last_progress_at NULL.
+    scan() compares ``last_progress_at < cut`` — NULL never matches, so without
+    boot-scan the row is invisible to the periodic scan forever."""
+    tid = tk.create_batch("c1", [{"title": "t"}], db_path=db)[0]
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE tk_task SET state='running', last_progress_at=NULL"
+                 " WHERE task_id=?", (tid,))
+    conn.commit()
+    conn.close()
+    # the hole: no threshold reaches a NULL row, however far into the future
+    assert watchdog.scan(time.time() + 10**9, db_path=db, t_run=1.0)["stalled"] == []
+    assert watchdog.boot_scan(db_path=db)["stalled"] == [tid]
+    assert _rows(db)[tid]["state"] == "stalled"
+
+
+def test_boot_scan_handler_inert_when_flag_off(monkeypatch, db):
+    from hermes_events import task_watchdog_handlers as twh
+    monkeypatch.setenv("HERMES_STATE_DB", db)
+    monkeypatch.setattr(twh, "_watchdog_cfg", dict)
+    twh.task_boot_scan()
+    assert not Path(db).exists()  # never touched the DB
+
+
+def test_boot_scan_handler_flags_running_rows(monkeypatch, db):
+    from hermes_events import task_watchdog_handlers as twh
+    monkeypatch.setenv("HERMES_STATE_DB", db)
+    monkeypatch.setattr(twh, "_watchdog_cfg", lambda: {"enabled": True})
+    tid = tk.create_batch("c1", [{"title": "t"}], db_path=db)[0]
+    _set_state(db, tid, "running")
+    twh.task_boot_scan()
+    assert _rows(db)[tid]["state"] == "stalled"
+
+
+def test_boot_scan_real_restart_flags_running_at_bootstrap(tmp_path):
+    """(d) on the true restart path: persist running rows, then a fresh
+    interpreter runs the bootstrap entry (hermes_events.task_watchdog_handlers
+    .task_boot_scan — the same call gateway/run_bootstrap.py makes at startup).
+    running → stalled at boot, before any periodic scan exists."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        "tasks_kernel:\n  watchdog:\n    enabled: true\n")
+    db = tmp_path / "state.db"
+    tid = tk.create_batch("c1", [{"title": "t"}], db_path=str(db))[0]
+    _set_state(str(db), tid, "running")
+    env = dict(os.environ, HERMES_HOME=str(home), HERMES_STATE_DB=str(db))
+    code = ("from hermes_events.task_watchdog_handlers import task_boot_scan;"
+            " task_boot_scan()")
+    proc = subprocess.run(
+        [sys.executable, "-c", code], env=env,
+        cwd=str(Path(__file__).resolve().parents[2]),
+        capture_output=True, text=True, timeout=180, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert _rows(str(db))[tid]["state"] == "stalled"
 
 
 # ── revival: owner events only ───────────────────────────────────────────────

@@ -13,6 +13,11 @@ Invariants:
 - Default OFF: the only entry point is the hermes_events handler gated by
   ``tasks_kernel.watchdog.enabled`` (default false); the flag-off path never
   reaches this module.
+- Boot-scan (task 7b): at process start every RUNNING row becomes STALLED —
+  the process that ran it is gone, so the row can never progress again;
+  NULL-progress rows are included (``scan()``'s ``last_progress_at < cut``
+  never matches NULL: a crash between INSERT and the progress write would
+  otherwise stay invisible forever).
 - Watchdog writes never touch ``last_progress_at`` (a self-referential reset
   would hide the very stall it reports).
 - Held chats (tk_hold) are explicit parks: never flagged.
@@ -26,6 +31,9 @@ TODO(phase 2, after acceptance): auto-retry of idempotent tasks — the natural
 place is the hermes_events handler between scan() and notification:
 redeliver tasks whose meta marks them idempotent. Until then no auto-retry
 exists by design.
+Per-task-type stall threshold overrides (builds, training, long delegates
+exceed the flat 1800 s by design — table in
+journal/20261219-task7b-bootscan-notes.md) are phase-2 too.
 """
 from __future__ import annotations
 
@@ -159,6 +167,37 @@ def scan(now: float, *, db_path: str | None = None,
         conn.close()
     return {"stalled": stalled, "notified": notified, "scanned": len(cands),
             "oldest_idle_s": oldest, "now": now}
+
+
+def boot_scan(now: float | None = None, *, db_path: str | None = None) -> dict:
+    """Restart reconciliation (task 7b): flag every RUNNING row STALLED at
+    startup, before the ticker's first periodic scan. Returns metrics
+    {stalled, now}. Same invariants as scan(): held chats are explicit parks
+    (excluded), ``last_progress_at`` never touched, no notification here —
+    ``next_notify_at = now`` lets the first periodic scan notify the owner."""
+    from tasks_kernel import RUNNING, STALLED
+
+    now = time.time() if now is None else now
+    conn = _connect(db_path)
+    stalled: list[str] = []
+    try:
+        rows = conn.execute(
+            "SELECT * FROM tk_task WHERE state=?"
+            " AND chat_id NOT IN (SELECT chat_id FROM tk_hold) ORDER BY seq",
+            (RUNNING,)).fetchall()
+        for row in rows:
+            meta = _note_meta(row["note"])
+            meta["watchdog"] = {"stalled_at": now, "threshold": DEFAULT_T_RUN,
+                                "notify_count": 0, "next_notify_at": now}
+            conn.execute("UPDATE tk_task SET state=?, updated_at=?, note=? WHERE task_id=?",
+                         (STALLED, now, json.dumps(meta, ensure_ascii=False), row["task_id"]))
+            stalled.append(row["task_id"])
+            log.info("boot-scan: task #%s %r stalled on restart (was running)",
+                     row["seq"], row["title"])
+        conn.commit()
+    finally:
+        conn.close()
+    return {"stalled": stalled, "now": now}
 
 
 def report(db_path: str | None = None, now: float | None = None) -> list[dict]:
