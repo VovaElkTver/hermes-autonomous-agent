@@ -2061,6 +2061,14 @@ DEFAULT_CONFIG = {
         # Tools whose own contracts already bound/paginate output; never cut again.
         "exempt_tools": ["read_file", "execute_code", "session_search", "ccr_retrieve", "search_files", "skill_view"],
     },
+    # Task 5: untrusted-wrap extension — read_file/search_files/terminal results are wrapped in
+    # the nonce'd untrusted block when the touched path/cwd is outside the session project root
+    # (foreign checkout, download, mount). Content stays byte-exact inside the wrapper (the nonce,
+    # not sanitisation, is the boundary). Opt-in: default OFF is a zero-work passthrough; the
+    # stable tier (system prompt / context files) is deliberately untouched.
+    "untrusted_wrap_extension": {
+        "enabled": False,
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
