@@ -537,19 +537,30 @@ def _detect_upstream_elision(content: Any) -> bool:
     return any(p.search(window) for p in _UPSTREAM_ELISION_PATTERNS)
 
 
+def _elision_notice(name: str) -> str:
+    """The incompleteness notice appended to untrusted results with elision markers."""
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
+    if _unified():
+        # Marker rides INSIDE the untrusted wrap (last line of the content; the wrap's
+        # closing tag follows structurally) — the wrap, not the marker, is the boundary.
+        return "\n" + _render("elided", via=f"repeat:{name}", more=True)
+    return _UPSTREAM_ELISION_NOTICE
+
+
 def _maybe_append_elision_notice(name: str, content: Any) -> Any:
     """Append the incompleteness notice to untrusted results with elision markers. A multimodal part list (an MCP
     result that also carries images) is judged by its first text part, which is where the notice goes."""
     if not _is_untrusted_tool(name):
         return content
+    notice = _elision_notice(name)
     if isinstance(content, list):
         idx = next((i for i, item in enumerate(content) if _is_text_item(item)), None)
         if idx is not None and _detect_upstream_elision(content[idx]["text"]):
-            return [*content[:idx], {**content[idx], "text": content[idx]["text"] + _UPSTREAM_ELISION_NOTICE},
+            return [*content[:idx], {**content[idx], "text": content[idx]["text"] + notice},
                     *content[idx + 1:]]
         return content
     if _detect_upstream_elision(content):
-        return content + _UPSTREAM_ELISION_NOTICE
+        return content + notice
     return content
 
 

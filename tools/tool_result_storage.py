@@ -389,8 +389,14 @@ def _write_to_sandbox(content: str, remote_path: str, env) -> bool:
 
 
 def _build_persisted_message(preview: str, has_more: bool, original_size: int,
-                             file_path: str) -> str:
-    """Build the <persisted-output> replacement block."""
+                             file_path: str, kind: str = "file") -> str:
+    """Build the <persisted-output> replacement block. ``kind`` (unified-marker only):
+    "file" for a normal persist, "budget" for the layer-3 aggregate path."""
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
+    if _unified():
+        marker = _render(kind, shown=len(preview), total=original_size,
+                         via=f"read_file:{file_path}", more=has_more)
+        return f"{preview}\n{marker}" if preview else marker
     size_kb = original_size / 1024
     size_str = f"{size_kb / 1024:.1f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
     return (
@@ -412,11 +418,20 @@ _PERSISTED_PATH_RE = re.compile(r"^Full output saved to: (.+)$", re.MULTILINE)
 
 
 def extract_persisted_path(content: str) -> str | None:
-    """File path from a <persisted-output> block, or None (lets the result-reference stubbing
-    guard in agent/tool_guardrails.py carry the spillover path instead of leaving it dangling)."""
+    """File path from a <persisted-output> block or a unified file/budget marker, or
+    None (lets the result-reference stubbing guard in agent/tool_guardrails.py carry the
+    spillover path instead of leaving it dangling). Unified parse is nonce-gated: foreign
+    content never supplies a path."""
     match = (_PERSISTED_PATH_RE.search(content)
              if isinstance(content, str) and PERSISTED_OUTPUT_TAG in content else None)
-    return match.group(1).strip() if match else None
+    if match:
+        return match.group(1).strip()
+    from agent.truncation_markers import parse as _parse
+    marker = _parse(content)
+    if (marker is not None and marker.kind in ("file", "budget")
+            and marker.via is not None and marker.via.startswith("read_file:")):
+        return marker.via[len("read_file:"):]
+    return None
 
 
 def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, env=None,
@@ -438,7 +453,8 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
     def _persisted(path: str, host_suffix: str = "") -> str:
         logger.info("Persisted large tool result: %s (%s, %d chars -> %s%s)",
                     tool_name, tool_use_id, len(persisted_content), path, host_suffix)
-        return _build_persisted_message(preview, has_more, len(persisted_content), path)
+        kind = "budget" if tool_name == _BUDGET_TOOL_NAME else "file"
+        return _build_persisted_message(preview, has_more, len(persisted_content), path, kind=kind)
 
     # Always persist host-side first: cache/spillover is the single canonical home.
     host_path = _write_to_spillover(persisted_content, filename)
@@ -459,6 +475,10 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
             logger.warning("Sandbox write failed for %s: %s", tool_use_id, exc)
     logger.info("Inline-truncating large tool result: %s (%d chars, no sandbox write)",
                 tool_name, len(content))
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
+    if _unified():
+        marker = _render("elided", total=len(content), via=f"repeat:{tool_name}", more=True)
+        return f"{preview}\n{marker}" if preview else marker
     return (f"{preview}\n\n[Truncated: tool response was {len(content):,} chars. "
             "Full output could not be saved to sandbox.]")
 

@@ -771,11 +771,15 @@ def _cell_result(kernel: SessionKernel, key: tuple, status: str, payload: dict[s
     cell_spill = str(payload.get("stdout_spill_path", "") or "")
     if cell_spill and payload.get("stdout_clipped"):
         result["stdout_spill_path"] = cell_spill
-        result["warning"] = (
-            f"Cell stdout exceeded the inline cap; head shown. FULL output saved to {cell_spill} "
-            f'— page it with read_file(path="{cell_spill}", offset=...) instead of re-running. '
-            "(Kernel state persists: printing a narrower slice next call is often cheaper.)"
-        )
+        from agent.truncation_markers import render as _render, unified_enabled as _unified
+        if _unified():
+            result["warning"] = _render("file", via=f"read_file:{cell_spill}", more=True)
+        else:
+            result["warning"] = (
+                f"Cell stdout exceeded the inline cap; head shown. FULL output saved to {cell_spill} "
+                f'— page it with read_file(path="{cell_spill}", offset=...) instead of re-running. '
+                "(Kernel state persists: printing a narrower slice next call is often cheaper.)"
+            )
     if status == "timeout":
         message = (f"Cell timed out after {timeout}s; the session kernel was killed and its "
                    "state was lost. The next execute_code call starts a fresh kernel.")

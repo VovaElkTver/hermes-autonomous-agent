@@ -104,28 +104,34 @@ def _truncate_with_footer(content: str, url: str, char_limit: int) -> tuple[str,
         # path where docker/modal/ssh/... see the mounted cache, not the host path (#72389, #81984).
         from tools.credential_files import to_agent_visible_cache_path
         stored_path = to_agent_visible_cache_path(stored_path)
-    footer_lines = [
-        "", "─" * 8 + " [TRUNCATED] " + "─" * 8,
-        f"Showing {len(head):,} chars (head) + {len(tail):,} chars (tail) "
-        f"of {len(content):,} total clean characters.",
-    ]
-    if stored_path:
-        # read_file is 1-indexed; +2 lands on the first line after the shown head.
-        middle_start_line = head.count("\n") + 2
-        footer_lines += [
-            f"Full text saved to: {stored_path}",
-            f'To read the omitted middle: read_file path="{stored_path}" '
-            f"offset={middle_start_line} limit=200  (the file is the complete page; "
-            f"raise/lower offset to page through it).",
-        ]
-    else:
-        footer_lines.append(
-            "Full text could not be stored; re-run web_extract on a more "
-            "specific URL or open it in the browser for the complete page."
-        )
-    footer_lines.append("─" * 29)
+    from agent.truncation_markers import render as _render, unified_enabled as _unified
     model_text = head + "\n\n[... middle omitted — see footer ...]\n\n" + tail
-    result_text = model_text + "\n" + "\n".join(footer_lines)
+    if _unified():
+        via = f"read_file:{stored_path}" if stored_path else "repeat:web_extract"
+        result_text = model_text + "\n" + _render(
+            "file", shown=f"{len(head)}+{len(tail)}", total=len(content), via=via, more=True)
+    else:
+        footer_lines = [
+            "", "─" * 8 + " [TRUNCATED] " + "─" * 8,
+            f"Showing {len(head):,} chars (head) + {len(tail):,} chars (tail) "
+            f"of {len(content):,} total clean characters.",
+        ]
+        if stored_path:
+            # read_file is 1-indexed; +2 lands on the first line after the shown head.
+            middle_start_line = head.count("\n") + 2
+            footer_lines += [
+                f"Full text saved to: {stored_path}",
+                f'To read the omitted middle: read_file path="{stored_path}" '
+                f"offset={middle_start_line} limit=200  (the file is the complete page; "
+                f"raise/lower offset to page through it).",
+            ]
+        else:
+            footer_lines.append(
+                "Full text could not be stored; re-run web_extract on a more "
+                "specific URL or open it in the browser for the complete page."
+            )
+        footer_lines.append("─" * 29)
+        result_text = model_text + "\n" + "\n".join(footer_lines)
     # S2: the omitted middle never entered context — record it (no-op when the
     # savings ledger is OFF; a write failure must not break web_extract).
     try:
