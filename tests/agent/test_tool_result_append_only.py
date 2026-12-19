@@ -14,7 +14,9 @@ A violation fails with the first diverging message index, the culprit stage
 (attributed by rewrite markers), and the first 200 chars of both sides.
 """
 
+import ast
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -220,6 +222,10 @@ def test_budget_rewrites_stay_confined_to_the_current_batch(quiet_env, monkeypat
 
 @pytest.mark.xfail(
     strict=True,
+    # Pin the EXPECTED failure shape: the invariant assert fails via pytest.fail
+    # (Failed); an unrelated TypeError/AssertionError (disarmed scenario, plumbing
+    # bug) is a real error, not an expected failure.
+    raises=pytest.fail.Exception,
     reason="desync unreachable at all four _finalize_tool_batch call-sites (audit in "
     "IMPLEMENTATION-NOTES-STORM.md «Follow-up: num_tools mutation»); the violation is "
     "artificial — strict XPASS forces conscious conversion if a defense ever lands",
@@ -290,4 +296,29 @@ def test_desynced_num_tools_reaches_into_the_previous_batch(quiet_env):
     # longer a byte-prefix of the new one (index 2 diverges).
     _assert_byte_prefix(
         prev_capture, prev_msgs, _serialize(messages), [_dump(m) for m in messages], round_no=2
+    )
+
+
+def test_finalize_tool_batch_call_site_count_pinned():
+    """Call-site guard for the xfail canary above. The desync audit
+    (IMPLEMENTATION-NOTES-STORM.md «Follow-up: num_tools mutation») proved the
+    violation unreachable by examining exactly four ``_finalize_tool_batch``
+    call-sites in agent/tool_executor.py; a fifth call-site invalidates that
+    premise, and this test goes red as the signal to re-run the audit before the
+    canary is trusted again. AST-based (not text matching) so comments and strings
+    cannot skew the count. tests/AGENTS.md bans source-reading tests; this is a
+    deliberate task-2 exception — the pinned invariant IS the call-site count."""
+    src = Path(__file__).resolve().parents[2] / "agent" / "tool_executor.py"
+    tree = ast.parse(src.read_text(encoding="utf-8"))
+    lines = sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_finalize_tool_batch"
+    )
+    assert len(lines) == 4, (
+        f"_finalize_tool_batch call-site count is {len(lines)}, expected 4 (lines "
+        f"{lines}): the num_tools-desync audit covered exactly four call-sites. "
+        f"Re-run the audit before trusting the xfail canary above."
     )
