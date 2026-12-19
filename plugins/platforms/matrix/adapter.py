@@ -1413,8 +1413,47 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         # foreign-loop callers must marshal back via _on_home_loop, not drive it directly.
         self._home_loop = asyncio.get_running_loop()
         self._sync_task = asyncio.create_task(self._sync_loop())
+        # Sync-watchdog state (Вл 19.12 incident): silent sync death left the bot deaf with
+        # open sockets. Activity timestamp + watchdog tick below recover and capture stacks.
+        self._last_sync_activity = time.monotonic()
+        if getattr(self, "_sync_watchdog_task", None) is None or self._sync_watchdog_task.done():
+            self._sync_watchdog_task = asyncio.create_task(self._sync_watchdog())
         self._mark_connected()
         self._wire_plugin_handlers(self._client)  # plugin-registered native handlers
+        return True
+
+    async def _sync_watchdog(self) -> None:
+        """Recover from silent sync death (Вл 19.12): tick every 60s; when no sync activity
+        for 300s while the sync task is still alive, dump task stacks and reconnect."""
+        while not getattr(self, "_closing", False):
+            await asyncio.sleep(60)
+            try:
+                await self._sync_watchdog_tick()
+            except Exception as exc:
+                logger.warning("Matrix: sync watchdog tick failed: %s", exc)
+
+    async def _sync_watchdog_tick(self) -> bool:
+        """One watchdog iteration; True when a reconnect was attempted."""
+        last = getattr(self, "_last_sync_activity", None)
+        task = self._sync_task
+        if last is None or task is None or getattr(self, "_closing", False):
+            return False
+        dead = task.done()
+        gap = time.monotonic() - last
+        if not dead and gap <= 300:
+            return False
+        logger.error(
+            "Matrix: sync watchdog: %s — dumping task stacks and reconnecting",
+            "sync task exited" if dead else f"no sync activity for {gap:.0f}s with sync task alive")
+        for t in asyncio.all_tasks():
+            try:
+                logger.error("Matrix: watchdog stack %s: %s", t.get_coro(), t.get_stack(limit=14))
+            except Exception:
+                pass
+        try:
+            await self.connect(is_reconnect=True)
+        except Exception as exc:
+            logger.error("Matrix: watchdog reconnect failed: %s", exc)
         return True
 
     async def disconnect(self) -> None:
@@ -2031,6 +2070,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                 sync_data = await asyncio.wait_for(client.sync(since=next_batch, timeout=30000), timeout=45.0)
                 if isinstance(sync_data, dict):
                     next_batch = await self._absorb_sync(client, sync_data) or next_batch
+                    self._last_sync_activity = time.monotonic()
                     await asyncio.sleep(0)  # let fresh invite joins start before the next sync
             except asyncio.CancelledError:
                 return
