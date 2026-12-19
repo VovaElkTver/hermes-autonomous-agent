@@ -114,3 +114,117 @@ marking, and now also recognizes marked legacy forms (trailing-marker strip).
 - **Human pasting notice+marker with a leading comment and no trailing words**:
   last-line rule drops it by design (indistinguishable from transport without
   decoration). Quoted forms (in-reply / `> `) are always turns.
+
+## Follow-up: num_tools mutation
+
+Review follow-up on the append-only/cache-prefix invariant
+(`tests/agent/test_tool_result_append_only.py`, commit 74a3123ef4): can the
+per-turn budget rewrite rows the provider already saw? Mutation test + a
+read-only interleave audit. Verdict: **unreachable in production — no defense
+shipped; the mutation test stays as an xfail canary.**
+
+### Task A — desync reachability: NOT reachable
+
+`_finalize_tool_batch` slices `messages[-num_tools:]`
+(`agent/tool_executor.py:1245-1256`). A violation needs `rows < num_tools` at
+finalize time (the slice reaching into a previous round's already-sent rows).
+All four call-sites guarantee rows == num_tools:
+
+1. **Concurrent** — `agent/tool_executor.py:1654` `len(parsed_calls)`. One row
+   per parsed call (`_append_batch_results`, `:1575-1609`); flush failure →
+   `_commit_tool_result` returns None (`:1194-1195`) → batch returns early
+   (`:1651-1652`) BEFORE finalize; the entry-interrupt path (`:1620-1629`)
+   appends one row/tc (`:338-341`) and returns without finalizing.
+2. **Sequential wrapper** — `agent/tool_executor.py:1902`
+   `len(assistant_message.tool_calls)`. `terminal_approval_runs` is an exact
+   groupby partition (`agent/terminal_approval_batch.py:279-289`); every early
+   return is guarded by `_incremental_persistence_failed` (set only on flush
+   failure, `agent/tool_executor.py:204-216`); KeyboardInterrupt re-raises
+   (`:1828`) past finalize.
+3. **Sequential inner** — `agent/tool_executor.py:1960` `len(tool_calls)`.
+   Finalize sits after the loop; every early return (`:1913-1914, 1925, 1932,
+   1947, 1956`) exits before it; a completed loop appends exactly one row per
+   iteration (parse-error `:1931`, publish `:1945`, skip-remaining `:1950`).
+4. **Segmented** — `agent/tool_executor.py:1987`
+   `total_tools = len(assistant_message.tool_calls)`.
+   `_plan_tool_batch_segments` is an exact partition
+   (`agent/tool_dispatch_helpers.py:212-258`); segments run with
+   `finalize=False`; flag checks at `:1977-1978, 1982-1983`.
+
+Root invariant: `_flush_session_db_after_tool_progress` returns False ONLY when
+`_incremental_persistence_failed = True` (`agent/tool_executor.py:193-216`);
+`_commit_tool_result` returns None ONLY on flush failure. No path produces
+`rows < num_tools`; item (3) of the task (defense behind a default-off flag)
+therefore does not apply — no defense by design (no defensive clutter).
+
+### Task A — mutation test
+
+`tests/agent/test_tool_result_append_only.py::test_desynced_num_tools_reaches_into_the_previous_batch`,
+marked `xfail(strict=True)`. Round 1 commits one 95K INLINE row (under the 100K
+per-result cap → stays a budget candidate); round 2 commits two 95K rows, then
+finalizes with an inflated count so the slice reaches the previous round's sent
+row. Red-by-construction proven without the marker: failure localizes to
+`message index 2` (the previous round's row), culprit
+`enforce_turn_budget -> maybe_persist_tool_result (tools/tool_result_storage.py:488)`,
+byte offset 152. xfail form justified: the violation is artificial (audit above);
+`strict=True` flips to XPASS failure the moment a defense makes the desynced
+count harmless, forcing a conscious conversion of the test.
+
+Construction detail worth keeping: the task's `committed + 1` desync catches
+this batch's ASSISTANT row (it sits between batches), not the previous tool row.
+With the production-shaped `content=None` assistant row, `enforce_turn_budget`
+raises `TypeError` (`tools/tool_result_storage.py:497`: `PERSISTED_OUTPUT_TAG
+not in None`) — a loud failure, an accidental second defense. The silent
+violation needs `committed + 2` with a string-content assistant row (the test's
+shape). Any real desync either crashes loudly or rewrites sent rows; the audit
+shows neither can occur.
+
+### Task B — interleave audit (read-only; no edits)
+
+Question: can a provider request happen between row insertion and batch
+finalization (or otherwise rewrite sent rows mid-batch)?
+
+1. **Streaming mid-open-batch — SAFE.** The provider request is issued only in
+   `_run_api_retry_loop` (`agent/conversation_loop.py:1634-1663`,
+   `perform_api_call` `:1647`), which runs BEFORE `run_tool_round`
+   (`:1844-1846`) in the same iteration; the next request can only be built at
+   the following loop iteration (`:1808-1810`) after the `continue` verdict
+   (`:1851-1852`). `_execute_tool_calls` is synchronous
+   (`run_agent.py:1324-1349`); commit → finalize is one stack
+   (`agent/tool_executor.py:1651→1654`). The `stream_delta_callback(None)` at
+   `agent/turn_tool_round.py:175-177` is display-only (TTS must NOT receive
+   None). The opt-in prepared-compaction aux pass (`agent/turn_tool_round.py:181-182`)
+   runs on `copy.deepcopy(turns)` (`agent/prepared_compaction.py:435-436`) —
+   reads a copy, never rewrites live rows.
+2. **/steer mid-batch — SAFE.** A steer only buffers text under a lock
+   (`agent/interrupt_control.py:316-318`); it never issues a request. Drain
+   points are append-only: finalize → `apply_pending_steer_to_tool_results`
+   (`agent/tool_executor.py:1256` → `agent/agent_runtime_helpers.py:3674-3709`,
+   appends a fresh `role:"user"` row `:3708`, requeues otherwise `:3706`);
+   pre-API drain → `prepare_iteration` (`agent/turn_iteration_prep.py:188-190`)
+   → `_inject_steer_after_newest_tool_result` (`:293-304`, inserts a new user
+   row after the newest tool row). The budget-notice injectors append to the
+   newest tool row ONLY while it lacks `_DB_PERSISTED_MARKER`
+   (`agent/conversation_loop.py:155-161`;
+   `agent/turn_iteration_prep.py:86-89`) — committed rows are stamped at flush
+   (`agent/transcript_repair.py:415`), so sent rows are never touched.
+3. **TTSR-abort retry replay — SAFE.** Redirects drain at the iteration
+   boundary (`begin_iteration`, `agent/turn_iteration_prep.py:379-386`) and
+   `_apply_active_turn_redirect` (`agent/conversation_loop.py:342-420`) only
+   APPENDS an assistant placeholder + user correction carrying `api_content`;
+   it never mutates existing rows, and the TTSR interrupt mode only adds
+   checkpoint text (`:383-384`). The retried request replays previously-sent
+   rows byte-identically. `_neutralise_replay_echo_ghosts`
+   (`agent/turn_iteration_prep.py:119-141`) rebuilds via copies and touches
+   only hidden placeholder rows, never tool rows. The TTSR gate is default-off
+   (`agent/conversation_loop.py:35-51, 1898-1903`).
+
+No unprotected case found → no new претензия, no fix.
+
+### Verification
+
+- `scripts/run_tests.sh tests/agent/test_tool_result_append_only.py` —
+  1 passed (invariant) + 1 xfail(strict) (canary).
+- Subsystems: `test_tool_batch_segmentation.py`,
+  `test_tool_call_incremental_persistence.py`, `test_concurrent_interrupt.py` —
+  56 passed, 0 failed, 1 skipped.

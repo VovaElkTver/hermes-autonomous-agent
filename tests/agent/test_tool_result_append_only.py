@@ -216,3 +216,78 @@ def test_budget_rewrites_stay_confined_to_the_current_batch(quiet_env, monkeypat
     # the cache boundary (tail of what the previous request sent) never moves.
     for i in range(1, len(snapshots)):
         _assert_byte_prefix(snapshots[i - 1], per_msg[i - 1], snapshots[i], per_msg[i], round_no=i + 1)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="desync unreachable at all four _finalize_tool_batch call-sites (audit in "
+    "IMPLEMENTATION-NOTES-STORM.md «Follow-up: num_tools mutation»); the violation is "
+    "artificial — strict XPASS forces conscious conversion if a defense ever lands",
+)
+def test_desynced_num_tools_reaches_into_the_previous_batch(quiet_env):
+    """Mutation test — pins the cache-prefix invariant against a COUNTER DESYNC that
+    the audit proved unreachable through every production path; it stays as a
+    canary so a regression that reintroduces one fails here with the offending row
+    index instead of silently corrupting provider cache behavior.
+
+    Artificial desync: hand ``_finalize_tool_batch`` a count larger than the real
+    committed rows so ``messages[-num_tools:]`` reaches back past this batch's
+    assistant row to the PREVIOUS round's tool row — a row the previous provider
+    request already sent. The minimal such desync is ``committed + 2``: ``+1``
+    catches only the current assistant row (``None`` content makes
+    ``enforce_turn_budget`` raise TypeError — a loud failure, not a silent rewrite).
+    The budget enforcement then persists the caught previous row in place (equal
+    sizes keep index order under the stable sort, so it is the FIRST candidate),
+    rewriting bytes the provider already cached.
+
+    Red-by-construction: during development this test ran WITHOUT the xfail marker
+    and failed exactly at the previous round's row (message index 2, culprit
+    ``enforce_turn_budget``). The marker keeps CI green while the violation is
+    unreachable in production; ``strict=True`` flips to an XPASS failure the moment a
+    defense makes the desynced count harmless, forcing a conscious conversion.
+    Audit verdict + call-site evidence: IMPLEMENTATION-NOTES-STORM.md
+    «Follow-up: num_tools mutation» — rows < num_tools is unreachable at all four
+    ``_finalize_tool_batch`` call-sites, so no defense was shipped by design.
+    """
+    agent = _agent_stub()
+    messages = [{"role": "user", "content": "go"}]
+
+    # Round 1 — one INLINE result (below the 100K per-result commit cap, so the row
+    # stays a budget candidate) — the row the desynced slice reaches into. The
+    # capture is what the next provider request would carry.
+    _run_round(agent, messages, [("terminal", "x" * 95_000, False)])
+    assert (
+        PERSISTED_OUTPUT_TAG not in messages[-1]["content"]
+    ), "round 1 row was persisted at commit time — scenario disarmed"
+    prev_capture, prev_msgs = _serialize(messages), [_dump(m) for m in messages]
+
+    # Round 2 — two fresh inline rows behind the assistant row, then finalize with
+    # the inflated count (2 + 2): the slice is [prev row, asst, row a, row b] =
+    # 3 x 95K + asst over the 200K budget. The assistant row carries "" not None:
+    # None content makes enforce_turn_budget raise TypeError before any rewrite
+    # (the loud-failure shape); "" keeps the mutation silent so the violation is
+    # observable.
+    messages.append({
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{"id": f"tc-{i}", "function": {"name": "terminal"}} for i in range(2)],
+    })
+    for i in range(2):
+        ref = _ToolCallRef(name="terminal", args={}, task_id="t", call_id=f"tc-{i}", trace=[])
+        _commit_tool_result(
+            agent, messages, ref, "y" * 95_000, budget=BUDGET, tool_duration=0.0,
+            is_error=False, blocked=False, effect_disposition=None, observed=False,
+        )
+    _finalize_tool_batch(agent, messages, "t", 4, BUDGET)
+
+    # Scenario disarm: the desync must actually have rewritten the previous round's
+    # row (index 2) — the violation materialized under the artificial count.
+    assert (
+        PERSISTED_OUTPUT_TAG in messages[2]["content"]
+    ), "desync did not reach the previous row — scenario disarmed"
+
+    # The invariant under desync fails by construction: the previous capture is no
+    # longer a byte-prefix of the new one (index 2 diverges).
+    _assert_byte_prefix(
+        prev_capture, prev_msgs, _serialize(messages), [_dump(m) for m in messages], round_no=2
+    )
