@@ -1408,6 +1408,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                 await client.crypto.share_keys()
             except Exception as exc:
                 logger.warning("Matrix: initial key share failed: %s", exc)
+        # Home-loop pin (Вл 18.12 cross-loop fix): client+crypto state is bound to THIS loop;
+        # foreign-loop callers must marshal back via _on_home_loop, not drive it directly.
+        self._home_loop = asyncio.get_running_loop()
         self._sync_task = asyncio.create_task(self._sync_loop())
         self._mark_connected()
         self._wire_plugin_handlers(self._client)  # plugin-registered native handlers
@@ -1463,6 +1466,21 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         if self._bans().is_banned(room_id):
             raise RoomSendBannedError(room_id, operation=operation)
 
+    def _on_home_loop(self, coro_fn, *args):
+        """Await coro_fn(*args) on the adapter's home loop (Вл 18.12 cross-loop fix).
+
+        Scheduled/job threads may invoke send() from a private event loop; mautrix
+        state (aiohttp session, olm machine futures) is pinned to the loop active at
+        connect(), and driving it cross-loop fails with "Future attached to a different
+        loop" / "Timeout context manager should be used inside a task". On-loop calls
+        are returned unchanged (no wrapper overhead), foreign callers get a bridged
+        future.
+        """
+        home = getattr(self, "_home_loop", None)
+        if home is None or home is asyncio.get_running_loop():
+            return coro_fn(*args)
+        return asyncio.wrap_future(asyncio.run_coroutine_threadsafe(coro_fn(*args), home))
+
     async def send(
         self, chat_id: str, content: str, reply_to: Optional[str] = None,
         metadata: Optional[dict[str, Any]] = None) -> SendResult:
@@ -1486,18 +1504,26 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             msg_content = self._build_text_message_content(chunk, msgtype=_msgtype)
             self._apply_relation_metadata(msg_content, reply_to=reply_to, metadata=metadata)
             try:
-                last_event_id = await self._send_room_message(chat_id, msg_content)
+                last_event_id = await self._on_home_loop(self._send_room_message, chat_id, msg_content)
                 logger.info("Matrix: sent event %s to %s", last_event_id, chat_id)
             except Exception as exc:
                 if not (self._encryption and getattr(self._client, "crypto", None)):
-                    logger.error("Matrix: failed to send to %s: %s", chat_id, exc)
+                    logger.error("Matrix: failed to send to %s: %r", chat_id, exc)
                     return SendResult(success=False, error=str(exc))
+                logger.warning("Matrix: send to %s failed, retrying after key share: %r", chat_id, exc)
                 try:  # E2EE error: retry once after sharing keys
-                    await self._client.crypto.share_keys()
-                    last_event_id = await self._send_room_message(chat_id, msg_content)
+                    crypto = self._client.crypto
+                    try:
+                        # share_keys() is best-effort here: its failure must not cancel the
+                        # retry send itself (key-store blips would otherwise kill delivery).
+                        await self._on_home_loop(crypto.share_keys)
+                    except Exception as share_exc:
+                        logger.warning("Matrix: share_keys() during send-retry failed: %r", share_exc)
+                    last_event_id = await self._on_home_loop(self._send_room_message, chat_id, msg_content)
                     logger.info("Matrix: sent event %s to %s (after key share)", last_event_id, chat_id)
                 except Exception as retry_exc:
-                    logger.error("Matrix: failed to send to %s after retry: %s", chat_id, retry_exc)
+                    logger.error("Matrix: failed to send to %s after retry: %s", chat_id, retry_exc,
+                                 exc_info=True)
                     return SendResult(success=False, error=str(retry_exc))
         return SendResult(success=True, message_id=last_event_id)
 
@@ -2029,7 +2055,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                     logger.error("Matrix: permanent auth error, stopping sync: %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
                     self._clear_persisted_batch()  # next boot must not resume a dead stream
                     return
-                logger.warning("Matrix: sync error: %s — retrying in 5s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                logger.warning("Matrix: sync error: %s — retrying in 5s",
+                               describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or repr(exc),
+                               exc_info=True)
                 await asyncio.sleep(5)
 
     async def _absorb_sync(self, client: Any, sync_data: dict[str, Any], *, initial: bool = False) -> Optional[str]:
