@@ -4270,6 +4270,11 @@ class BasePlatformAdapter(ABC):
         _svc_family = notice_template_id(text_content)
         if _svc_family is not None:
             text_content = mark_service_notice(text_content, _svc_family)
+        # Peer-echo marker (task 4, flag gateway.peer_echo_guard default OFF):
+        # every turn final carries a trailing [bot:<identity>] line — the wire
+        # form the peer's breaker reads back. Flag-off returns the text untouched.
+        from gateway.peer_echo_guard import mark_turn_final, profile_identity
+        text_content = mark_turn_final(text_content, profile_identity(getattr(event, "source", None)))
         logger.info("[%s] Sending response (%d chars) to %s", delivery_adapter.name,
                     len(text_content), event.source.chat_id)
         obligation_id = await self._record_delivery_obligation(

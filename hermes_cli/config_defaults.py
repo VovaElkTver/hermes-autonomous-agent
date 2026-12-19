@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- config defaults data table; the 19.12 storm fixes each add one flat config block (service-notice marking, peer-echo breaker, task 4); machinery lives in siblings (service_echo_guard, peer_echo_guard), the file is a dict of defaults
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
@@ -2297,6 +2298,12 @@ DEFAULT_CONFIG = {
         "allow_all_users": False,
         # Bot-to-bot loop guard: max_events per window before a cooldown; max_hops bot messages per exchange.
         "bot_loop_guard": {"enabled": True, "max_events": 20, "window_seconds": 300, "cooldown_seconds": 600, "max_hops": 4, "bot_replies_expect_reply": False},
+        # Peer-bot echo breaker (task 4; incident 17.12: 4 gateways trained each
+        # other 645 msgs/7 min). Every turn final carries a [bot:<identity>] tail;
+        # per room, K consecutive bot turns (marker or platform sender_is_bot flag)
+        # trip a silent breaker — drops are logged, never answered. A human message
+        # or the TTL reopens the chain. Default OFF.
+        "peer_echo_guard": {"enabled": False, "max_consecutive_bot_turns": 8, "chain_ttl_seconds": 600},
         # Startup-liveness watchdog: stdlib-only daemon thread armed at process entry that
         # hard-exits 75 if the loop isn't live within the deadline. Armed before config loads, so
         # run_gateway() bridges these to HERMES_STARTUP_WATCHDOG / HERMES_STARTUP_WATCHDOG_TIMEOUT_S

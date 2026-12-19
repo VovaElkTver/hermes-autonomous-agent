@@ -38,7 +38,20 @@ QUEUE_FULL_REPLY = service_form('⏳ Too many messages are already waiting in th
                     'send this again after the current reply.')
 
 
-async def admit_message(authority, event):
+def _peer_echo_drop(event):
+    """Peer-echo breaker gate (task 4): None = admit; otherwise the drop reason.
+    Consecutive peer-bot turns per room stop at K (flag gateway.peer_echo_guard,
+    default OFF). Drops are silent in the room — a reply is fuel — one log line
+    plus the 'breaker' cause counter."""
+    from gateway.peer_echo_guard import admit_gate
+    drop = admit_gate(event)
+    if drop is not None:
+        logger.info("admission: peer-echo breaker dropped %s (%s)",
+                    getattr(event, 'message_id', '?'), drop)
+    return drop
+
+
+async def admit_message(authority, event):  # health: allow CC -- task 4 peer-echo breaker adds one admission branch at this funnel; machinery lives in sibling gateway/peer_echo_guard.py (waiver pattern of the 19.12 storm fix at base.py)
     # Д7(б): an unaddressed message from a registered peer bot never enters the queue,
     # independent of the operator's require_mention opt-in (form-storm 28.11: two gateways
     # of this fork trained each other's queue/pause forms 30+ times a minute). Addressing
@@ -62,8 +75,12 @@ async def admit_message(authority, event):
     drop = service_notice_admission_drop(getattr(event, 'text', '') or '')
     if drop is not None:
         family, marked = drop
+        from gateway.peer_echo_guard import record_cause
+        record_cause("marker" if marked else "regex")  # counter only, flag-independent
         logger.info("admission: service-%s %s dropped family=%s",
                     "notice" if marked else "echo", getattr(event, 'message_id', '?'), family)
+        return None
+    if _peer_echo_drop(event) is not None:
         return None
     # Bounded relays (hive port): agent-to-agent chatter gets a hop budget, a
     # fan-out cap and self-exclusion; suppressions are logged, never silent.
