@@ -15,6 +15,11 @@ Two structural pieces, one config block ``gateway.peer_echo_guard`` (default OFF
   A human message (no bot evidence) resets the chain; a TTL
   (``chain_ttl_seconds``, default 600 — bot_loop_guard cooldown) from the last
   admitted bot turn reopens it, so a stuck chain never silences a room forever.
+- **Svc-notes are neutral** (task 7b): a marked ``[svc:<family>]`` inbound is
+  dropped by the service guard BEFORE this gate (session_ingress.py
+  admit_message:74-82 precedes the :83 ``_peer_echo_drop`` call), so a watchdog
+  notice counts as neither a bot turn nor a human reset; a human quoting a
+  marked form stays a turn by design.
 
 Fail-open on missing evidence: no marker and no ``sender_is_bot`` flag means
 human (fail-closed would silence humans on platforms without a bot flag).
