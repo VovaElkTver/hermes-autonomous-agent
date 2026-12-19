@@ -821,6 +821,17 @@ class GatewayAgentCacheMixin:
             home_display = str(display_hermes_home())
         except Exception:
             home_display = ""
+        # Boot identity is a rendered input (gateway/session.boot_identity): with the
+        # flag on it keys the pin too, so a FULL→SAFE restart with unchanged inputs
+        # re-renders instead of serving a stale pinned identity. Off (default): INERT.
+        boot = ""
+        try:
+            from agent.ephemeral_manifest import ephemeral_pin_boot_key_enabled
+            if ephemeral_pin_boot_key_enabled():
+                from gateway.session import boot_identity
+                boot = boot_identity()
+        except Exception:
+            boot = ""
         key_tuple = (
             src.platform.value if src.platform else "",
             _s(src.chat_id), _s(src.thread_id), _s(src.chat_type), _s(src.chat_name), _s(src.chat_topic),
@@ -831,7 +842,7 @@ class GatewayAgentCacheMixin:
                 (p.value, _s(getattr(hc, "name", "")), _s(getattr(hc, "chat_id", "")))
                 for p, hc in context.home_channels.items()
             ),
-            bool(redact_pii), home_display,
+            bool(redact_pii), home_display, boot,
         )
         return hashlib.sha256(repr(key_tuple).encode("utf-8")).hexdigest()
 

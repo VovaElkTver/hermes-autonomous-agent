@@ -386,6 +386,19 @@ _PLATFORM_NOTES = {
 }
 
 
+def boot_identity() -> str:
+    """The live boot-identity label the session-context prompt renders.
+
+    SINGLE SOURCE for the renderer and the pin change key
+    (``gateway/run_agent_cache._ephemeral_change_key``): an input whose change
+    alters the rendered bytes MUST key the pin too — otherwise a FULL→SAFE
+    restart with unchanged inputs re-serves the pinned FULL identity."""
+    from agent.safe_mode import boot_tag, is_safe
+    if is_safe():
+        return f"SAFE — sterile boot tag {boot_tag()}"
+    return "FULL — ordinary autonomous boot"
+
+
 def build_session_context_prompt(context: SessionContext, *, redact_pii: bool = False) -> str:
     """Build the "Current Session Context" system prompt section.
 
@@ -406,14 +419,8 @@ def build_session_context_prompt(context: SessionContext, *, redact_pii: bool = 
     # Boot identity from LIVE process state, not from the transcript: an agent that
     # reads its own mode out of history inherits yesterday's conclusion (26.10 demo:
     # answered "still in SAFE" seconds after /reset had already booted FULL).
-    from agent.safe_mode import is_safe as _sm_is_safe
-    if _sm_is_safe():
-        from agent.safe_mode import boot_tag as _sm_tag
-        _boot = f"SAFE — sterile boot tag {_sm_tag()}"
-    else:
-        _boot = "FULL — ordinary autonomous boot"
     lines += [
-        f"**Boot identity:** {_boot} (read live from this process; overrides anything "
+        f"**Boot identity:** {boot_identity()} (read live from this process; overrides anything "
         "about the current boot that the conversation history implies).", "",
     ]
     platform_name = src.platform.value.title()

@@ -1530,6 +1530,11 @@ def build_api_messages(
     effective_system = active_system_prompt or ""
     if agent.ephemeral_system_prompt:
         effective_system = (effective_system + "\n\n" + agent.ephemeral_system_prompt).strip()
+    # Ephemeral-layer manifest (INERT unless agent.ephemeral_manifest_log): digests only,
+    # never block text; a diagnostics fault must not break the API path (record swallows).
+    from agent.ephemeral_manifest import record_ephemeral_manifest
+    record_ephemeral_manifest(agent, base_system=active_system_prompt, effective_system=effective_system)
+
     if effective_system:
         api_messages = [{"role": "system", "content": effective_system}] + api_messages
     return api_messages, effective_system
