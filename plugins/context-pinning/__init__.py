@@ -22,6 +22,14 @@ logger = logging.getLogger(__name__)
 _ctx = None
 _DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "pinned-constraints"
 
+_IDENTITY_BY_HOME = {".hermes-dev": "rtx5000", ".hermes": "rtx5090"}
+
+
+def _self_identity() -> str:
+    home = os.path.realpath(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes"))
+    base = os.path.basename(home)
+    return _IDENTITY_BY_HOME.get(base, base)
+
 
 def _settings() -> dict:
     """Hot-read settings subtree."""
@@ -47,7 +55,11 @@ def _load_pinned(s: dict, sid: str) -> list[str]:
     """Load pinned constraints for this session."""
     if not sid:
         return []
-    path = Path(s["state_dir"]) / f"{sid}.json"
+    path = Path(s["state_dir"]) / f"{_self_identity()}--{sid}.json"
+    if not path.exists():
+        legacy = Path(s["state_dir"]) / f"{sid}.json"
+        if legacy.exists():
+            path = legacy
     if not path.exists():
         return []
     try:

@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 _ctx = None
 _DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "iteration-trace"
 
+_IDENTITY_BY_HOME = {".hermes-dev": "rtx5000", ".hermes": "rtx5090"}
+
+
+def _self_identity() -> str:
+    home = os.path.realpath(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes"))
+    base = os.path.basename(home)
+    return _IDENTITY_BY_HOME.get(base, base)
+
 
 def _settings() -> dict:
     """Hot-read settings subtree."""
@@ -51,7 +59,12 @@ def _sid(kw: dict) -> str:
 def _trace_path(s: dict, sid: str) -> Path | None:
     if not sid:
         return None
-    return Path(s["state_dir"]) / f"{sid}.json"
+    p = Path(s["state_dir"]) / f"{_self_identity()}--{sid}.json"
+    if not p.exists():
+        legacy = Path(s["state_dir"]) / f"{sid}.json"
+        if legacy.exists():
+            return legacy
+    return p
 
 
 def _load_trace(s: dict, sid: str) -> dict:

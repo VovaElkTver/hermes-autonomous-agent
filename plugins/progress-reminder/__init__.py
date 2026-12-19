@@ -24,6 +24,14 @@ logger = logging.getLogger(__name__)
 _ctx = None
 _DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "open-questions"
 
+_IDENTITY_BY_HOME = {".hermes-dev": "rtx5000", ".hermes": "rtx5090"}
+
+
+def _self_identity() -> str:
+    home = os.path.realpath(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes"))
+    base = os.path.basename(home)
+    return _IDENTITY_BY_HOME.get(base, base)
+
 
 def _settings() -> dict:
     out = {"enabled": True, "log_only": False, "state_dir": str(_DEFAULT_STATE_DIR),
@@ -48,7 +56,11 @@ def _sid(kw: dict) -> str:
 def _load_questions(s: dict, sid: str) -> list[str]:
     if not sid:
         return []
-    path = Path(s["state_dir"]) / f"{sid}.md"
+    path = Path(s["state_dir"]) / f"{_self_identity()}--{sid}.md"
+    if not path.exists():
+        legacy = Path(s["state_dir"]) / f"{sid}.md"
+        if legacy.exists():
+            path = legacy
     if not path.exists():
         return []
     try:
