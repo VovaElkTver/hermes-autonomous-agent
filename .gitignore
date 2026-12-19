@@ -353,3 +353,6 @@ BRIEF-*.md
 ops-local/
 !hermes-internals-mcp/
 !hermes-internals-mcp/**
+# Task 9: stray artifact dirs from early task runs — never committed.
+/None/
+/p/
