@@ -15,13 +15,14 @@ Settings (plugins.entries.progress-reminder.settings):
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _ctx = None
-_DEFAULT_STATE_DIR = Path.home() / ".hermes" / "state" / "open-questions"
+_DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "open-questions"
 
 
 def _settings() -> dict:

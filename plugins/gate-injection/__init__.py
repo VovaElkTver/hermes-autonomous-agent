@@ -33,7 +33,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _ctx = None
-_DEFAULT_STATE_DIR = Path.home() / ".hermes" / "state" / "gate-injection"
+_DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "gate-injection"
 
 
 def _default_agency_db() -> str:
