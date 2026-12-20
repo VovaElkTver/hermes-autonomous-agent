@@ -373,6 +373,8 @@ class MemoryStore:
         live lists keep the raw text so the user can see and remove poisoned entries
         (dropping them silently would hide the attack)."""
         from tools.threat_patterns import scan_for_threats
+        from agent.memory_provenance import note_flag_canary
+        note_flag_canary(self._path_for("memory"))
 
         def _sanitize(entry, filename):
             # Strict scope, same as writes; empty / already-blocked entries pass through.
@@ -1024,9 +1026,14 @@ class MemoryStore:
                 "note": "Write saved. This update is complete — do not repeat it."}
 
     def _render_block(self, target: str, entries: list[str]) -> str:
-        """System prompt block: header + usage indicator + entries ("" when empty)."""
+        """System prompt block: header + usage indicator + entries ("" when empty).
+        Label-shaped entries are re-rendered from their VERIFIED provenance status
+        (8c 2b): a forged user_explicit label can never ride in the prompt; legacy
+        entries carry no label shape and pass through byte-identical."""
         if not entries:
             return ""
+        from agent.memory_provenance import render_verified_entry
+        entries = [render_verified_entry(e) for e in entries]
         content, sep = ENTRY_DELIMITER.join(entries), "═" * 46
         title = MEMORY_BLOCK_HEADERS["user" if target == "user" else "memory"]
         return f"{sep}\n{title} [{self._usage_pct(target, len(content))}]\n{sep}\n{content}"

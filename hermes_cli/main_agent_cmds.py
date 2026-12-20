@@ -4,8 +4,12 @@ Split out of ``hermes_cli/main.py``. Names that still live in main (``PROJECT_RO
 are imported lazily inside the functions that use them (avoids an import cycle).
 """
 
-from pm import install_hint
+import logging
 import sys
+
+from pm import install_hint
+
+_logger = logging.getLogger(__name__)
 
 
 def _cmd_memory_off():
@@ -57,14 +61,217 @@ def _cmd_memory_reset(args):
     print(f"  Files were in: {display_hermes_home()}/memories/\n")
 
 
+# ── 8c 2b: root-signed trust channel ─────────────────────────────────────────
+# The human terminal only displays and decides; the root process (signer tool)
+# reads the store (O_NOFOLLOW + owner/type checks) and signs per-entry confirmations;
+# this unprivileged process writes only what the signer signed — keyed by entry index
+# and body hash, with a file-hash TOCTOU guard, all-or-nothing under the store lock.
+# Fixed argv: env variables and config never redirect the signer command (П5).
+
+_SIGNER_VENV_PY = "/usr/lib/hermes/venv/bin/python"
+_SIGNER_TOOL = "/usr/lib/hermes/memory-sign-tool.py"
+
+
+def _run_signer(action: str, target: str, match: str | None, *, batch: bool = False,
+                dry_run: bool = False,
+                allow_noninteractive: bool = False) -> tuple[bool, str, str]:
+    """Signer argv comes from the selected trust-anchor provider (8d phase 2) —
+    fixed paths, env/config never redirect them; the password prompt goes to the
+    human's tty, machine lines come back on stdout. ``sudo -k`` before and after
+    ONLY for the system channel: no cached credentials leak across commands.
+    Returns (ok, stdout, refusal_reason)."""
+    import subprocess
+    from agent.agency_client import AgencyNotConfigured
+    from agent.memory_anchor import select_provider
+    try:
+        provider = select_provider()
+        argv = provider.signing_invocation(action, target, match, batch=batch,
+                                           dry_run=dry_run,
+                                           allow_noninteractive=allow_noninteractive)
+    except AgencyNotConfigured:
+        return False, "", "agency layer not configured — nothing to sign"
+    if argv is None:
+        if getattr(provider, "untrusted", False):
+            return False, "", ("system anchor slot claimed but UNTRUSTED (wrong owner/mode "
+                               "or unreadable) — refusing; restore or remove "
+                               "/etc/hermes/memory-trust.pub as admin (see docs/trust.md)")
+        if provider.anchor_level() == "system":
+            return False, "", ("root signer not installed — follow docs/INSTALL-memory-trust.md"
+                               f" (expected {_SIGNER_VENV_PY} + {_SIGNER_TOOL})")
+        return False, "", ("signer tool missing — reinstall hermes (see docs/INSTALL-memory-trust.md)")
+    system = provider.anchor_level() == "system"
+    if system:
+        subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+    proc = None
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE, text=True,
+                              encoding="utf-8", errors="replace", timeout=600, check=False)
+    except subprocess.TimeoutExpired:
+        proc = None
+    finally:
+        if system:
+            subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+    if proc is None:
+        return False, "", "signer timed out — nothing was written"
+    if proc.returncode != 0:
+        return False, "", f"signer failed (exit {proc.returncode}) — nothing was written"
+    return True, proc.stdout, ""
+
+
+def _apply_signed_promotions(target: str, signed: list[tuple[int, str, str]],
+                             filesha: str) -> str:
+    """All-or-nothing relabel under the store lock: refuse when the file hash differs
+    from what the signer saw (TOCTOU) or any entry/body hash moved. Hash
+    comparisons go through ``hmac.compare_digest`` (8e finding 3). Returns "" on
+    success, else the refusal reason."""
+    import hashlib
+    import hmac
+    from agent.memory_provenance import signed_label, split_entry
+    from tools.memory_tool_store import MemoryStore
+    path = MemoryStore._path_for(target)
+    with MemoryStore._file_lock(path):
+        raw, read_ok = MemoryStore._read_raw_checked(path)
+        if not read_ok:
+            return "memory file unreadable"
+        if not hmac.compare_digest(
+                hashlib.sha256(raw.encode("utf-8")).hexdigest().encode("ascii"),
+                filesha.encode("ascii")):
+            return "store changed while signing — re-run promote"
+        entries = MemoryStore._parse_entries(raw)
+        updates: dict[int, str] = {}
+        for idx, body_hash, sig in signed:
+            if not 0 <= idx < len(entries):
+                return f"entry #{idx} vanished while signing — re-run promote"
+            _, _, body = split_entry(entries[idx])
+            if not hmac.compare_digest(
+                    hashlib.sha256(body.encode("utf-8")).hexdigest().encode("ascii"),
+                    body_hash.encode("ascii")):
+                return f"entry #{idx} changed while signing — re-run promote"
+            try:
+                label = signed_label(sig)
+            except ValueError:
+                return "signer produced an invalid signature — nothing written"
+            updates[idx] = label + "\n" + body
+        for idx, text in updates.items():
+            entries[idx] = text
+        MemoryStore._write_file(path, entries)
+    return ""
+
+
+def _audit_home_promotions(target: str, signed: list[tuple[int, str, str]]) -> None:
+    """8e finding 5: one JSON line per promoted entry appended to
+    ``$HERMES_HOME/trust/audit.log`` — ts, persona, origin, entry hash, anchor
+    level, call source. Called BEFORE the store write so an unwritable audit
+    log refuses the promotion (fail-closed store semantics)."""
+    import json
+    from datetime import UTC, datetime
+    from pathlib import Path
+    from agent.memory_provenance import current_persona_id
+    from hermes_constants import get_hermes_home
+    path = Path(get_hermes_home()) / "trust" / "audit.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(UTC).isoformat()
+    persona = current_persona_id()
+    source = list(sys.argv)
+    with path.open("a", encoding="utf-8") as fh:
+        for idx, body_hash, _sig in signed:
+            fh.write(json.dumps({
+                "ts": ts, "persona": persona, "origin": "user_explicit",
+                "anchor": "home", "target": target, "entry_index": idx,
+                "sha256": body_hash, "source": source,
+            }, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _trust_promote_via_signer(target: str, match: str | None, *, batch: bool = False,
+                              dry_run: bool = False,
+                              allow_noninteractive: bool = False) -> tuple[bool, str]:
+    """``hermes memory trust promote``: per-entry signed promotion (П4). ``--batch``
+    selects every unlabeled entry (each still one confirmation, unless
+    ``allow_noninteractive``); ``--dry-run`` previews candidates and writes
+    nothing. Home-anchor promotions audit to ``trust/audit.log`` BEFORE the
+    store write — an unwritable audit log refuses the promotion (8e finding 5)."""
+    ok, out, reason = _run_signer("promote", target, match, batch=batch,
+                                  dry_run=dry_run,
+                                  allow_noninteractive=allow_noninteractive)
+    if not ok:
+        return False, reason
+    try:
+        signed: list[tuple[int, str, str]] = []
+        dry: list[tuple[int, str]] = []
+        filesha = ""
+        for line in out.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "SIGNED" and len(parts) == 4:
+                signed.append((int(parts[1]), parts[2], parts[3]))
+            elif parts[0] == "DRYRUN" and len(parts) == 3:
+                dry.append((int(parts[1]), parts[2]))
+            elif parts[0] == "FILESHA256" and len(parts) == 2:
+                filesha = parts[1]
+    except ValueError:
+        return False, "signer output malformed — store unchanged"
+    if dry_run:
+        if not filesha:
+            return False, "signer output incomplete (no FILESHA256) — store unchanged"
+        return True, (f"dry-run: {len(dry)} candidate(s) would be promoted; store unchanged"
+                      if dry else "dry-run: no candidates match — store unchanged")
+    if not signed:
+        return True, "signer confirmed nothing to promote — store unchanged"
+    if not filesha:
+        return False, "signer output incomplete (no FILESHA256) — store unchanged"
+    from agent.memory_anchor import select_provider
+    provider = select_provider()
+    if provider.anchor_level() == "home" and not getattr(provider, "untrusted", False):
+        try:
+            _audit_home_promotions(target, signed)
+        except OSError as exc:
+            return False, (f"home audit log unwritable ({exc}) — promotion refused, "
+                           "store untouched")
+    problem = _apply_signed_promotions(target, signed, filesha)
+    if problem:
+        return False, problem
+    count = f"{len(signed)} entr{'y' if len(signed) == 1 else 'ies'}"
+    if provider.anchor_level() == "system":
+        return True, f"promoted {count} (root-signed)"
+    _logger.warning("memory trust promoted under the HOME anchor (cooperative mode, "
+                    "NOT root-backed): %d entr%s", len(signed),
+                    "y" if len(signed) == 1 else "ies")
+    return True, f"promoted {count} (anchor=home — cooperative mode, NOT root-backed)"
+
+
+def _trust_revoke_via_signer(target: str, match: str) -> tuple[bool, str]:
+    """``hermes memory trust revoke``: append signed-entry hashes to the root-only
+    revocation list; the store itself is never written here."""
+    ok, out, reason = _run_signer("revoke", target, match)
+    if not ok:
+        return False, reason
+    n = sum(1 for line in out.splitlines() if line.startswith("REVOKED "))
+    if not n:
+        return True, "signer revoked nothing"
+    return True, f"revoked {n} entr{'y' if n == 1 else 'ies'} — they now read as unknown"
+
+
 def _cmd_memory_trust(args):
-    """``hermes memory trust list|promote`` — the human review channel (task 8b P1/P3).
-    Promotion writes ``user_explicit``: interactive terminal + explicit confirmation only."""
-    from agent.memory_provenance import list_unreviewed, promote_entries
+    """``hermes memory trust list|promote|revoke`` — the human review channel (task 8b
+    P1/P3, hardened 8c 2b, audited 8e). Promotion and revocation run the signer per
+    entry; this process only writes what the signer signed. Non-interactive
+    promote is refused unless ``--allow-home-noninteractive`` (default OFF) and the
+    anchor is home — the system channel stays interactive regardless (8e finding 5)."""
+    from agent.memory_provenance import list_unreviewed
     from hermes_cli.main import _require_tty
     tsub = getattr(args, "trust_command", None)
     target = getattr(args, "target", "memory")
     if tsub == "list":
+        # Anchor state first: a human must see which anchor backs this store
+        # before deciding to trust a promotion (8d phase 2).
+        from agent.memory_anchor import select_provider
+        from agent.memory_provenance import current_persona_id
+        provider = select_provider()
+        level = provider.anchor_level()
+        if getattr(provider, "untrusted", False):
+            level += " — UNTRUSTED (fail-closed; repair or remove the system anchor slot)"
+        print(f"\n  anchor: {level} (persona {current_persona_id()})")
         rows = list_unreviewed(target)
         if not rows:
             print(f"\n  No unlabeled {target} entries — nothing awaiting review.\n")
@@ -75,30 +282,54 @@ def _cmd_memory_trust(args):
         print("\n  Promote with: hermes memory trust promote --target "
               f"{target} --match \"<body substring>\"\n")
         return
-    if tsub == "promote":
-        _require_tty("memory trust promote")
+    if tsub == "revoke":
+        _require_tty("memory trust revoke")
         match = getattr(args, "match", None)
         if not match:
-            print("\n  --match is required: the body substring to promote.\n", file=sys.stderr)
+            print("\n  --match is required: the body substring to review.\n", file=sys.stderr)
             sys.exit(1)
-        try:
-            answer = input(f"\n  Promote ALL {target} entries matching '{match}' to "
-                           f"user_explicit? Type 'yes': ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print("\n  Cancelled.\n")
-            return
-        if answer != "yes":
-            print("  Cancelled.\n")
-            return
-        r = promote_entries(target, match)
-        if r.get("success"):
-            n = r["promoted"]
-            print(f"\n  ✓ Promoted {n} entr{'y' if n == 1 else 'ies'} to user_explicit.\n")
+        ok, msg = _trust_revoke_via_signer(target, match)
+        if ok:
+            print(f"\n  ✓ {msg}\n")
         else:
-            print(f"\n  Refused: {r.get('error')}\n", file=sys.stderr)
+            print(f"\n  Refused: {msg}\n", file=sys.stderr)
             sys.exit(1)
         return
-    print("\n  Usage: hermes memory trust list|promote ...\n", file=sys.stderr)
+    if tsub == "promote":
+        match = getattr(args, "match", None)
+        batch = bool(getattr(args, "batch", False))
+        dry_run = bool(getattr(args, "dry_run", False))
+        allow_nonint = bool(getattr(args, "allow_home_noninteractive", False))
+        interactive = sys.stdin.isatty()
+        noninteractive_ok = False
+        if not interactive and allow_nonint:
+            from agent.memory_anchor import select_provider
+            try:
+                provider = select_provider()
+                noninteractive_ok = (provider.anchor_level() == "home"
+                                     and not getattr(provider, "untrusted", False))
+            except Exception:  # health: allow BLE001 -- selection failure must refuse, not crash
+                noninteractive_ok = False
+        if not interactive and not noninteractive_ok:
+            print("\n  Refused: 'hermes memory trust promote' requires an interactive terminal.\n"
+                  "  For the HOME anchor only, --allow-home-noninteractive opts into\n"
+                  "  non-interactive promotion (audited to trust/audit.log).\n",
+                  file=sys.stderr)
+            sys.exit(1)
+        if not match and not batch:
+            print("\n  --match is required (or --batch for all unlabeled entries).\n",
+                  file=sys.stderr)
+            sys.exit(1)
+        ok, msg = _trust_promote_via_signer(
+            target, match, batch=batch, dry_run=dry_run,
+            allow_noninteractive=noninteractive_ok)
+        if ok:
+            print(f"\n  ✓ {msg}\n")
+        else:
+            print(f"\n  Refused: {msg}\n", file=sys.stderr)
+            sys.exit(1)
+        return
+    print("\n  Usage: hermes memory trust list|promote|revoke ...\n", file=sys.stderr)
     sys.exit(1)
 
 

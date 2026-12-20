@@ -47,6 +47,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:  # fail visible for the operator
+    except Exception as exc:  # health: allow BLE001 -- operator CLI boundary: the error prints to stderr and exit=1 makes it visible; nothing is swallowed
         print(f"task_stalled error: {exc}", file=sys.stderr)
         sys.exit(1)

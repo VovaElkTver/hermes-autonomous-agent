@@ -248,8 +248,13 @@ def build_write_approval_paths(home: str) -> set[str]:
 # browser credential and its grants to native apps) hold credential material.
 # Control files (auth.json, config.yaml, webhook_subscriptions.json) are
 # deliberately NOT here (#45947): read-denied, but the user may ask to edit them.
+# memories/ (8c 2b): the provenance-signed trust store — only the memory tool and the
+# root signer write it; generic file tools must never relabel provenance from outside.
+# trust/ (8d phase 2): the trust-anchor keys — root signer (system) or the cooperative
+# home signer write them; a planted home keypair must never be writable from file tools.
 _HERMES_PROTECTED_SUBPATHS = (
-    "state.db", "sessions", "mcp-tokens", "pairing", "vault", "browser-profile", "webapp")
+    "state.db", "sessions", "mcp-tokens", "pairing", "vault", "browser-profile", "webapp",
+    "memories", "trust")
 
 
 def _classify_write_denial(path: str, *, entry: bool = False) -> Optional[str]:
