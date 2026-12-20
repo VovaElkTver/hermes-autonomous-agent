@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- task 10 (compaction-task reminder): minimal branch at the existing _finalize_compressed funnel, after the in-flight-task reappend; the machinery lives in the sibling agent/compaction_task_reminder.py
 """Automatic context window compression: a cheap auxiliary model summarizes middle turns while head and
 tail are protected (iterative summaries, token-budget tail, tool-output pruning first, scaled budgets)."""
 
@@ -5436,6 +5437,8 @@ Write only the summary body. Do not include any preamble or prefix."""
         compressed = self._sanitize_tool_pairs(compressed)
         spared = _pending_tool_round(compressed) if spare_pending_images else range(0)
         compressed = self._reappend_inflight_user_task(compressed, self._find_inflight_user_task(messages))
+        from agent.compaction_task_reminder import maybe_append_task_reminder
+        compressed = maybe_append_task_reminder(compressed, messages)
         self.compression_count += 1
         # Replace historical image payloads with placeholders; multi-MB base64 blobs otherwise
         # exceed body limits.

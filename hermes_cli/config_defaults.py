@@ -2097,6 +2097,26 @@ DEFAULT_CONFIG = {
     "memory_provenance": {
         "enabled": False,
     },
+    # Task 10: authorized context-steer injection channel — the marking primitive
+    # (agent/context_steer.py): harness-authored context rows in the conversation,
+    # byte-exact trust marker, VOLATILE tier only. Master gate for the behavioral
+    # injections below (steer_repeat, compaction_task_reminder): they ALSO require
+    # their own flag. OFF (default): no marked injection exists anywhere.
+    "context_steer": {
+        "enabled": False,
+    },
+    # Task 10: SteerRepeat — after 3 identical tool failures in a row, one marked
+    # reminder row after the last tool result (once per streak). Requires
+    # context_steer.enabled. OFF (default): byte-identical behavior.
+    "steer_repeat": {
+        "enabled": False,
+    },
+    # Task 10: CompactionTaskReminder — when a compaction evicts the original task
+    # text, 2–3 lines of it are appended inside the summary carrier after the end
+    # marker. Requires context_steer.enabled. OFF (default): byte-identical.
+    "compaction_task_reminder": {
+        "enabled": False,
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
@@ -2126,6 +2146,13 @@ DEFAULT_CONFIG = {
             # Absolute cap on the embedded listing in tokens (chars/4), regardless of context size.
             # Range 200..60000.
             "listing_max_tokens": 4000,
+            # LightToolIDs (task 10): when the listing exceeds the budget, a rung
+            # between full and names-only — "- name: hint" one-liners (no schemas).
+            # OFF (default): the ladder and its bytes are unchanged. Not a marked
+            # injection (a listing rung), so it does NOT require context_steer.enabled.
+            "light_ids": {
+                "enabled": False,
+            },
             # Tools replaced by the bridge by default. This list intentionally includes cold,
             # event-triggered built-ins; an explicit list replaces it wholesale and [] keeps every
             # tool eager. The runtime fallback in tools/tool_search.py derives from this value.

@@ -33,7 +33,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,19 @@ SIGNED_LABEL_RE = re.compile(
 # unknown — the label line never rides in as body content.
 FORGED_USER_LABEL_RE = re.compile(
     r"^\[hermes-memory origin=user_explicit by=user( sig=[^\]]*)?\]$")
+# Task 9 П4: signed entries carry the lossless origin union (origins= field) — the
+# label shape is still byte-exact; the v2 signature tuple is EXTENDED (signed_payload_ext),
+# legacy signed_payload bytes are FROZEN (8e pin).
+SIGNED_ORIGINS_LABEL_RE = re.compile(
+    r"^\[hermes-memory origin=user_explicit by=user origins=([A-Za-z_]+(?:,[A-Za-z_]+)*)"
+    r" sig=([A-Za-z0-9_-]{86})\]$")
+# Unsigned origins label: one of the byte-exact label shapes; origins tokens are
+# word-only (NUL/whitespace can never be inside a token, so the field cannot absorb
+# a delimiter and re-frame the label line).
+ORIGINS_LABEL_RE = re.compile(
+    r"^\[hermes-memory origin=(agent_inferred|external_derived|unknown)"
+    r" by=(assistant_tool|background_review|curator|side_question|user|unrecorded)"
+    r" origins=([A-Za-z_]+(?:,[A-Za-z_]+)*)\]$")
 
 
 def enabled() -> bool:
@@ -89,7 +102,13 @@ def split_entry(entry: Any) -> tuple[str, str, str]:
         if _verify_user_explicit(m.group(1), rest):
             return "user_explicit", "user", rest
         return "unknown", "unrecorded", rest
+    if (m := SIGNED_ORIGINS_LABEL_RE.match(first)):
+        if _verify_user_explicit(m.group(2), rest, tuple(m.group(1).split(","))):
+            return "user_explicit", "user", rest
+        return "unknown", "unrecorded", rest
     if (m := LABEL_RE.match(first)):
+        return m.group(1), m.group(2), rest
+    if (m := ORIGINS_LABEL_RE.match(first)):
         return m.group(1), m.group(2), rest
     if FORGED_USER_LABEL_RE.match(first):
         return "unknown", "unrecorded", rest
@@ -156,6 +175,21 @@ def signed_payload(persona_id: str, body: str) -> bytes:
             + b"\x00user_explicit")
 
 
+def signed_payload_ext(persona_id: str, body: str, origins: Sequence[str]) -> bytes:
+    """Task 9 П4: the v2 tuple extended with the lossless origin union. Every field is
+    length-prefixed (persona, each origin, blob), so no field can absorb a delimiter and
+    re-frame the tuple — injective on (persona, body-hash, origins) including NUL/unicode
+    origins. Legacy :func:`signed_payload` bytes stay FROZEN (8e pin)."""
+    pid = persona_id.encode("utf-8")
+    blob = b"".join(
+        str(len(o.encode("utf-8"))).encode("ascii") + b":" + o.encode("utf-8") + b"\x00"
+        for o in origins)
+    return (_SCHEME_V2 + b"ext\x00"
+            + str(len(pid)).encode("ascii") + b":" + pid + b"\x00"
+            + hashlib.sha256(body.encode("utf-8")).hexdigest().encode("ascii") + b"\x00"
+            + str(len(blob)).encode("ascii") + b":" + blob)
+
+
 def _persona_known(persona_id: str) -> bool:
     """Registry gate (design §5): when ``$HERMES_HOME/trust/personas.json``
     exists, the current persona must be listed; an absent registry skips the
@@ -175,10 +209,12 @@ def _persona_known(persona_id: str) -> bool:
     return persona_id in data
 
 
-def _verify_user_explicit(sig_b64: str, body: str) -> bool:
+def _verify_user_explicit(sig_b64: str, body: str,
+                          origins: Optional[Sequence[str]] = None) -> bool:
     """Verify a user_explicit signature over exactly the v2 tuple
     (:func:`signed_payload`) under the selected anchor's key, for the
-    CURRENT persona — a signature made under another persona is unknown."""
+    CURRENT persona — a signature made under another persona is unknown.
+    ``origins`` given ⇒ the extended tuple (:func:`signed_payload_ext`)."""
     if not _SIG_B64_RE.match(sig_b64):
         return False
     persona_id = current_persona_id()
@@ -203,7 +239,8 @@ def _verify_user_explicit(sig_b64: str, body: str) -> bool:
         sig = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
         if len(sig) != 64:
             return False
-        pub.verify(sig, signed_payload(persona_id, body))
+        pub.verify(sig, signed_payload_ext(persona_id, body, origins)
+                   if origins is not None else signed_payload(persona_id, body))
         return True
     except Exception:  # health: allow BLE001 -- verification boundary: a bad key/sig/decode error IS a refusal, not a crash
         return False
@@ -217,17 +254,62 @@ def signed_label(sig_b64: str) -> str:
     return f"{PROVENANCE_PREFIX} origin=user_explicit by=user sig={sig_b64}]"
 
 
+def entry_origins(entry: str) -> tuple[str, ...]:
+    """The entry's lossless origins union: an origins=/signed-origins label carries it
+    verbatim; otherwise the single verified origin IS the union."""
+    if not isinstance(entry, str):
+        return ()
+    first, sep, _rest = entry.partition("\n")
+    if sep:
+        if (m := ORIGINS_LABEL_RE.match(first)):  # groups: origin, by, origins
+            return tuple(m.group(3).split(","))
+        if (m := SIGNED_ORIGINS_LABEL_RE.match(first)):  # groups: origins, sig
+            return tuple(m.group(1).split(","))
+    return (split_entry(entry)[0],)
+
+
+def render_merge_label(origin: str, created_by: str, origins: Sequence[str],
+                       sig: Optional[str]) -> str:
+    """Task 9 П2: render a merged record's label from code-computed metadata. A sig
+    requires the signed-origins shape; a single origin equal to the label origin is the
+    plain label (byte-identical to 8b); anything else carries the origins union."""
+    if sig is not None:
+        if not _SIG_B64_RE.match(sig):
+            raise ValueError(f"invalid signature encoding: {sig!r}")
+        return (f"{PROVENANCE_PREFIX} origin=user_explicit by=user "
+                f"origins={','.join(origins)} sig={sig}]")
+    render_label(origin, created_by)  # shape validation
+    uniq = tuple(dict.fromkeys(origins))
+    if len(uniq) == 1 and uniq[0] == origin:
+        return render_label(origin, created_by)
+    return (f"{PROVENANCE_PREFIX} origin={origin} by={created_by} "
+            f"origins={','.join(uniq)}]")
+
+
 def render_verified_entry(entry: str) -> str:
-    """Store render seam (8c 2b): label-shaped entries are re-rendered from their
-    VERIFIED status (valid sig ⇒ user_explicit, forged/revoked ⇒ unknown); legacy and
-    near-miss content passes through byte-identical."""
+    """Store render seam (8c 2b + task 9 П4): label-shaped entries are re-rendered from
+    their VERIFIED status (valid sig ⇒ user_explicit, forged/revoked ⇒ unknown); valid
+    labels — including origins= shapes — ride byte-identical; legacy and near-miss
+    content passes through byte-identical."""
     if not isinstance(entry, str):
         return entry
-    first, sep, _rest = entry.partition("\n")
+    first, sep, rest = entry.partition("\n")
     if not sep or not (first.startswith(PROVENANCE_PREFIX) and first.endswith("]")):
         return entry
-    origin, by, body = split_entry(entry)
-    return render_label(origin, by) + ("\n" + body if body else "")
+    suffix = "\n" + rest if rest else ""
+    if (m := SIGNED_LABEL_RE.match(first)):
+        ok = _verify_user_explicit(m.group(1), rest)
+        return render_label("user_explicit" if ok else "unknown",
+                            "user" if ok else "unrecorded") + suffix
+    if (m := SIGNED_ORIGINS_LABEL_RE.match(first)):
+        if _verify_user_explicit(m.group(2), rest, tuple(m.group(1).split(","))):
+            return entry  # verified: the sig rides as-is (same bytes)
+        return render_label("unknown", "unrecorded") + suffix
+    if LABEL_RE.match(first) or ORIGINS_LABEL_RE.match(first):
+        return entry  # valid plain/origins label: rides byte-identical (origins= preserved)
+    if FORGED_USER_LABEL_RE.match(first):
+        return render_label("unknown", "unrecorded") + suffix
+    return entry  # label-shaped, not a known shape: pass through byte-identical
 
 # ── P6: label forgery is inert ─────────────────────────────────────────────
 # The parser accepts ONE byte-exact first-line shape, so case/zero-width/soft-hyphen/
@@ -360,9 +442,19 @@ class MemoryProvenance:
         try:
             if getattr(self._agent, "_memory_external_window", False):
                 return "external_derived"
+            if getattr(self._agent, "_memory_untrusted_recall", False):
+                return "external_derived"  # task 9 П3: recall of untrusted memory opens the window
             return "agent_inferred"
         except Exception:  # health: allow BLE001 -- fail-closed: an unreadable window attribute resolves to external (P2 doubt ⇒ external)
             return "external_derived"  # P2: doubt ⇒ external (fail-closed)
+
+    def note_untrusted_recall(self, on: bool) -> None:
+        """Task 9 П3: the load-time recall state — set False explicitly when no
+        untrusted entry was recalled (the window closes with the recall set)."""
+        try:
+            self._agent._memory_untrusted_recall = bool(on)
+        except Exception:  # health: allow BLE001, S110 -- best-effort setter: an unsettable agent attribute must never crash a load
+            pass
 
     def created_by(self) -> str:
         try:

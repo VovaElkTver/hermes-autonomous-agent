@@ -321,6 +321,12 @@ class ToolCallGuardrailController:
         self._ttsr_registry = ttsr_registry
         self.reset_for_turn()
 
+    def exact_failure_streaks(self) -> dict[ToolCallSignature, int]:
+        """Copy of the per-signature identical-failure streaks (task 10 steer_repeat source).
+        A signature leaves the dict when its streak resets (success/progress), so a consumer
+        comparing streak keys across calls sees the reset without owning dedup state."""
+        return dict(self._exact_failure_counts)
+
     def reset_for_turn(self) -> None:
         self._exact_failure_counts: dict[ToolCallSignature, int] = {}
         self._same_tool_failure_counts: dict[str, int] = {}

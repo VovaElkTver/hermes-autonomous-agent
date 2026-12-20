@@ -339,7 +339,7 @@ class AssemblyResult:
     threshold_tokens: int = 0
     # 0 = passthrough; 1 = bridge + per-tool listing; 2 = bare bridge / server summary only.
     tier: int = 0
-    listing_form: str = "none"  # "full" | "names" | "mixed" | "groups" | "none"
+    listing_form: str = "none"  # "full" | "light" | "names" | "mixed" | "groups" | "none"
 
 
 def assemble_tool_defs(tool_defs: list[dict[str, Any]], *, context_length: Optional[int] = None,
@@ -369,7 +369,7 @@ def assemble_tool_defs(tool_defs: list[dict[str, Any]], *, context_length: Optio
             deferrable, max_tokens=listing_budget)
     bridge = bridge_tool_schemas(len(deferrable), listing=listing, listing_form=listing_form,
                                  connections_granted=connections_granted)
-    tier = 1 if listing_form in ("full", "names", "mixed") else 2
+    tier = 1 if listing_form in ("full", "light", "names", "mixed") else 2
     logger.info(
         "tool_search activated (tier %d): %d core/visible tools kept, %d deferred "
         "(~%d tokens), listing %s (budget ~%d tokens)",
