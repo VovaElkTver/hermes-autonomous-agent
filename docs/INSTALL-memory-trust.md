@@ -81,9 +81,12 @@ env** (`agent/memory_anchor.py::select_provider`):
 
 While the system anchor is present and valid, a planted home `trust/` tree is
 ignored entirely — selection cannot be lowered from inside `$HERMES_HOME`.
-Removing the system anchor is an admin decision; only then may home become
-the provider. `hermes memory trust list` prints the active anchor state first:
-`anchor: <level> (persona <id>)`.
+If the system pubkey exists but is wrong-owned, group/other-writable or
+unparseable, the anchor is marked **untrusted** and every verification path
+refuses (fail-closed; no fallback to home). Removing the system anchor is an
+admin decision; only then may home become the provider. `hermes memory trust
+list` prints the active anchor state first: `anchor: <level> (persona <id>)`
+(`UNTRUSTED` when the slot is claimed but broken).
 
 ### Home mode limitations (read before enabling)
 
@@ -93,17 +96,29 @@ signs its own labels. It protects against *mistakes* and against the file-tool
 surface (`trust/` is write-protected for file tools), **not** against an agent
 with shell access. It is never equivalent to the root-backed anchor, and every
 home-mode promotion logs a WARNING and prints `(anchor=home — cooperative
-mode, NOT root-backed)`. Enable it only when root setup is impossible and you
-accept that limitation; the key is `trust/priv.pem`, regular file, owned by
-the invoking user, not group/other-writable.
+mode, NOT root-backed)**. Enable it only when root setup is impossible and you
+accept that limitation; the key is `trust/priv.pem` — regular file, mode
+`0600`, owned by the invoking user, and the `trust/` directory must not be
+group/other-writable. Any violation → the key is ignored with a WARNING and
+verification fails closed for that entry. Home-mode promotions additionally
+append to `$HERMES_HOME/trust/audit.log` before the store write (unwritable
+audit log ⇒ promotion refused); see `docs/trust.md` for the threat model.
 
 ## Promotion flow (per entry — there is no `--all`)
 
 ```sh
 hermes memory trust list                      # entries awaiting review
 hermes memory trust promote --match "term"    # each match: one confirmation
+hermes memory trust promote --batch --dry-run # preview every unlabeled entry
+hermes memory trust promote --batch           # sign every unlabeled entry
 hermes memory trust revoke  --match "term"    # signed entries only; root-owned list
 ```
+
+`--batch` selects every unlabeled entry (still one confirmation each, unless
+`--allow-home-noninteractive`); `--dry-run` prints candidates and writes
+nothing. `--allow-home-noninteractive` is required for non-interactive home
+promotions and is refused for the system anchor; it never flips the gate from
+environment variables or config.
 
 The CLI invokes `sudo /usr/lib/hermes/venv/bin/python -I
 /usr/lib/hermes/memory-sign-tool.py ...` (fixed argv; env/config never redirect

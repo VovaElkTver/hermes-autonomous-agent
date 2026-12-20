@@ -127,6 +127,18 @@ def _is_signed_entry(entry: str) -> bool:
     return bool(sep) and bool(_SIGNED_LABEL_RE.match(first))
 
 
+def _is_labeled(entry: str) -> bool:
+    """True when the entry already carries a label line (signed OR plain):
+    labeled means reviewed, and reviewed entries are never re-promoted."""
+    first, sep, _ = entry.partition("\n")
+    return bool(sep) and bool(_SIGNED_LABEL_RE.match(first) or _PLAIN_LABEL_RE.match(first))
+
+
+def _batch_candidates(entries: list[str]) -> list[tuple[int, str]]:
+    """--batch (8e finding 4): every entry that carries NO label line yet."""
+    return [(idx, e) for idx, e in enumerate(entries) if not _is_labeled(e)]
+
+
 def _read_store(home: str, target: str, anchor: str) -> tuple[str, str]:
     """П2: root READS only — O_NOFOLLOW, regular file, owned by the invoking user,
     not group/other-writable, strict utf-8. Never writes. Returns (raw_text, file_sha)."""
@@ -216,11 +228,24 @@ def _confirm(action_word: str, idx: int, entry: str) -> bool:
 
 
 def _cmd_promote(args) -> None:
-    if not (os.isatty(0) and os.isatty(2)):
+    batch = bool(getattr(args, "batch", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    noninteractive = bool(getattr(args, "allow_noninteractive", False))
+    if noninteractive and args.anchor == "system":
+        _die("--allow-noninteractive is home-anchor only; "
+             "the system channel is interactive", 2)
+    if not (noninteractive or (os.isatty(0) and os.isatty(2))):
         _die("an interactive terminal (stdin+stderr) is required — per-entry confirmation", 2)
     raw, filesha = _read_store(args.home, args.target, args.anchor)
     entries = [e.strip() for e in raw.split(ENTRY_DELIMITER) if e.strip()]
-    cands = _candidates(entries, args.match, signed_only=False)
+    cands = _batch_candidates(entries) if batch else _candidates(entries, args.match,
+                                                                 signed_only=False)
+    if dry_run:
+        # Preview only (8e finding 4): no key load, no confirmation, no writes.
+        for idx, entry in cands:
+            print(f"DRYRUN {idx} {body_hash(_entry_body(entry))}")
+        print(f"FILESHA256 {filesha}")
+        return
     if not cands:
         print(f"FILESHA256 {filesha}")
         return
@@ -228,7 +253,7 @@ def _cmd_promote(args) -> None:
     persona = persona_for_home(args.home)
     signed_any = False
     for idx, entry in cands:
-        if _confirm("promote", idx, entry):
+        if noninteractive or _confirm("promote", idx, entry):
             body = _entry_body(entry)
             print(f"SIGNED {idx} {body_hash(body)} {sig_b64(sign_body(priv, body, persona))}")
             signed_any = True
@@ -270,11 +295,23 @@ def main(argv: list[str] | None = None) -> None:
     for action in ("promote", "revoke"):
         p = sub.add_parser(action)
         p.add_argument("--target", choices=["memory", "user"], default="memory")
-        p.add_argument("--match", required=True)
+        if action == "promote":
+            p.add_argument("--match", default=None,
+                           help="Body substring; required unless --batch")
+            p.add_argument("--batch", action="store_true",
+                           help="Promote every UNLABELED entry (ignores --match)")
+            p.add_argument("--dry-run", action="store_true",
+                           help="Print DRYRUN candidates + FILESHA256; touch nothing")
+            p.add_argument("--allow-noninteractive", action="store_true",
+                           help="HOME anchor only: sign without tty confirmation")
+        else:
+            p.add_argument("--match", required=True)
         p.add_argument("--home", required=True)
         p.add_argument("--anchor", choices=["system", "home"], default="system")
     args = parser.parse_args(argv)
     if args.action == "promote":
+        if not args.match and not args.batch:
+            parser.error("--match is required (or --batch for all unlabeled entries)")
         _cmd_promote(args)
     else:
         _cmd_revoke(args)

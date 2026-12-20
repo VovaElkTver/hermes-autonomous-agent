@@ -142,7 +142,14 @@ def current_persona_id() -> str:
 def signed_payload(persona_id: str, body: str) -> bytes:
     """The v2 signed tuple: scheme ‖ len(persona_id) ‖ persona_id ‖ sha256(body)
     ‖ origin (byte-identical construction in scripts/memory-sign-tool.py — the
-    standalone signer cannot import this module)."""
+    standalone signer cannot import this module).
+
+    Format bounds (8e finding 1): persona_id is length-prefixed (the only
+    variable-length field); body enters only as a fixed-width hex digest and
+    origin is the fixed constant ``user_explicit`` — so no field can absorb a
+    delimiter and re-frame the tuple. Boundary test:
+    ``test_origin_is_constant_tail_persona_is_length_prefixed``
+    (tests/agent/test_memory_trust_audit.py)."""
     pid = persona_id.encode("utf-8")
     return (_SCHEME_V2 + str(len(pid)).encode("ascii") + b":" + pid + b"\x00"
             + hashlib.sha256(body.encode("utf-8")).hexdigest().encode("ascii")

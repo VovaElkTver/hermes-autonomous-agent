@@ -54,6 +54,13 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
                                 help="Which store to promote in (default: memory)")
     _trust_promote.add_argument("--match", default=None,
                                 help="Body substring to match (one confirmation per entry)")
+    _trust_promote.add_argument("--batch", action="store_true",
+                                help="Promote ALL unlabeled entries (still per-entry confirmation)")
+    _trust_promote.add_argument("--dry-run", action="store_true",
+                                help="Preview candidates and store hash; write nothing")
+    _trust_promote.add_argument("--allow-home-noninteractive", action="store_true",
+                                help="HOME anchor only: allow promotion without a tty "
+                                     "(audited to trust/audit.log)")
     _trust_revoke = _trust_sub.add_parser(
         "revoke", help="Revoke a signed entry (root-only list; it reads as unknown)")
     _trust_revoke.add_argument("--target", choices=["memory", "user"], default="memory",
