@@ -216,6 +216,20 @@ _SENTENCE_END_RE = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)[.!?](?=\s|$)")
 # and lead with the key capability (tests/tools/test_tool_search.py pins it), so no line clips.
 CATALOG_SUMMARY_MAX_CHARS = 80
 
+# LightToolIDs (task 10 item 4): the between-rung hint cap — a one-liner, no schemas.
+LIGHT_HINT_MAX_CHARS = 40
+
+
+def light_ids_enabled() -> bool:
+    """``tools.tool_search.light_ids.enabled`` — default OFF (INERT), fail-closed."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly() or {}
+        block = ((cfg.get("tools") or {}).get("tool_search") or {}).get("light_ids") or {}
+        return bool(block.get("enabled"))
+    except Exception:  # health: allow BLE001 -- fail-closed config boundary: an unreadable config must never silently change the listing ladder
+        return False
+
 
 def _short_desc(description: str, max_chars: int = CATALOG_SUMMARY_MAX_CHARS) -> str:
     """First sentence of a tool description, clipped to ``max_chars`` on a word boundary.
@@ -265,11 +279,12 @@ def hidden_declared_sources() -> list[dict[str, Any]]:
 def build_catalog_listing_with_form(
     deferrable: list[dict[str, Any]], *, max_tokens: int = 4000) -> tuple[Optional[str], str]:
     """Render the deferred-catalog manifest: ``- name: short desc`` lines grouped per source.
-    Returns ``(text, form)``; form is ``"full"``, ``"names"``, ``"mixed"`` (oversized servers
-    collapsed to a name + count line), ``"groups"`` (every server summarized) or ``"none"``
-    (over budget even summarized -> text is None). Ordering is deterministic (sorted groups
-    and tools) so the block is byte-stable — the request prefix stays cacheable. Degradation
-    is PER SERVER, largest first: one huge server must not cost a small one its listing."""
+    Returns ``(text, form)``; form is ``"full"``, ``"light"`` (flag ON only: name + short hint),
+    ``"names"``, ``"mixed"`` (oversized servers collapsed to a name + count line), ``"groups"``
+    (every server summarized) or ``"none"`` (over budget even summarized -> text is None).
+    Ordering is deterministic (sorted groups and tools) so the block is byte-stable — the
+    request prefix stays cacheable. Degradation is PER SERVER, largest first: one huge server
+    must not cost a small one its listing."""
     groups: dict[str, list[tuple[str, str]]] = {}
     for td in deferrable:
         fn = _fn(td)
@@ -283,7 +298,7 @@ def build_catalog_listing_with_form(
         return None, "none"
 
     def render_group(label: str, mode: str) -> str:
-        """Render one server's block. mode: 'full' | 'names' | 'summary'."""
+        """Render one server's block. mode: 'full' | 'light' | 'names' | 'summary'."""
         tools = sorted(groups[label])
         if mode == "summary":
             from agent.truncation_markers import render as _render, unified_enabled as _unified
@@ -294,6 +309,9 @@ def build_catalog_listing_with_form(
                     f"discover via `{TOOL_SEARCH_NAME}`)")
         if mode == "full":
             lines = [f"- {name}: {desc}" if desc else f"- {name}" for name, desc in tools]
+        elif mode == "light":
+            lines = [f"- {name}: {_short_desc(desc, LIGHT_HINT_MAX_CHARS)}" if desc else f"- {name}"
+                     for name, desc in tools]
         else:
             lines = [", ".join(name for name, _ in tools)] if len(tools) > 1 else [f"- {tools[0][0]}"]
         # A one-tool group's "<label> tools (1):" heading says nothing its single line does not.
@@ -324,7 +342,10 @@ def build_catalog_listing_with_form(
         text = "\n".join([header] + singles + blocks)
         return text if math.ceil(len(text) / CHARS_PER_TOKEN) <= max_tokens else None
 
-    for mode in ("full", "names"):  # 1. everything full; 2. everything names-only
+    # LightToolIDs: the "light" rung (name + short hint) only exists with its flag ON;
+    # OFF keeps the ladder bytes unchanged.
+    modes = ("full", "light", "names") if light_ids_enabled() else ("full", "names")
+    for mode in modes:  # 1. everything full; 2. (flag ON) everything light; last: names-only
         text = assemble_if_fits({lbl: mode for lbl in groups})
         if text is not None:
             return text, mode
@@ -333,7 +354,7 @@ def build_catalog_listing_with_form(
     summarized: set[str] = set()
     for lbl in sorted(groups, key=lambda lbl: (-len(render_group(lbl, "names")), lbl)):
         summarized.add(lbl)
-        for rest in ("full", "names"):
+        for rest in modes:
             text = assemble_if_fits({g: "summary" if g in summarized else rest for g in groups})
             if text is not None:
                 return text, "groups" if len(summarized) == len(groups) else "mixed"
