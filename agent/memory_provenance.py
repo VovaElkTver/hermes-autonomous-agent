@@ -11,9 +11,11 @@ Contract (tests/agent/test_memory_provenance.py):
 - Trust rank: user_explicit(2) > agent_inferred(1) > external_derived(0); ``unknown``
   (unreviewed legacy) is the conservative floor that wins any merge. Every merge takes
   the MINIMUM — no operation raises trust (P4/P7).
-- ``user_explicit`` / ``by=user`` is written ONLY by the interactive human channel
-  (P1/P3: ``hermes memory trust promote`` behind a TTY gate + confirmation). Tool and
-  agent paths can never write it.
+- ``user_explicit`` / ``by=user`` requires an Ed25519 signature from the root-owned
+  trust anchor (8c 2b): ``hermes memory trust promote`` runs the root signer per
+  entry (sudo + TTY) and relabels only what the signer signed; read-time verification
+  (:func:`split_entry`) downgrades every unsigned, forged or revoked ``user_explicit``
+  label to ``unknown``. The library itself never promotes.
 - External window (P2): harness-observed external tool results (baseline/З5 untrusted
   wrap, З5b label with a known source, delegate tool_trace with a non-unknown category)
   open ``agent._memory_external_window``; new content resolves external_derived until
@@ -23,9 +25,12 @@ Contract (tests/agent/test_memory_provenance.py):
 from __future__ import annotations
 
 import contextvars
+import logging
 import re
-import sys
+from pathlib import Path
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 PROVENANCE_PREFIX = "[hermes-memory"
 ORIGINS = ("user_explicit", "agent_inferred", "external_derived", "unknown")
@@ -36,8 +41,16 @@ CREATED_BY_DOMAIN = WRITER_DOMAIN + ("user", "unrecorded")
 _ORIGIN_RANK = {"user_explicit": 2, "agent_inferred": 1, "external_derived": 0, "unknown": 0}
 
 LABEL_RE = re.compile(
-    r"^\[hermes-memory origin=(user_explicit|agent_inferred|external_derived|unknown)"
+    r"^\[hermes-memory origin=(agent_inferred|external_derived|unknown)"
     r" by=(assistant_tool|background_review|curator|side_question|user|unrecorded)\]$")
+# user_explicit is signature-gated (8c 2b): only a byte-exact signed label parses as
+# user_explicit, and only after read-time verification against the root-owned pubkey.
+SIGNED_LABEL_RE = re.compile(
+    r"^\[hermes-memory origin=user_explicit by=user sig=([A-Za-z0-9_-]{86})\]$")
+# Byte-exact forged user_explicit shapes (unsigned / malformed sig): stripped to
+# unknown — the label line never rides in as body content.
+FORGED_USER_LABEL_RE = re.compile(
+    r"^\[hermes-memory origin=user_explicit by=user( sig=[^\]]*)?\]$")
 
 
 def enabled() -> bool:
@@ -58,13 +71,23 @@ def render_label(origin: str, created_by: str) -> str:
 
 
 def split_entry(entry: Any) -> tuple[str, str, str]:
-    """``(origin, created_by, body)``. The label must be the exact first line (LABEL_RE);
-    anything else — missing, malformed, off-first-line — parses as unlabeled content."""
+    """``(origin, created_by, body)``. The label must be the exact first line:
+    ``user_explicit`` additionally requires a valid root signature over the body
+    (8c 2b read-time verification — forged or revoked ⇒ ``unknown``); other
+    byte-exact labels parse as-is; anything else parses as unlabeled content."""
     if not isinstance(entry, str):
         return "unknown", "unrecorded", entry
     first, sep, rest = entry.partition("\n")
-    if sep and (m := LABEL_RE.match(first)):
+    if not sep:
+        return "unknown", "unrecorded", entry
+    if (m := SIGNED_LABEL_RE.match(first)):
+        if _verify_user_explicit(m.group(1), rest):
+            return "user_explicit", "user", rest
+        return "unknown", "unrecorded", rest
+    if (m := LABEL_RE.match(first)):
         return m.group(1), m.group(2), rest
+    if FORGED_USER_LABEL_RE.match(first):
+        return "unknown", "unrecorded", rest
     return "unknown", "unrecorded", entry
 
 
@@ -76,6 +99,95 @@ def min_origin(*origins: str) -> str:
         return "unknown"
     return min(origins, key=lambda o: _ORIGIN_RANK[o])
 
+
+# ── 8c 2b: the root trust anchor (signature verification, read-time) ───────
+# The verifying key lives ONLY at the root-owned path below and is re-read on every
+# check (П1): a key file replaced or loosened by the agent never pins trust. The
+# scheme binds (domain ‖ sha256(body) ‖ purpose) so a signature is valid for exactly
+# one body under one scheme, forever non-transferable. Fail-closed everywhere:
+# missing file, wrong owner, unparsable PEM, bad encoding, crypto error ⇒ unknown.
+
+PUBKEY_PATH = "/etc/hermes/memory-trust.pub"
+REVOKED_PATH = "/etc/hermes/memory-trust/revoked"
+_SCHEME = b"hermes-memory-prov-v1\x00"
+_SIG_B64_RE = re.compile(r"^[A-Za-z0-9_-]{86}$")
+
+
+def _pubkey_file_ok(st: Any) -> bool:
+    """Trust-anchor hygiene: regular file, root-owned, not group/other-writable.
+    Tests swap this seam by monkeypatch; production never takes a key path from a
+    caller, env or config."""
+    import stat as _stat
+    return _stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o022)
+
+
+def _load_pubkey() -> Any:
+    """Parse the pubkey at PUBKEY_PATH; None = fail-closed (missing, untrusted, or
+    unparsable). Re-read per check (П1) — no cached key, no redirect."""
+    try:
+        import os
+        st = os.stat(PUBKEY_PATH)
+        if not _pubkey_file_ok(st):
+            return None
+        from cryptography.hazmat.primitives import serialization
+        return serialization.load_pem_public_key(Path(PUBKEY_PATH).read_bytes())
+    except Exception:  # health: allow BLE001 -- fail-closed key boundary: any stat/parse failure must downgrade user_explicit to unknown, never crash the read path
+        return None
+
+
+def _is_revoked(body_hash: str) -> bool:
+    """Revocation list (root-written only): a valid signature is not current
+    authorization — a signed body the human revoked reads as unknown."""
+    try:
+        data = Path(REVOKED_PATH).read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # exists but unreadable ⇒ fail-closed
+    return body_hash in data.decode("utf-8", "replace").split()
+
+
+def _verify_user_explicit(sig_b64: str, body: str) -> bool:
+    """Verify a user_explicit signature over exactly (scheme ‖ sha256(body) ‖ purpose)."""
+    if not _SIG_B64_RE.match(sig_b64):
+        return False
+    pub = _load_pubkey()
+    if pub is None:
+        return False
+    import base64
+    import hashlib
+    body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    if _is_revoked(body_hash):
+        return False
+    try:
+        sig = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
+        if len(sig) != 64:
+            return False
+        pub.verify(sig, _SCHEME + body_hash.encode("ascii") + b"\x00user_explicit")
+        return True
+    except Exception:  # health: allow BLE001 -- verification boundary: a bad key/sig/decode error IS a refusal, not a crash
+        return False
+
+
+def signed_label(sig_b64: str) -> str:
+    """The byte-exact signed label line; ValueError on any non-shape (the CLI writer
+    must never be able to produce an unparsable label)."""
+    if not _SIG_B64_RE.match(sig_b64):
+        raise ValueError(f"invalid signature encoding: {sig_b64!r}")
+    return f"{PROVENANCE_PREFIX} origin=user_explicit by=user sig={sig_b64}]"
+
+
+def render_verified_entry(entry: str) -> str:
+    """Store render seam (8c 2b): label-shaped entries are re-rendered from their
+    VERIFIED status (valid sig ⇒ user_explicit, forged/revoked ⇒ unknown); legacy and
+    near-miss content passes through byte-identical."""
+    if not isinstance(entry, str):
+        return entry
+    first, sep, _rest = entry.partition("\n")
+    if not sep or not (first.startswith(PROVENANCE_PREFIX) and first.endswith("]")):
+        return entry
+    origin, by, body = split_entry(entry)
+    return render_label(origin, by) + ("\n" + body if body else "")
 
 # ── P6: label forgery is inert ─────────────────────────────────────────────
 # The parser accepts ONE byte-exact first-line shape, so case/zero-width/soft-hyphen/
@@ -90,17 +202,42 @@ _LABEL_TOKEN_RE = re.compile(
     r"\[" + f"[{_ZW}]" + r"*hermes" + f"[{_ZW}]" + r"*[" + re.escape(_DASHES) + r"]"
     + f"[{_ZW}]" + r"*memory",
     re.IGNORECASE)
+_SIG_TOKEN_RE = re.compile(r"\bsig=", re.IGNORECASE)
 
 
 def neutralize_label_token(text: str) -> str:
-    """Defang ``[hermes-memory`` tokens inside written content: soft hyphen replaces the
-    hyphen, zero-width runners are dropped — readable, non-matching, unparseable."""
+    """Defang ``[hermes-memory`` tokens and ``sig=`` markers inside written content:
+    soft hyphen replaces the hyphen, zero-width runners are dropped — readable,
+    non-matching, unparseable. ``sig=`` gets the same treatment (8c 2b): a signature
+    field can never ride in as content for a later write to complete."""
     def _sub(m: re.Match) -> str:
         core = re.sub(f"[{_ZW}]", "", m.group(0))
         for d in _DASHES:
             core = core.replace(d, "\u2011")
         return core
-    return _LABEL_TOKEN_RE.sub(_sub, text)
+    text = _LABEL_TOKEN_RE.sub(_sub, text)
+    return _SIG_TOKEN_RE.sub("s\u00adig=", text)
+
+
+def note_flag_canary(path: Any) -> None:
+    """Best-effort flag-change canary (8c 2b §7): ``memories/.prov-flag`` records the
+    last seen ``memory_provenance.enabled`` value; a change warns so the human sees
+    the trust state moved. A terminal can delete the file — detection is
+    best-effort and never blocks a load."""
+    try:
+        canary = Path(path).parent / ".prov-flag"
+        current = "true" if enabled() else "false"
+        try:
+            recorded = canary.read_text(encoding="utf-8").strip()
+        except OSError:
+            recorded = None
+        if recorded is not None and recorded != current:
+            logger.warning(
+                "memory_provenance.enabled changed (%s -> %s) — memory trust state moved",
+                recorded, current)
+        canary.write_text(current + "\n", encoding="utf-8")
+    except Exception:  # health: allow BLE001, S110 -- canary is best-effort observation; a failed read/write must never break store load
+        pass
 
 
 # ── P2: external window ────────────────────────────────────────────────────
@@ -219,32 +356,3 @@ def list_unreviewed(target: str) -> list[dict[str, Any]]:
             rows.append({"index": i, "label": "unlabeled", "body": body[:120]})
     return rows
 
-
-def promote_entries(target: str, match: str, *, caller_tty: Optional[bool] = None) -> dict[str, Any]:
-    """P1 gate: ``user_explicit`` is written ONLY from an interactive human terminal.
-    Matches by body substring (the body space the store matcher uses); relabels every
-    match. Refuses without a TTY — agent/tool contexts are never interactive."""
-    if not enabled():
-        return {"success": False, "promoted": 0, "error": "memory_provenance.enabled is OFF"}
-    tty = sys.stdin.isatty() if caller_tty is None else caller_tty
-    if not tty:
-        return {"success": False, "promoted": 0,
-                "error": "promotion requires an interactive human terminal (agent/tool writes can never promote)"}
-    from tools.memory_tool_store import MemoryStore
-    path = MemoryStore._path_for(target)
-    with MemoryStore._file_lock(path):
-        raw, read_ok = MemoryStore._read_raw_checked(path)
-        if not read_ok:
-            return {"success": False, "promoted": 0, "error": "memory file unreadable"}
-        entries = MemoryStore._parse_entries(raw)
-        out, promoted = [], 0
-        for e in entries:
-            _, _, body = split_entry(e)
-            if match in body:
-                out.append(render_label("user_explicit", "user") + "\n" + body)
-                promoted += 1
-            else:
-                out.append(e)
-        if promoted:
-            MemoryStore._write_file(path, out)
-    return {"success": True, "promoted": promoted}

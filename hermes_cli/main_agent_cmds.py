@@ -57,10 +57,124 @@ def _cmd_memory_reset(args):
     print(f"  Files were in: {display_hermes_home()}/memories/\n")
 
 
+# ── 8c 2b: root-signed trust channel ─────────────────────────────────────────
+# The human terminal only displays and decides; the root process (signer tool)
+# reads the store (O_NOFOLLOW + owner/type checks) and signs per-entry confirmations;
+# this unprivileged process writes only what the signer signed — keyed by entry index
+# and body hash, with a file-hash TOCTOU guard, all-or-nothing under the store lock.
+# Fixed argv: env variables and config never redirect the signer command (П5).
+
+_SIGNER_VENV_PY = "/usr/lib/hermes/venv/bin/python"
+_SIGNER_TOOL = "/usr/lib/hermes/memory-sign-tool.py"
+
+
+def _run_signer(action: str, target: str, match: str) -> tuple[bool, str, str]:
+    """Run the root signer via sudo (password prompt goes to the human's tty; machine
+    lines come back on stdout). ``sudo -k`` before and after: no cached credentials
+    leak across commands. Returns (ok, stdout, refusal_reason)."""
+    import os
+    import subprocess
+    if not (os.path.exists(_SIGNER_VENV_PY) and os.path.exists(_SIGNER_TOOL)):
+        return False, "", ("root signer not installed — follow docs/INSTALL-memory-trust.md"
+                           f" (expected {_SIGNER_VENV_PY} + {_SIGNER_TOOL})")
+    from hermes_constants import get_hermes_home
+    subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+    argv = ["sudo", _SIGNER_VENV_PY, "-I", _SIGNER_TOOL, action,
+            "--target", target, "--match", match, "--home", str(get_hermes_home())]
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE, text=True,
+                              encoding="utf-8", errors="replace", timeout=600, check=False)
+    except subprocess.TimeoutExpired:
+        proc = None
+    finally:
+        subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+    if proc is None:
+        return False, "", "signer timed out — nothing was written"
+    if proc.returncode != 0:
+        return False, "", f"signer failed (exit {proc.returncode}) — nothing was written"
+    return True, proc.stdout, ""
+
+
+def _apply_signed_promotions(target: str, signed: list[tuple[int, str, str]],
+                             filesha: str) -> str:
+    """All-or-nothing relabel under the store lock: refuse when the file hash differs
+    from what the signer saw (TOCTOU) or any entry/body hash moved. Returns "" on
+    success, else the refusal reason."""
+    import hashlib
+    from agent.memory_provenance import signed_label, split_entry
+    from tools.memory_tool_store import MemoryStore
+    path = MemoryStore._path_for(target)
+    with MemoryStore._file_lock(path):
+        raw, read_ok = MemoryStore._read_raw_checked(path)
+        if not read_ok:
+            return "memory file unreadable"
+        if hashlib.sha256(raw.encode("utf-8")).hexdigest() != filesha:
+            return "store changed while signing — re-run promote"
+        entries = MemoryStore._parse_entries(raw)
+        updates: dict[int, str] = {}
+        for idx, body_hash, sig in signed:
+            if not 0 <= idx < len(entries):
+                return f"entry #{idx} vanished while signing — re-run promote"
+            _, _, body = split_entry(entries[idx])
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != body_hash:
+                return f"entry #{idx} changed while signing — re-run promote"
+            try:
+                label = signed_label(sig)
+            except ValueError:
+                return "signer produced an invalid signature — nothing written"
+            updates[idx] = label + "\n" + body
+        for idx, text in updates.items():
+            entries[idx] = text
+        MemoryStore._write_file(path, entries)
+    return ""
+
+
+def _trust_promote_via_signer(target: str, match: str) -> tuple[bool, str]:
+    """``hermes memory trust promote``: per-entry root-signed promotion (П4 — no bulk
+    flag; every entry is one human confirmation inside the signer)."""
+    ok, out, reason = _run_signer("promote", target, match)
+    if not ok:
+        return False, reason
+    try:
+        signed: list[tuple[int, str, str]] = []
+        filesha = ""
+        for line in out.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "SIGNED" and len(parts) == 4:
+                signed.append((int(parts[1]), parts[2], parts[3]))
+            elif parts[0] == "FILESHA256" and len(parts) == 2:
+                filesha = parts[1]
+    except ValueError:
+        return False, "signer output malformed — store unchanged"
+    if not signed:
+        return True, "signer confirmed nothing to promote — store unchanged"
+    if not filesha:
+        return False, "signer output incomplete (no FILESHA256) — store unchanged"
+    problem = _apply_signed_promotions(target, signed, filesha)
+    if problem:
+        return False, problem
+    return True, f"promoted {len(signed)} entr{'y' if len(signed) == 1 else 'ies'} (root-signed)"
+
+
+def _trust_revoke_via_signer(target: str, match: str) -> tuple[bool, str]:
+    """``hermes memory trust revoke``: append signed-entry hashes to the root-only
+    revocation list; the store itself is never written here."""
+    ok, out, reason = _run_signer("revoke", target, match)
+    if not ok:
+        return False, reason
+    n = sum(1 for line in out.splitlines() if line.startswith("REVOKED "))
+    if not n:
+        return True, "signer revoked nothing"
+    return True, f"revoked {n} entr{'y' if n == 1 else 'ies'} — they now read as unknown"
+
+
 def _cmd_memory_trust(args):
-    """``hermes memory trust list|promote`` — the human review channel (task 8b P1/P3).
-    Promotion writes ``user_explicit``: interactive terminal + explicit confirmation only."""
-    from agent.memory_provenance import list_unreviewed, promote_entries
+    """``hermes memory trust list|promote|revoke`` — the human review channel (task 8b
+    P1/P3, hardened 8c 2b). Promotion and revocation run the root signer per entry;
+    this process only writes what the signer signed."""
+    from agent.memory_provenance import list_unreviewed
     from hermes_cli.main import _require_tty
     tsub = getattr(args, "trust_command", None)
     target = getattr(args, "target", "memory")
@@ -75,30 +189,21 @@ def _cmd_memory_trust(args):
         print("\n  Promote with: hermes memory trust promote --target "
               f"{target} --match \"<body substring>\"\n")
         return
-    if tsub == "promote":
-        _require_tty("memory trust promote")
+    if tsub in ("promote", "revoke"):
+        _require_tty(f"memory trust {tsub}")
         match = getattr(args, "match", None)
         if not match:
-            print("\n  --match is required: the body substring to promote.\n", file=sys.stderr)
+            print("\n  --match is required: the body substring to review.\n", file=sys.stderr)
             sys.exit(1)
-        try:
-            answer = input(f"\n  Promote ALL {target} entries matching '{match}' to "
-                           f"user_explicit? Type 'yes': ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print("\n  Cancelled.\n")
-            return
-        if answer != "yes":
-            print("  Cancelled.\n")
-            return
-        r = promote_entries(target, match)
-        if r.get("success"):
-            n = r["promoted"]
-            print(f"\n  ✓ Promoted {n} entr{'y' if n == 1 else 'ies'} to user_explicit.\n")
+        fn = _trust_promote_via_signer if tsub == "promote" else _trust_revoke_via_signer
+        ok, msg = fn(target, match)
+        if ok:
+            print(f"\n  ✓ {msg}\n")
         else:
-            print(f"\n  Refused: {r.get('error')}\n", file=sys.stderr)
+            print(f"\n  Refused: {msg}\n", file=sys.stderr)
             sys.exit(1)
         return
-    print("\n  Usage: hermes memory trust list|promote ...\n", file=sys.stderr)
+    print("\n  Usage: hermes memory trust list|promote|revoke ...\n", file=sys.stderr)
     sys.exit(1)
 
 

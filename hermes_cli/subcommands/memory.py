@@ -49,9 +49,15 @@ def build_memory_parser(subparsers, *, cmd_memory: Callable) -> None:
     _trust_list.add_argument("--target", choices=["memory", "user"], default="memory",
                              help="Which store to list (default: memory)")
     _trust_promote = _trust_sub.add_parser(
-        "promote", help="Promote entries to user_explicit (interactive human terminal only)")
+        "promote", help="Promote entries to user_explicit (root-signed, per-entry confirmation)")
     _trust_promote.add_argument("--target", choices=["memory", "user"], default="memory",
                                 help="Which store to promote in (default: memory)")
     _trust_promote.add_argument("--match", default=None,
-                                help="Body substring to match (promotes ALL matches)")
+                                help="Body substring to match (one confirmation per entry)")
+    _trust_revoke = _trust_sub.add_parser(
+        "revoke", help="Revoke a signed entry (root-only list; it reads as unknown)")
+    _trust_revoke.add_argument("--target", choices=["memory", "user"], default="memory",
+                               help="Which store to revoke in (default: memory)")
+    _trust_revoke.add_argument("--match", default=None,
+                               help="Body substring of the signed entries to revoke")
     memory_parser.set_defaults(func=cmd_memory)
