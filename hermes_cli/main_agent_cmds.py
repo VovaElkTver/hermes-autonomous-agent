@@ -4,8 +4,12 @@ Split out of ``hermes_cli/main.py``. Names that still live in main (``PROJECT_RO
 are imported lazily inside the functions that use them (avoids an import cycle).
 """
 
-from pm import install_hint
+import logging
 import sys
+
+from pm import install_hint
+
+_logger = logging.getLogger(__name__)
 
 
 def _cmd_memory_off():
@@ -69,25 +73,36 @@ _SIGNER_TOOL = "/usr/lib/hermes/memory-sign-tool.py"
 
 
 def _run_signer(action: str, target: str, match: str) -> tuple[bool, str, str]:
-    """Run the root signer via sudo (password prompt goes to the human's tty; machine
-    lines come back on stdout). ``sudo -k`` before and after: no cached credentials
-    leak across commands. Returns (ok, stdout, refusal_reason)."""
-    import os
+    """Signer argv comes from the selected trust-anchor provider (8d phase 2) —
+    fixed paths, env/config never redirect them; the password prompt goes to the
+    human's tty, machine lines come back on stdout. ``sudo -k`` before and after
+    ONLY for the system channel: no cached credentials leak across commands.
+    Returns (ok, stdout, refusal_reason)."""
     import subprocess
-    if not (os.path.exists(_SIGNER_VENV_PY) and os.path.exists(_SIGNER_TOOL)):
-        return False, "", ("root signer not installed — follow docs/INSTALL-memory-trust.md"
-                           f" (expected {_SIGNER_VENV_PY} + {_SIGNER_TOOL})")
-    from hermes_constants import get_hermes_home
-    subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
-    argv = ["sudo", _SIGNER_VENV_PY, "-I", _SIGNER_TOOL, action,
-            "--target", target, "--match", match, "--home", str(get_hermes_home())]
+    from agent.agency_client import AgencyNotConfigured
+    from agent.memory_anchor import select_provider
+    try:
+        provider = select_provider()
+        argv = provider.signing_invocation(action, target, match)
+    except AgencyNotConfigured:
+        return False, "", "agency layer not configured — nothing to sign"
+    if argv is None:
+        if provider.anchor_level() == "system":
+            return False, "", ("root signer not installed — follow docs/INSTALL-memory-trust.md"
+                               f" (expected {_SIGNER_VENV_PY} + {_SIGNER_TOOL})")
+        return False, "", ("signer tool missing — reinstall hermes (see docs/INSTALL-memory-trust.md)")
+    system = provider.anchor_level() == "system"
+    if system:
+        subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+    proc = None
     try:
         proc = subprocess.run(argv, stdout=subprocess.PIPE, text=True,
                               encoding="utf-8", errors="replace", timeout=600, check=False)
     except subprocess.TimeoutExpired:
         proc = None
     finally:
-        subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
+        if system:
+            subprocess.run(["sudo", "-k"], capture_output=True, timeout=30, check=False)
     if proc is None:
         return False, "", "signer timed out — nothing was written"
     if proc.returncode != 0:
@@ -155,7 +170,14 @@ def _trust_promote_via_signer(target: str, match: str) -> tuple[bool, str]:
     problem = _apply_signed_promotions(target, signed, filesha)
     if problem:
         return False, problem
-    return True, f"promoted {len(signed)} entr{'y' if len(signed) == 1 else 'ies'} (root-signed)"
+    from agent.memory_anchor import select_provider
+    count = f"{len(signed)} entr{'y' if len(signed) == 1 else 'ies'}"
+    if select_provider().anchor_level() == "system":
+        return True, f"promoted {count} (root-signed)"
+    _logger.warning("memory trust promoted under the HOME anchor (cooperative mode, "
+                    "NOT root-backed): %d entr%s", len(signed),
+                    "y" if len(signed) == 1 else "ies")
+    return True, f"promoted {count} (anchor=home — cooperative mode, NOT root-backed)"
 
 
 def _trust_revoke_via_signer(target: str, match: str) -> tuple[bool, str]:
@@ -179,6 +201,11 @@ def _cmd_memory_trust(args):
     tsub = getattr(args, "trust_command", None)
     target = getattr(args, "target", "memory")
     if tsub == "list":
+        # Anchor state first: a human must see which anchor backs this store
+        # before deciding to trust a promotion (8d phase 2).
+        from agent.memory_anchor import select_provider
+        from agent.memory_provenance import current_persona_id
+        print(f"\n  anchor: {select_provider().anchor_level()} (persona {current_persona_id()})")
         rows = list_unreviewed(target)
         if not rows:
             print(f"\n  No unlabeled {target} entries — nothing awaiting review.\n")

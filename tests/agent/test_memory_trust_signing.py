@@ -222,7 +222,13 @@ def _store_path(tmp_path: Path) -> Path:
 def _cli_env(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path / "memories")
     monkeypatch.setattr("hermes_constants.get_hermes_home", lambda: tmp_path)
-
+    # 8d phase 2: force the system anchor through the test seam (no /etc deploy in
+    # CI) so the CLI signer channel is exercised deterministically.
+    import agent.memory_provenance as mp
+    pub = tmp_path / "sys.pub"
+    pub.write_bytes(b"-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n")
+    monkeypatch.setattr(mp, "PUBKEY_PATH", str(pub))
+    monkeypatch.setattr(mp, "_pubkey_file_ok", lambda st: True)
 
 def _fake_sudo(monkeypatch, stdout: str, rc: int = 0):
     """Record every subprocess.run argv; answer the sudo signer with *stdout*."""

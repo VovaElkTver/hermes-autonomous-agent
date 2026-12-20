@@ -1,8 +1,12 @@
 #!/usr/bin/env python
 """Root memory-trust signer (task 8c step 2b, П2).
 
-Runs ONLY under sudo as root, from the fixed venv (``hermes memory trust
-promote|revoke`` builds the argv; env/config never redirect it). The tool NEVER
+Runs under sudo as root for the SYSTEM anchor; for ``--anchor home`` it runs as
+the invoking user with the cooperative key ``$HOME/trust/priv.pem`` (no sudo —
+see docs/INSTALL-memory-trust.md; the tty confirmation stays, honestly
+forgeable). ``hermes memory trust promote|revoke`` builds the argv via
+``agent.memory_anchor.select_provider().signing_invocation``; env/config never
+redirect it. The tool NEVER
 writes the memory store: it reads the store file with O_NOFOLLOW plus owner/type/
 mode checks, shows each candidate entry to the human with every control and
 invisible character escaped (П3), asks for ONE confirmation per entry (П4), and
@@ -12,11 +16,15 @@ prints machine lines on stdout for the unprivileged CLI to apply:
     REVOKED <body_sha256_hex>                        (revoke, per confirmed entry)
     FILESHA256 <sha256_hex>                          (promote, last — TOCTOU guard)
 
-Signature scheme (identical in agent/memory_provenance.py):
-    msg = b"hermes-memory-prov-v1\\x00" + sha256(body).hexdigest() + b"\\x00user_explicit"
+Signature scheme v2 (identical in agent/memory_provenance.py):
+    msg = b"hermes-memory-prov-v2\\x00" + b"%d:" % len(pid) + pid + b"\\x00"
+          + sha256(body).hexdigest() + b"\\x00user_explicit"
     sig = Ed25519 over msg, base64url without padding (86 chars).
-The private key lives at the root-only path below and is EXCLUDED from backups;
-rotation invalidates every existing signature (see docs/INSTALL-memory-trust.md).
+persona_id is the signing persona's id (profile name of --home, else
+"default"). There is no v1: an unrecognized format reads as unknown at
+verification. The private key lives at the root-only path below (system) or
+trust/priv.pem (home) and is EXCLUDED from backups; rotation invalidates every
+existing signature (see docs/INSTALL-memory-trust.md).
 """
 from __future__ import annotations
 
@@ -32,7 +40,7 @@ from typing import NoReturn
 
 PRIVKEY_PATH = "/etc/hermes/memory-trust/priv.pem"
 REVOKED_PATH = "/etc/hermes/memory-trust/revoked"
-SCHEME = b"hermes-memory-prov-v1\x00"
+SCHEME_V2 = b"hermes-memory-prov-v2\x00"
 ENTRY_DELIMITER = "\n§\n"
 _MAX_FILE_BYTES = 10 * 1024 * 1024
 
@@ -70,9 +78,27 @@ def escape_text(text: str) -> str:
     return "".join(out)
 
 
-def sign_body(priv, body: str) -> bytes:
-    return priv.sign(SCHEME + hashlib.sha256(body.encode("utf-8")).hexdigest().encode()
-                     + b"\x00user_explicit")
+def signed_bytes(persona_id: str, body: str) -> bytes:
+    """Byte-identical construction to agent.memory_provenance.signed_payload —
+    the standalone signer cannot import the library (isolated root venv)."""
+    pid = persona_id.encode("utf-8")
+    return (SCHEME_V2 + str(len(pid)).encode("ascii") + b":" + pid + b"\x00"
+            + hashlib.sha256(body.encode("utf-8")).hexdigest().encode("ascii")
+            + b"\x00user_explicit")
+
+
+def persona_for_home(home: str) -> str:
+    """Mirror of hermes_constants.profile_name_for_home for the standalone
+    signer: ``<...>/profiles/<name>`` → name; anything else (incl. the default
+    root) → "default". Must stay in sync with the verifier's persona id."""
+    p = Path(home)
+    if p.parent.name == "profiles" and not p.name.startswith("."):
+        return p.name
+    return "default"
+
+
+def sign_body(priv, body: str, persona_id: str = "default") -> bytes:
+    return priv.sign(signed_bytes(persona_id, body))
 
 
 def sig_b64(sig: bytes) -> str:
@@ -101,11 +127,10 @@ def _is_signed_entry(entry: str) -> bool:
     return bool(sep) and bool(_SIGNED_LABEL_RE.match(first))
 
 
-def _read_store(home: str, target: str) -> tuple[str, str]:
+def _read_store(home: str, target: str, anchor: str) -> tuple[str, str]:
     """П2: root READS only — O_NOFOLLOW, regular file, owned by the invoking user,
     not group/other-writable, strict utf-8. Never writes. Returns (raw_text, file_sha)."""
-    sudo_uid = os.environ.get("SUDO_UID")
-    if sudo_uid is None:
+    if anchor == "system" and os.environ.get("SUDO_UID") is None:
         _die("not running under sudo (SUDO_UID unset) — refusing", 2)
     path = Path(home) / "memories" / ("USER.md" if target == "user" else "MEMORY.md")
     try:
@@ -116,8 +141,9 @@ def _read_store(home: str, target: str) -> tuple[str, str]:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             _die(f"{path} is not a regular file", 2)
-        if st.st_uid != int(sudo_uid):
-            _die(f"{path} is not owned by the invoking user ({st.st_uid} != {sudo_uid})", 2)
+        expected_uid = int(os.environ["SUDO_UID"]) if anchor == "system" else os.getuid()
+        if st.st_uid != expected_uid:
+            _die(f"{path} is not owned by the invoking user ({st.st_uid} != {expected_uid})", 2)
         if st.st_mode & 0o022:
             _die(f"{path} is group/other-writable — untrusted for signing", 2)
         if st.st_size > _MAX_FILE_BYTES:
@@ -132,18 +158,37 @@ def _read_store(home: str, target: str) -> tuple[str, str]:
     return text, hashlib.sha256(raw).hexdigest()
 
 
-def _load_privkey():
+def _load_privkey(anchor: str, home: str):
+    """System: the root-owned 0600/0700 key under /etc (unchanged from 8c).
+    Home: the cooperative key under ``$HOME/trust/priv.pem`` — regular file,
+    owned by the invoking user, not group/other-writable. No root requirement:
+    cooperative mode is cooperative by definition (docs/INSTALL-memory-trust.md)."""
+    if anchor == "system":
+        path = PRIVKEY_PATH
+
+        def _ok(st) -> bool:
+            return stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o077)
+
+        bad = f"{path} must be a root-owned regular file, mode 0600/0700"
+    else:
+        path = str(Path(home) / "trust" / "priv.pem")
+
+        def _ok(st) -> bool:
+            return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                    and not (st.st_mode & 0o022))
+
+        bad = f"{path} must be a regular user-owned file, not group/other-writable"
     try:
-        st = os.stat(PRIVKEY_PATH)
+        st = os.stat(path)
     except OSError as exc:
         _die(f"private key unavailable: {exc} — see docs/INSTALL-memory-trust.md", 2)
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or (st.st_mode & 0o077):
-        _die(f"{PRIVKEY_PATH} must be a root-owned regular file, mode 0600/0700", 2)
+    if not _ok(st):
+        _die(bad, 2)
     from cryptography.hazmat.primitives import serialization
     try:
-        return serialization.load_pem_private_key(Path(PRIVKEY_PATH).read_bytes(), password=None)
+        return serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
     except Exception as exc:  # health: allow BLE001 -- key boundary: any parse failure is a refusal (exit 2), never a silent pass
-        _die(f"cannot parse {PRIVKEY_PATH}: {exc}", 2)
+        _die(f"cannot parse {path}: {exc}", 2)
 
 
 def _candidates(entries: list[str], match: str, signed_only: bool) -> list[tuple[int, str]]:
@@ -173,18 +218,19 @@ def _confirm(action_word: str, idx: int, entry: str) -> bool:
 def _cmd_promote(args) -> None:
     if not (os.isatty(0) and os.isatty(2)):
         _die("an interactive terminal (stdin+stderr) is required — per-entry confirmation", 2)
-    raw, filesha = _read_store(args.home, args.target)
+    raw, filesha = _read_store(args.home, args.target, args.anchor)
     entries = [e.strip() for e in raw.split(ENTRY_DELIMITER) if e.strip()]
     cands = _candidates(entries, args.match, signed_only=False)
     if not cands:
         print(f"FILESHA256 {filesha}")
         return
-    priv = _load_privkey()
+    priv = _load_privkey(args.anchor, args.home)
+    persona = persona_for_home(args.home)
     signed_any = False
     for idx, entry in cands:
         if _confirm("promote", idx, entry):
             body = _entry_body(entry)
-            print(f"SIGNED {idx} {body_hash(body)} {sig_b64(sign_body(priv, body))}")
+            print(f"SIGNED {idx} {body_hash(body)} {sig_b64(sign_body(priv, body, persona))}")
             signed_any = True
     if signed_any:
         print(f"FILESHA256 {filesha}")
@@ -193,20 +239,25 @@ def _cmd_promote(args) -> None:
 def _cmd_revoke(args) -> None:
     if not (os.isatty(0) and os.isatty(2)):
         _die("an interactive terminal (stdin+stderr) is required — per-entry confirmation", 2)
-    raw, _filesha = _read_store(args.home, args.target)
+    raw, _filesha = _read_store(args.home, args.target, args.anchor)
     entries = [e.strip() for e in raw.split(ENTRY_DELIMITER) if e.strip()]
     cands = _candidates(entries, args.match, signed_only=True)
     if not cands:
         return
+    # v2 revoked line: "<persona_id> <body_hash>" — persona-scoped; the verifier
+    # still honors bare-hash lines machine-wide (revocation only ever expands).
+    revoked_path = (REVOKED_PATH if args.anchor == "system"
+                    else str(Path(args.home) / "trust" / "revoked"))
+    persona = persona_for_home(args.home)
     revoked_any = False
     for idx, entry in cands:
         if _confirm("revoke", idx, entry):
             h = body_hash(_entry_body(entry))
             try:
-                with open(REVOKED_PATH, "a", encoding="utf-8") as fh:
-                    fh.write(h + "\n")
+                with open(revoked_path, "a", encoding="utf-8") as fh:
+                    fh.write(f"{persona} {h}\n")
             except OSError as exc:
-                _die(f"cannot write {REVOKED_PATH}: {exc}", 2)
+                _die(f"cannot write {revoked_path}: {exc}", 2)
             print(f"REVOKED {h}")
             revoked_any = True
     if not revoked_any:
@@ -221,6 +272,7 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--target", choices=["memory", "user"], default="memory")
         p.add_argument("--match", required=True)
         p.add_argument("--home", required=True)
+        p.add_argument("--anchor", choices=["system", "home"], default="system")
     args = parser.parse_args(argv)
     if args.action == "promote":
         _cmd_promote(args)

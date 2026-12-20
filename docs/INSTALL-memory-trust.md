@@ -1,10 +1,14 @@
 # Memory trust anchor — installation (task 8c step 2b)
 
-`user_explicit` memory labels are Ed25519-signed by a **root-only** key pair. The
-unprivileged agent process can read the store but can never produce a label it
-would verify; promotion runs through a sudo-gated root signer with per-entry
-human confirmation. Everything below is one-time root setup; the agent process
-itself never holds the private key.
+`user_explicit` memory labels are Ed25519-signed by a key pair held by the selected
+**trust anchor** (task 8d phase 2: system root key under `/etc`, or — only when
+explicitly set up — a cooperative home key under `$HERMES_HOME/trust/`, see below).
+The unprivileged agent process can read the store but can never produce a label it
+would verify; promotion runs through the signer with per-entry human confirmation.
+Everything below is one-time setup; the agent process itself never holds the
+private key of the system anchor. Signatures are v2: the signed tuple binds the
+body hash to the **persona** (profile name) that verifies it, so a signature is
+never transferable across personas.
 
 ## Layout (root-owned, fail-closed)
 
@@ -12,7 +16,7 @@ itself never holds the private key.
 |---|---|---|
 | `/etc/hermes/memory-trust/` | root:root, `0700` | key material directory |
 | `/etc/hermes/memory-trust/priv.pem` | root:root, `0600` | Ed25519 private key (signer only) |
-| `/etc/hermes/memory-trust/revoked` | root:root, `0600` | revoked body hashes (one sha256-hex per line) |
+| `/etc/hermes/memory-trust/revoked` | root:root, `0600` | revocation lines: `<persona_id> <body_hash>` (v2) or bare `<body_hash>` (machine-wide) |
 | `/etc/hermes/memory-trust.pub` | root:root, `0644` | verifying public key — read at EVERY check |
 | `/usr/lib/hermes/venv/` | root:root | fixed venv with `cryptography` (signer interpreter) |
 | `/usr/lib/hermes/memory-sign-tool.py` | root:root, `0644` | the signer tool (this repo, `scripts/`) |
@@ -62,6 +66,37 @@ requires `memory_provenance.enabled: true` in `~/.hermes/config.yaml`; the defau
 remains OFF. A flag change is surfaced through a canary log line
 (`agent.memory_provenance`, WARNING) on the next store load.
 
+## Anchor selection and home mode (8d phase 2)
+
+The verifying key comes from the anchor selected **in code, not config, not
+env** (`agent/memory_anchor.py::select_provider`):
+
+1. **System** — `/etc/hermes/memory-trust.pub` exists and is root-owned /
+   not group-other-writable (the layout above). The sudo-gated signer signs.
+2. **Agency** — `$HERMES_HOME/trust/agency.marker` exists: the agency layer,
+   a stub today; every method fails closed. Nothing on a deployment creates
+   the marker.
+3. **Home** — fallback: `$HERMES_HOME/trust/{pubkey,priv.pem,revoked}`,
+   signer runs as this user without sudo.
+
+While the system anchor is present and valid, a planted home `trust/` tree is
+ignored entirely — selection cannot be lowered from inside `$HERMES_HOME`.
+Removing the system anchor is an admin decision; only then may home become
+the provider. `hermes memory trust list` prints the active anchor state first:
+`anchor: <level> (persona <id>)`.
+
+### Home mode limitations (read before enabling)
+
+Home mode is **cooperative by construction**: any process running with the
+user's uid can write `trust/` — including one that forges its own keypair and
+signs its own labels. It protects against *mistakes* and against the file-tool
+surface (`trust/` is write-protected for file tools), **not** against an agent
+with shell access. It is never equivalent to the root-backed anchor, and every
+home-mode promotion logs a WARNING and prints `(anchor=home — cooperative
+mode, NOT root-backed)`. Enable it only when root setup is impossible and you
+accept that limitation; the key is `trust/priv.pem`, regular file, owned by
+the invoking user, not group/other-writable.
+
 ## Promotion flow (per entry — there is no `--all`)
 
 ```sh
@@ -78,10 +113,12 @@ each candidate with control/invisible characters escaped, asks for the word
 only the entries the root signer signed, keyed by entry index + body hash, with a
 file-hash TOCTOU guard (all-or-nothing). Nothing is written to the store by root.
 
-Revocation: the tool appends the body hash to `/etc/hermes/memory-trust/revoked`;
-verification drops the entry to `unknown`. This is the answer to re-injection: a
-deleted signed entry pasted back in verifies only if its hash is on the list —
-and then it reads as unknown.
+Revocation: the tool appends `<persona_id> <body_hash>` to the anchor's revoked
+list (`/etc/hermes/memory-trust/revoked` for system, `trust/revoked` for home);
+verification drops the entry to `unknown`. A bare-hash line keeps the machine-wide
+effect — revocation only ever expands. This is the answer to re-injection: a
+deleted signed entry pasted back in verifies only if its persona+hash pair (or
+bare hash) is on the list — and then it reads as unknown.
 
 ## Residual risks (accepted)
 

@@ -11,11 +11,14 @@ Contract (tests/agent/test_memory_provenance.py):
 - Trust rank: user_explicit(2) > agent_inferred(1) > external_derived(0); ``unknown``
   (unreviewed legacy) is the conservative floor that wins any merge. Every merge takes
   the MINIMUM — no operation raises trust (P4/P7).
-- ``user_explicit`` / ``by=user`` requires an Ed25519 signature from the root-owned
-  trust anchor (8c 2b): ``hermes memory trust promote`` runs the root signer per
-  entry (sudo + TTY) and relabels only what the signer signed; read-time verification
-  (:func:`split_entry`) downgrades every unsigned, forged or revoked ``user_explicit``
-  label to ``unknown``. The library itself never promotes.
+- ``user_explicit`` / ``by=user`` requires an Ed25519 signature from the selected
+  trust anchor (:mod:`agent.memory_anchor`, 8d phase 2): ``hermes memory trust
+  promote`` runs the signer per entry and relabels only what it signed; read-time
+  verification (:func:`split_entry`) downgrades every unsigned, forged, revoked or
+  persona-mismatched ``user_explicit`` label to ``unknown``. The signed tuple is
+  v2 (scheme ‖ persona ‖ sha256(body) ‖ origin — :func:`signed_payload`); there is
+  no v1: an unrecognized format is unknown through fail-closed verification. The
+  library itself never promotes.
 - External window (P2): harness-observed external tool results (baseline/З5 untrusted
   wrap, З5b label with a known source, delegate tool_trace with a non-unknown category)
   open ``agent._memory_external_window``; new content resolves external_derived until
@@ -25,6 +28,8 @@ Contract (tests/agent/test_memory_provenance.py):
 from __future__ import annotations
 
 import contextvars
+import hashlib
+import json
 import logging
 import re
 from pathlib import Path
@@ -100,16 +105,20 @@ def min_origin(*origins: str) -> str:
     return min(origins, key=lambda o: _ORIGIN_RANK[o])
 
 
-# ── 8c 2b: the root trust anchor (signature verification, read-time) ───────
-# The verifying key lives ONLY at the root-owned path below and is re-read on every
-# check (П1): a key file replaced or loosened by the agent never pins trust. The
-# scheme binds (domain ‖ sha256(body) ‖ purpose) so a signature is valid for exactly
-# one body under one scheme, forever non-transferable. Fail-closed everywhere:
-# missing file, wrong owner, unparsable PEM, bad encoding, crypto error ⇒ unknown.
+# ── 8d phase 2: the trust anchor (signature verification, read-time) ───────
+# The verifying key comes from the selected anchor provider
+# (:mod:`agent.memory_anchor`): system (root-owned /etc path) > agency marker
+# (stub) > home ($HERMES_HOME/trust, cooperative). The system-anchor constants
+# below stay the wiring point — SystemAnchor reads them at call time, so the
+# test seam and П1 (re-read per check, no cached key) are unchanged. The v2
+# scheme binds (persona ‖ sha256(body) ‖ origin) so a signature is valid for
+# exactly one body in exactly one persona, forever non-transferable. Fail-closed
+# everywhere: no anchor, missing file, wrong owner, unparsable PEM, bad encoding,
+# crypto error ⇒ unknown.
 
 PUBKEY_PATH = "/etc/hermes/memory-trust.pub"
 REVOKED_PATH = "/etc/hermes/memory-trust/revoked"
-_SCHEME = b"hermes-memory-prov-v1\x00"
+_SCHEME_V2 = b"hermes-memory-prov-v2\x00"
 _SIG_B64_RE = re.compile(r"^[A-Za-z0-9_-]{86}$")
 
 
@@ -121,49 +130,73 @@ def _pubkey_file_ok(st: Any) -> bool:
     return _stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o022)
 
 
-def _load_pubkey() -> Any:
-    """Parse the pubkey at PUBKEY_PATH; None = fail-closed (missing, untrusted, or
-    unparsable). Re-read per check (П1) — no cached key, no redirect."""
-    try:
-        import os
-        st = os.stat(PUBKEY_PATH)
-        if not _pubkey_file_ok(st):
-            return None
-        from cryptography.hazmat.primitives import serialization
-        return serialization.load_pem_public_key(Path(PUBKEY_PATH).read_bytes())
-    except Exception:  # health: allow BLE001 -- fail-closed key boundary: any stat/parse failure must downgrade user_explicit to unknown, never crash the read path
-        return None
+def current_persona_id() -> str:
+    """The persona the VERIFIER runs as: the profile name owning HERMES_HOME,
+    else ``"default"``. Never taken from the record — that is the whole point
+    of the v2 binding (design §5). Comment: later this becomes the agency
+    layer's position_id (:func:`agent.agency_client.get_position`)."""
+    from hermes_constants import get_hermes_home, profile_name_for_home
+    return profile_name_for_home(get_hermes_home()) or "default"
 
 
-def _is_revoked(body_hash: str) -> bool:
-    """Revocation list (root-written only): a valid signature is not current
-    authorization — a signed body the human revoked reads as unknown."""
+def signed_payload(persona_id: str, body: str) -> bytes:
+    """The v2 signed tuple: scheme ‖ len(persona_id) ‖ persona_id ‖ sha256(body)
+    ‖ origin (byte-identical construction in scripts/memory-sign-tool.py — the
+    standalone signer cannot import this module)."""
+    pid = persona_id.encode("utf-8")
+    return (_SCHEME_V2 + str(len(pid)).encode("ascii") + b":" + pid + b"\x00"
+            + hashlib.sha256(body.encode("utf-8")).hexdigest().encode("ascii")
+            + b"\x00user_explicit")
+
+
+def _persona_known(persona_id: str) -> bool:
+    """Registry gate (design §5): when ``$HERMES_HOME/trust/personas.json``
+    exists, the current persona must be listed; an absent registry skips the
+    check, an unparsable one fails closed."""
+    from hermes_constants import get_hermes_home
+    reg = Path(get_hermes_home()) / "trust" / "personas.json"
+    if not reg.exists():
+        return True
     try:
-        data = Path(REVOKED_PATH).read_bytes()
-    except FileNotFoundError:
+        data = json.loads(reg.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
-    except OSError:
-        return True  # exists but unreadable ⇒ fail-closed
-    return body_hash in data.decode("utf-8", "replace").split()
+    if isinstance(data, dict):
+        data = data.get("personas")
+    if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
+        return False
+    return persona_id in data
 
 
 def _verify_user_explicit(sig_b64: str, body: str) -> bool:
-    """Verify a user_explicit signature over exactly (scheme ‖ sha256(body) ‖ purpose)."""
+    """Verify a user_explicit signature over exactly the v2 tuple
+    (:func:`signed_payload`) under the selected anchor's key, for the
+    CURRENT persona — a signature made under another persona is unknown."""
     if not _SIG_B64_RE.match(sig_b64):
         return False
-    pub = _load_pubkey()
-    if pub is None:
+    persona_id = current_persona_id()
+    if not _persona_known(persona_id):
+        return False
+    from agent.memory_anchor import AnchorNotConfigured, select_provider
+    try:
+        provider = select_provider()
+        pub_pem = provider.get_public_key()
+    except AnchorNotConfigured:
         return False
     import base64
-    import hashlib
+    try:
+        from cryptography.hazmat.primitives import serialization
+        pub = serialization.load_pem_public_key(pub_pem)
+    except Exception:  # health: allow BLE001 -- key boundary: any parse failure is a refusal, never a crash
+        return False
     body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
-    if _is_revoked(body_hash):
+    if provider.is_revoked(persona_id, body_hash):
         return False
     try:
         sig = base64.urlsafe_b64decode(sig_b64 + "=" * (-len(sig_b64) % 4))
         if len(sig) != 64:
             return False
-        pub.verify(sig, _SCHEME + body_hash.encode("ascii") + b"\x00user_explicit")
+        pub.verify(sig, signed_payload(persona_id, body))
         return True
     except Exception:  # health: allow BLE001 -- verification boundary: a bad key/sig/decode error IS a refusal, not a crash
         return False
