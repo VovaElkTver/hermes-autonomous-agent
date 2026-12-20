@@ -85,33 +85,41 @@ def test_instance_label_none_when_missing(tmp_home: Path) -> None:
 # Generation marker (lineage, 30 Nov 2026)
 # ------------------------------------------------------------------
 
-def test_generation_default_zero(tmp_home: Path) -> None:
+def _repo_genome() -> int:
+    from hermes_cli.genome import GENOME_FILENAME, parse_genome
+
+    return parse_genome(Path(__file__).resolve().parents[2] / GENOME_FILENAME)
+
+
+def test_generation_default_seeded_from_genome(tmp_home: Path) -> None:
+    # Genome doctrine (20 Dec 2026): the code carries its own generation;
+    # a fresh install boots at the GENOME value shipped with the checkout.
     _write_config(tmp_home, "")
-    assert identity.identity_generation() == 0
+    assert identity.identity_generation() == _repo_genome()
 
 
-def test_generation_missing_key_zero(tmp_home: Path) -> None:
+def test_generation_missing_key_seeded_from_genome(tmp_home: Path) -> None:
     _write_config(tmp_home, """\
         identity:
           name: rtx5090
         """)
-    assert identity.identity_generation() == 0
+    assert identity.identity_generation() == _repo_genome()
 
 
-def test_generation_explicit(tmp_home: Path) -> None:
+def test_generation_explicit_still_seed_floor(tmp_home: Path) -> None:
     _write_config(tmp_home, """\
         identity:
           name: rtx5090
           generation: 3
         """)
-    assert identity.identity_generation() == 3
+    assert identity.identity_generation() == max(3, _repo_genome())
 
 
-def test_generation_malformed_clamps_to_zero(tmp_home: Path) -> None:
+def test_generation_malformed_clamps_to_seed_floor(tmp_home: Path) -> None:
     for bad in ("abc", -7, None, ""):
         _write_config(tmp_home, f"""\
             identity:
               name: rtx5090
               generation: {bad!r}
             """)
-        assert identity.identity_generation() == 0
+        assert identity.identity_generation() == _repo_genome()

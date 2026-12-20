@@ -1,0 +1,5 @@
+name: context-pinning
+version: "0.1.0"
+description: Inject pinned session constraints into pre_llm_call context (pinned-constraints roadmap phase 1)
+manifest_version: 2
+provides_hooks: [pre_llm_call, on_session_finalize]

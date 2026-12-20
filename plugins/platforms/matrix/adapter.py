@@ -726,6 +726,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         self._room_identity_ttl_seconds = _env_number("MATRIX_ROOM_IDENTITY_TTL_SECONDS", 60.0, float)
         self._room_identity_cache_max = 256
         self._joined_rooms: set[str] = set()
+        self._recount_scheduled: set[str] = set()
         from collections import deque
         self._processed_events: deque = deque(maxlen=1000)  # event dedup, newest kept
         self._processed_events_set: set = set()
@@ -1408,9 +1409,51 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                 await client.crypto.share_keys()
             except Exception as exc:
                 logger.warning("Matrix: initial key share failed: %s", exc)
+        # Home-loop pin (Вл 18.12 cross-loop fix): client+crypto state is bound to THIS loop;
+        # foreign-loop callers must marshal back via _on_home_loop, not drive it directly.
+        self._home_loop = asyncio.get_running_loop()
         self._sync_task = asyncio.create_task(self._sync_loop())
+        # Sync-watchdog state (Вл 19.12 incident): silent sync death left the bot deaf with
+        # open sockets. Activity timestamp + watchdog tick below recover and capture stacks.
+        self._last_sync_activity = time.monotonic()
+        if getattr(self, "_sync_watchdog_task", None) is None or self._sync_watchdog_task.done():
+            self._sync_watchdog_task = asyncio.create_task(self._sync_watchdog())
         self._mark_connected()
         self._wire_plugin_handlers(self._client)  # plugin-registered native handlers
+        return True
+
+    async def _sync_watchdog(self) -> None:
+        """Recover from silent sync death (Вл 19.12): tick every 60s; when no sync activity
+        for 300s while the sync task is still alive, dump task stacks and reconnect."""
+        while not getattr(self, "_closing", False):
+            await asyncio.sleep(60)
+            try:
+                await self._sync_watchdog_tick()
+            except Exception as exc:
+                logger.warning("Matrix: sync watchdog tick failed: %s", exc)
+
+    async def _sync_watchdog_tick(self) -> bool:
+        """One watchdog iteration; True when a reconnect was attempted."""
+        last = getattr(self, "_last_sync_activity", None)
+        task = self._sync_task
+        if last is None or task is None or getattr(self, "_closing", False):
+            return False
+        dead = task.done()
+        gap = time.monotonic() - last
+        if not dead and gap <= 300:
+            return False
+        logger.error(
+            "Matrix: sync watchdog: %s — dumping task stacks and reconnecting",
+            "sync task exited" if dead else f"no sync activity for {gap:.0f}s with sync task alive")
+        for t in asyncio.all_tasks():
+            try:
+                logger.error("Matrix: watchdog stack %s: %s", t.get_coro(), t.get_stack(limit=14))
+            except Exception:
+                pass
+        try:
+            await self.connect(is_reconnect=True)
+        except Exception as exc:
+            logger.error("Matrix: watchdog reconnect failed: %s", exc)
         return True
 
     async def disconnect(self) -> None:
@@ -1463,6 +1506,21 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         if self._bans().is_banned(room_id):
             raise RoomSendBannedError(room_id, operation=operation)
 
+    def _on_home_loop(self, coro_fn, *args):
+        """Await coro_fn(*args) on the adapter's home loop (Вл 18.12 cross-loop fix).
+
+        Scheduled/job threads may invoke send() from a private event loop; mautrix
+        state (aiohttp session, olm machine futures) is pinned to the loop active at
+        connect(), and driving it cross-loop fails with "Future attached to a different
+        loop" / "Timeout context manager should be used inside a task". On-loop calls
+        are returned unchanged (no wrapper overhead), foreign callers get a bridged
+        future.
+        """
+        home = getattr(self, "_home_loop", None)
+        if home is None or home is asyncio.get_running_loop():
+            return coro_fn(*args)
+        return asyncio.wrap_future(asyncio.run_coroutine_threadsafe(coro_fn(*args), home))
+
     async def send(
         self, chat_id: str, content: str, reply_to: Optional[str] = None,
         metadata: Optional[dict[str, Any]] = None) -> SendResult:
@@ -1486,18 +1544,26 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
             msg_content = self._build_text_message_content(chunk, msgtype=_msgtype)
             self._apply_relation_metadata(msg_content, reply_to=reply_to, metadata=metadata)
             try:
-                last_event_id = await self._send_room_message(chat_id, msg_content)
+                last_event_id = await self._on_home_loop(self._send_room_message, chat_id, msg_content)
                 logger.info("Matrix: sent event %s to %s", last_event_id, chat_id)
             except Exception as exc:
                 if not (self._encryption and getattr(self._client, "crypto", None)):
-                    logger.error("Matrix: failed to send to %s: %s", chat_id, exc)
+                    logger.error("Matrix: failed to send to %s: %r", chat_id, exc)
                     return SendResult(success=False, error=str(exc))
+                logger.warning("Matrix: send to %s failed, retrying after key share: %r", chat_id, exc)
                 try:  # E2EE error: retry once after sharing keys
-                    await self._client.crypto.share_keys()
-                    last_event_id = await self._send_room_message(chat_id, msg_content)
+                    crypto = self._client.crypto
+                    try:
+                        # share_keys() is best-effort here: its failure must not cancel the
+                        # retry send itself (key-store blips would otherwise kill delivery).
+                        await self._on_home_loop(crypto.share_keys)
+                    except Exception as share_exc:
+                        logger.warning("Matrix: share_keys() during send-retry failed: %r", share_exc)
+                    last_event_id = await self._on_home_loop(self._send_room_message, chat_id, msg_content)
                     logger.info("Matrix: sent event %s to %s (after key share)", last_event_id, chat_id)
                 except Exception as retry_exc:
-                    logger.error("Matrix: failed to send to %s after retry: %s", chat_id, retry_exc)
+                    logger.error("Matrix: failed to send to %s after retry: %s", chat_id, retry_exc,
+                                 exc_info=True)
                     return SendResult(success=False, error=str(retry_exc))
         return SendResult(success=True, message_id=last_event_id)
 
@@ -2004,6 +2070,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                 sync_data = await asyncio.wait_for(client.sync(since=next_batch, timeout=30000), timeout=45.0)
                 if isinstance(sync_data, dict):
                     next_batch = await self._absorb_sync(client, sync_data) or next_batch
+                    self._last_sync_activity = time.monotonic()
                     await asyncio.sleep(0)  # let fresh invite joins start before the next sync
             except asyncio.CancelledError:
                 return
@@ -2029,7 +2096,9 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
                     logger.error("Matrix: permanent auth error, stopping sync: %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
                     self._clear_persisted_batch()  # next boot must not resume a dead stream
                     return
-                logger.warning("Matrix: sync error: %s — retrying in 5s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                logger.warning("Matrix: sync error: %s — retrying in 5s",
+                               describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or repr(exc),
+                               exc_info=True)
                 await asyncio.sleep(5)
 
     async def _absorb_sync(self, client: Any, sync_data: dict[str, Any], *, initial: bool = False) -> Optional[str]:
@@ -2049,6 +2118,7 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         if initial:
             logger.info("Matrix: initial sync complete, joined %d rooms", len(self._joined_rooms))
             await self._refresh_dm_cache()
+            await self._backfill_auto_mute_sweep()
         try:
             await self._dispatch_sync(sync_data)
         except Exception as exc:
@@ -2724,10 +2794,50 @@ class MatrixAdapter(SyncTokenStoreMixin, TransportObservationMixin, BasePlatform
         except Exception as exc:
             logger.debug("Matrix: member count unknown for %s after join: %s", room_id, exc)
             return
-        if count is not None and count > 2:
+        if count is None:
+            # Вл 19.12: right-after-join count is often None; re-measure once after a delay
+            # instead of silently skipping the >2 auto-mute rule.
+            self._schedule_member_recount(room_id)
+            return
+        if count > 2:
             self._bans().ban(room_id, source="auto_invite", set_by="system",
                              reason=f"auto-mute on invite: {count} joined members (>2)")
             logger.info("Matrix: auto-muted sends in %s (%s members > 2)", room_id, count)
+
+    def _schedule_member_recount(self, room_id: str, delay: float = 30.0) -> None:
+        """Re-measure a joined room's member count once after a delay (per-room guard)."""
+        if room_id in self._recount_scheduled:
+            return
+        self._recount_scheduled.add(room_id)
+        loop = asyncio.get_running_loop()
+
+        def _fire() -> None:
+            loop.create_task(self._recount_then_maybe_ban(room_id))
+
+        loop.call_later(delay, _fire)
+
+    async def _recount_then_maybe_ban(self, room_id: str) -> None:
+        self._recount_scheduled.discard(room_id)
+        if room_id not in self._joined_rooms or room_id in self._forced_room_rooms:
+            return
+        await self._maybe_auto_mute_joined_room(room_id)
+
+    async def _backfill_auto_mute_sweep(self) -> None:
+        """Вл 19.12: one sweep per connect: every joined room outside room_rooms with
+        >2 joined members gets a send-ban (storm guard for misclassified groups)."""
+        banned = self._bans()
+        for room_id in sorted(self._joined_rooms):
+            if room_id in self._forced_room_rooms or banned.is_banned(room_id):
+                continue
+            try:
+                count = await self._get_room_member_count(room_id)
+            except Exception as exc:
+                logger.debug("Matrix: sweep member count unknown for %s: %s", room_id, exc)
+                continue
+            if count is not None and count > 2:
+                banned.ban(room_id, source="auto_backfill", set_by="system",
+                           reason=f"auto-mute backfill: {count} joined members (>2)")
+                logger.info("Matrix: backfill auto-muted %s (%s members > 2)", room_id, count)
 
     def _resolve_room_query(self, query: str) -> list[tuple[str, str]]:
         """Sync room lookup over CACHED identities (tool handlers are sync): exact room ID
