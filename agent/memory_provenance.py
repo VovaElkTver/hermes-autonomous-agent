@@ -44,6 +44,17 @@ ORIGINS = ("user_explicit", "agent_inferred", "external_derived", "unknown")
 WRITER_DOMAIN = ("assistant_tool", "background_review", "curator", "side_question")
 CREATED_BY_DOMAIN = WRITER_DOMAIN + ("user", "unrecorded")
 _ORIGIN_RANK = {"user_explicit": 2, "agent_inferred": 1, "external_derived": 0, "unknown": 0}
+# Task 10b П1: the З8 origin → З9/З10 trust-level table — the single source of truth.
+# Recall (tools.memory_tool_store) and consolidation (agent.memory_trust) read this
+# constant; nothing restates the mapping. Rank function: _ORIGIN_RANK (higher = more
+# trusted). The level strings are agent.memory_trust's vocabulary — that module
+# imports this table, never the reverse.
+ORIGIN_TRUST_MAP: dict[str, str] = {
+    "user_explicit": "trusted",
+    "agent_inferred": "unknown",
+    "external_derived": "untrusted",
+    "unknown": "unknown",
+}
 
 LABEL_RE = re.compile(
     r"^\[hermes-memory origin=(agent_inferred|external_derived|unknown)"
