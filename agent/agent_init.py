@@ -496,6 +496,7 @@ _SESSION_STATE: dict[str, Any] = {
     "_codex_reasoning_replay_rejected": False,
     "_memory_write_origin": "assistant_tool",
     "_memory_external_window": False,  # task 8b P2: external tool results seen this turn
+    "_memory_untrusted_recall": False,  # task 9 П3: load-time untrusted-recall state (external window)
     "_memory_write_context": "foreground",
     # Cached system prompt (built once, rebuilt on compression) + its cross-session-stable
     # prefix, kept separately only to place an early cache marker.
