@@ -352,6 +352,33 @@ def neutralize_label_token(text: str) -> str:
     return _SIG_TOKEN_RE.sub("s\u00adig=", text)
 
 
+# Task 9b C: the wrapper is the only byte-exact token in a rendered block. A model
+# that writes a data-not-instructions token (exact, nested, multiline, case-variant,
+# or zero-width) must not be able to re-frame the block or leak a readable trust=
+# field. Defense in depth for the exact/case variants; zero-width variants are
+# already rejected by the threat scanner at load (INVISIBLE_CHARS).
+_WRAPPER_TOKEN_RE = re.compile(
+    r"\[" + f"[{_ZW}]" + r"*/?data"
+    + f"[{_ZW}]" + r"*[" + re.escape(_DASHES) + r"]"
+    + f"[{_ZW}]" + r"*not"
+    + f"[{_ZW}]" + r"*[" + re.escape(_DASHES) + r"]"
+    + f"[{_ZW}]" + r"*instructions",
+    re.IGNORECASE)
+
+
+def neutralize_wrapper_token(text: str) -> str:
+    """Defang data-not-instructions wrapper tokens in content: soft hyphen replaces
+    every dash, zero-width runners are dropped — a rendered block then carries
+    exactly one byte-exact wrapper (the harness's own), and a forged token is
+    readable-but-inert content that never matches the byte-exact shape."""
+    def _sub(m: re.Match) -> str:
+        core = re.sub(f"[{_ZW}]", "", m.group(0))
+        for d in _DASHES:
+            core = core.replace(d, "\u2011")
+        return core
+    return _WRAPPER_TOKEN_RE.sub(_sub, text)
+
+
 def note_flag_canary(path: Any) -> None:
     """Best-effort flag-change canary (8c 2b §7): ``memories/.prov-flag`` records the
     last seen ``memory_provenance.enabled`` value; a change warns so the human sees

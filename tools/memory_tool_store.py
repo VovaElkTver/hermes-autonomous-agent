@@ -172,8 +172,10 @@ def _stale_entry_message(entry: str) -> str:
 
 def _prov_arriving(prov: Any, text: str) -> str:
     """Harness-labeled arriving content (task 8b ON): P6 neutralizes the label token first."""
-    from agent.memory_provenance import neutralize_label_token, render_label
-    return render_label(prov.new_content_origin(), prov.created_by()) + "\n" + neutralize_label_token(text)
+    from agent.memory_provenance import (neutralize_label_token,
+                                         neutralize_wrapper_token, render_label)
+    return (render_label(prov.new_content_origin(), prov.created_by()) + "\n"
+            + neutralize_wrapper_token(neutralize_label_token(text)))
 
 
 def _prov_add_entry(working: list[str], content: str, prov: Any) -> None:
@@ -649,8 +651,11 @@ class MemoryStore:
             # P6: neutralize the label token BEFORE the scan — a zero-width forged label
             # is stored defanged instead of rejected as invisible unicode; the scanner
             # still sees every other byte of the content unchanged.
-            from agent.memory_provenance import neutralize_label_token
-            content = neutralize_label_token(content)
+            from agent.memory_provenance import (neutralize_label_token,
+                                                 neutralize_wrapper_token)
+            # P6 + 9b C: the label AND wrapper tokens are neutralized BEFORE the
+            # scan — defanged in place, never rejected as invisible unicode.
+            content = neutralize_wrapper_token(neutralize_label_token(content))
         if scan_error := _scan_memory_content(content):
             return _error(scan_error, "scan_blocked")
         if target == "memory" and (rule := self._gate_topic(content)):
@@ -1083,12 +1088,17 @@ class MemoryStore:
         entries carry no label shape and pass through byte-identical."""
         if not entries:
             return ""
-        from agent.memory_provenance import render_verified_entry, split_entry
+        from agent.memory_provenance import (neutralize_wrapper_token,
+                                             render_verified_entry, split_entry)
         from agent.memory_trust import UNTRUSTED, UNKNOWN, level_of
         rendered = []
         for e in entries:
             r = render_verified_entry(e)
             o, b, _eb = split_entry(e)
+            if self._prov is not None:
+                # Task 9b C: defang wrapper tokens in the entry body so the rendered
+                # block carries exactly one byte-exact wrapper — the harness's own.
+                r = neutralize_wrapper_token(r)
             if e.startswith("[BLOCKED:"):
                 # The scanner's removal notice is harness text, not a record: it
                 # renders as harness data (unknown), never through level_of.
