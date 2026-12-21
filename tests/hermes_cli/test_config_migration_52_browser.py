@@ -47,7 +47,9 @@ def test_backend_off_is_dropped_with_a_notice(tmp_path, monkeypatch, capsys):
     home = _home(tmp_path / "a", {"_config_version": 51, "browser": {"backend": "off", "inactivity_timeout": 60}})
     _migrate(home)
     out = capsys.readouterr().out
-    assert _raw(home)["browser"] == {"inactivity_timeout": 60}
+    # The backfill materialises the full browser schema; the step's effect (backend gone)
+    # and the user's value survive alongside it.
+    assert _raw(home)["browser"] == {**DEFAULT_CONFIG["browser"], "inactivity_timeout": 60}
     assert _raw(home)["_config_version"] == DEFAULT_CONFIG["_config_version"]
     assert "browser_exec is the browser now" in out and "`browser` toolset in `hermes tools`" in out
     # Once: a second pass has nothing left to say.
@@ -116,7 +118,7 @@ def test_other_backend_values_are_dropped_silently(tmp_path, monkeypatch, capsys
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "launch"))
     home = _home(tmp_path / "a", {"_config_version": 51, "browser": {"backend": value, "headed": True}})
     _migrate(home)
-    assert _raw(home)["browser"] == {"headed": True}
+    assert _raw(home)["browser"] == {**DEFAULT_CONFIG["browser"], "headed": True}
     assert "browser_exec" not in capsys.readouterr().out
 
 
@@ -139,6 +141,7 @@ def test_dotenv_settings_move_to_unset_keys_only(tmp_path, monkeypatch):
     results = _migrate(home, quiet=True)
     browser = _raw(home)["browser"]
     assert browser == {
+        **DEFAULT_CONFIG["browser"],  # backfilled schema defaults
         "executable_path": "/opt/chrome/chrome",
         "user_data_dir": "/mine",  # already set: the user's value wins
         "chromium_args": ["--no-sandbox", "--lang=de"],
@@ -160,8 +163,10 @@ def test_env_wins_over_the_defaults_core_wrote(tmp_path, monkeypatch):
     chosen = _home(tmp_path / "b", {"_config_version": 51, "browser": {"engine": "chrome", "headed": "false"}}, env)
     _migrate(defaults, quiet=True)
     _migrate(chosen, quiet=True)
-    assert _raw(defaults)["browser"] == {"engine": "lightpanda", "headed": True}
-    assert _raw(chosen)["browser"] == {"engine": "chrome", "headed": True}
+    assert _raw(defaults)["browser"] == {
+        **DEFAULT_CONFIG["browser"], "engine": "lightpanda", "headed": True}
+    assert _raw(chosen)["browser"] == {
+        **DEFAULT_CONFIG["browser"], "engine": "chrome", "headed": True}
 
 
 def test_unquoted_backend_off_gets_the_notice(tmp_path, monkeypatch, capsys):
@@ -214,7 +219,9 @@ def test_falsy_headed_and_unknown_engine_carry_nothing(tmp_path, monkeypatch):
     home = _home(tmp_path / "a", {"_config_version": 51},
                  "AGENT_BROWSER_HEADED=0\nAGENT_BROWSER_ENGINE=webkit\n")
     _migrate(home, quiet=True)
-    assert not _raw(home).get("browser")
+    # Nothing moved: the section is exactly the backfilled schema defaults
+    # (engine 'auto', not the unknown 'webkit'; headed stays the False default).
+    assert _raw(home).get("browser") == DEFAULT_CONFIG["browser"]
 
 
 def test_pm_store_chromium_path_is_not_pinned(tmp_path, monkeypatch):
@@ -229,7 +236,8 @@ def test_pm_store_chromium_path_is_not_pinned(tmp_path, monkeypatch):
     home = _home(tmp_path / "a", {"_config_version": 51})
     monkeypatch.setenv("AGENT_BROWSER_EXECUTABLE_PATH", str(pm_binary))
     _migrate(home, quiet=True)
-    assert "executable_path" not in (_raw(home).get("browser") or {})
+    # The backfilled default ('') stands — the pm store path is not pinned.
+    assert not (_raw(home).get("browser") or {}).get("executable_path")
 
 
 def test_profiles_are_islands_a_b_a(tmp_path, monkeypatch, capsys):
@@ -247,9 +255,10 @@ def test_profiles_are_islands_a_b_a(tmp_path, monkeypatch, capsys):
     _migrate(a)
     out_a2 = capsys.readouterr().out
 
-    assert _raw(a)["browser"] == {"executable_path": "/opt/a/chrome", "headed": True}
+    assert _raw(a)["browser"] == {
+        **DEFAULT_CONFIG["browser"], "executable_path": "/opt/a/chrome", "headed": True}
     assert "browser_exec is the browser now" in out_a
-    assert _raw(b)["browser"] == {"inactivity_timeout": 300}
+    assert _raw(b)["browser"] == {**DEFAULT_CONFIG["browser"], "inactivity_timeout": 300}
     assert "browser_exec" not in out_b and "agent-browser" not in out_b
     assert "browser_exec" not in out_a2 and "agent-browser" not in out_a2
 
@@ -263,5 +272,5 @@ def test_extension_control_block_is_dropped(tmp_path, monkeypatch, stamp):
         config["_config_version"] = stamp
     home = _home(tmp_path / "a", config)
     results = _migrate(home, quiet=True)
-    assert _raw(home)["browser"] == {"headed": True}
+    assert _raw(home)["browser"] == {**DEFAULT_CONFIG["browser"], "headed": True}
     assert "removed browser.extension_control" in results["config_added"]

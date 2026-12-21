@@ -26,7 +26,7 @@ import threading
 from contextlib import contextmanager, suppress
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Dict, Any, Literal, Optional, List, Tuple, Set
+from typing import Dict, Any, Iterator, Literal, Optional, List, Tuple, Set
 
 import hermes_yaml as yaml
 
@@ -903,26 +903,74 @@ def _format_config_get_value(value, *, as_json: bool) -> str:
     return str(value)
 
 
-def get_missing_config_fields() -> list[dict[str, Any]]:
-    """Check which config fields are missing or outdated (recursive)."""
+def _iter_missing_default_keys(
+        defaults: dict[str, Any], current: dict[str, Any], prefix: str = ""
+) -> Iterator[tuple[str, Any]]:
+    """Yield ``(dotted_key, default_value)`` for every key of *defaults* absent from *current*
+    (recursive). ``_``-prefixed keys are skipped; ``skip_deep_merge`` sections (``moa.presets``)
+    are not descended into, so a user-named preset map is never unioned with schema names.
+    A wholly absent section yields the section itself with its whole default subtree."""
     from hermes_cli.moa_config import skip_deep_merge
 
-    missing = []
+    for key, default_value in defaults.items():
+        if key.startswith('_'):
+            continue
+        full_key = key if not prefix else f"{prefix}.{key}"
+        if key not in current:
+            yield full_key, default_value
+        elif (isinstance(default_value, dict) and isinstance(current.get(key), dict)
+                and not skip_deep_merge(prefix, key)):
+            yield from _iter_missing_default_keys(default_value, current[key], full_key)
 
-    def _check(defaults: dict, current: dict, prefix: str = ""):
-        for key, default_value in defaults.items():
-            if key.startswith('_'):
-                continue
-            full_key = key if not prefix else f"{prefix}.{key}"
-            if key not in current:
-                missing.append({"key": full_key, "default": default_value,
-                                "description": f"New config option: {full_key}"})
-            elif (isinstance(default_value, dict) and isinstance(current.get(key), dict)
-                    and not skip_deep_merge(prefix, key)):
-                _check(default_value, current[key], full_key)
 
-    _check(DEFAULT_CONFIG, load_config())
-    return missing
+def get_missing_config_fields() -> list[dict[str, Any]]:
+    """Check which config fields are missing from the RAW on-disk config.yaml (recursive).
+
+    Compares against ``read_raw_config()``, NOT ``load_config()``: the merged loader deep-merges
+    ``DEFAULT_CONFIG`` at read time, so a merged comparison can never report a missing key.
+    """
+    return [{"key": key, "default": default_value,
+             "description": f"New config option: {key}"}
+            for key, default_value in _iter_missing_default_keys(DEFAULT_CONFIG, read_raw_config())]
+
+
+def _set_nested_default(config: dict[str, Any], keys: list[str], value: Any) -> None:
+    """Write *value* at the dotted *keys* path, creating intermediate mappings; never replaces an
+    existing entry (backfill-only guard). The value is deep-copied so DEFAULT_CONFIG is never
+    aliased into a config that callers then mutate."""
+    node = config
+    for key in keys[:-1]:
+        child = node.get(key)
+        if not isinstance(child, dict):
+            child = {}
+            node[key] = child
+        node = child
+    node.setdefault(keys[-1], copy.deepcopy(value))
+
+
+def backfill_missing_config_defaults(results: dict[str, Any] | None = None) -> list[str]:
+    """Materialise every ``DEFAULT_CONFIG`` key missing from the raw config.yaml with its default
+    value (recursive; ``_`` keys and ``skip_deep_merge`` sections excluded), so an on-disk config
+    carries the full schema after ``hermes update`` without a per-version migration entry per new
+    key. Idempotent: a key already present keeps the user's value and a second run writes nothing.
+    Best-effort — never raises; a failed write is logged (and recorded in *results* when given).
+    Returns the dotted keys written."""
+    try:
+        raw = read_raw_config()
+        missing = list(_iter_missing_default_keys(DEFAULT_CONFIG, raw))
+        if not missing:
+            return []
+        for dotted, default_value in missing:
+            _set_nested_default(raw, dotted.split("."), default_value)
+        # strip_defaults=False: persisting the default values IS the point; the migration write
+        # invariant (strip defaults) would otherwise take them straight back off.
+        _persist_migration(raw, strip_defaults=False)
+        return [dotted for dotted, _ in missing]
+    except Exception as exc:
+        logger.warning("config default backfill skipped: %s", exc)
+        if results is not None:
+            results.setdefault("warnings", []).append(f"config default backfill skipped: {exc}")
+        return []
 
 
 def get_missing_skill_config_vars() -> list[dict[str, Any]]:
@@ -1143,20 +1191,22 @@ def warn_deprecated_cwd_env_vars() -> None:
         sys.stderr.write("\n".join(lines) + "\n\n")
 
 
-def _persist_migration(config: dict[str, Any]) -> None:
+def _persist_migration(config: dict[str, Any], *, strip_defaults: bool = True) -> None:
     """Persist a migrated config under THE migration write invariant: a migration may only
     persist values that DIFFER from the schema default, plus explicit removals/renames of user
     data. Every migration step MUST write through here (``save_config`` with default-stripping
     ON, no ``merge_existing``) so the invariant cannot regress one migration at a time. A migration
     is Hermes' own write, never a user turning a feature off. A backend without file tooling
-    migrates in memory on read and never writes back (D12)."""
+    migrates in memory on read and never writes back (D12). The ONE caller that passes
+    ``strip_defaults=False`` is :func:`backfill_missing_config_defaults`: materialising missing
+    DEFAULT_CONFIG keys IS its purpose, and stripping would take them straight back off."""
     from hermes_cli.observability.shared_metrics_disabled import hermes_applied_write
 
     if not supports_file_tooling():
         get_config_backend().apply_in_memory(get_config_path().parent, config)
         return
     with hermes_applied_write():
-        save_config(config)
+        save_config(config, strip_defaults=strip_defaults)
 
 
 def _prompt_and_save_env(name: str, info: dict[str, Any], prompt: str, results: dict[str, Any]) -> bool:
@@ -1183,6 +1233,12 @@ def migrate_config(interactive: bool = True, quiet: bool = False) -> dict[str, A
     results = {"env_added": [], "config_added": [], "warnings": []}
 
     stamp_missing_config()  # a missing config.yaml reads as current below: stamp its legacy browser settings
+    # Migration steps are whole-document rewrites built from read_raw_config(); the save-path
+    # reconcile guard (config_worker_save._preserve_concurrent_branches) restores branches a
+    # process never "saw" unless it has loaded config for this path. Load once here, so a step's
+    # deliberate deletion (e.g. v52's browser.backend) is never reconciled back in on a process
+    # that never called load_config() — `hermes update`'s missing-key check reads the RAW config.
+    load_config()
     # Validate before any side effect: sanitize_env_file() rewrites .env, never for refused (malformed) YAML.
     stamp, latest_ver = read_config_version_stamp(raise_on_parse_error=True)
     current_ver = 0 if stamp is None else stamp
@@ -1239,14 +1295,19 @@ def migrate_config(interactive: bool = True, quiet: bool = False) -> dict[str, A
     if interactive and not quiet:
         _offer_new_optional_env_vars(current_ver, latest_ver, results)
 
-    # New default keys are NOT materialised to disk (load_config() deep-merges DEFAULT_CONFIG at
-    # read time); this list only feeds the "N new config option(s)" display.
-    results["config_added"].extend(field["key"] for field in get_missing_config_fields())
-
     if current_ver < latest_ver and not floor_refused:
         config = read_raw_config()
         config["_config_version"] = latest_ver
         _persist_migration(config)
+
+    # Materialise every DEFAULT_CONFIG key missing from the raw file with its default value
+    # (idempotent; a user value always wins). Feeds the "N new config option(s)" display via
+    # config_added. Skipped on a floor-refused config: that file stays byte-for-byte untouched.
+    # Runs AFTER the version-stamp write: that write strips defaults (including empty sections
+    # like ``providers: {}``, which have no leaf path for the preserve-keys guard), so a
+    # backfill-then-stamp order would strip the backfill's empty sections straight back off.
+    if not floor_refused:
+        results["config_added"].extend(backfill_missing_config_defaults(results))
 
     missing_skill_config = get_missing_skill_config_vars()
     if missing_skill_config and interactive and not quiet:

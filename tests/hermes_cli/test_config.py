@@ -993,12 +993,31 @@ class TestConfigSupportFloor:
         raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
         # The fixtures were captured at _config_version 33; later migrations
         # may add keys, so the captured keys are a subset that must still hold.
+        # migrate_config() backfills every missing DEFAULT_CONFIG key (the update
+        # contract: config.yaml carries the full schema), so parity is checked as
+        # STEP EFFECTS, not whole-file equality: a captured non-empty section must
+        # survive key-for-key (recursively); a captured empty section means the
+        # step stripped it, and after backfill it may carry schema keys only.
         assert raw["_config_version"] == DEFAULT_CONFIG["_config_version"]
         exp = dict(expected)
         exp.pop("_config_version")
         for key, val in exp.items():
-            assert raw.get(key) == val, f"parity drift on {key!r}"
+            if not val:
+                assert set(raw.get(key) or {}) <= set(DEFAULT_CONFIG.get(key, {})), (
+                    f"parity drift on {key!r}")
+                continue
+            self._assert_parity_subset(raw.get(key), val, key)
         assert (tmp_path / ".env").read_text(encoding="utf-8") == expected_env
+
+    @staticmethod
+    def _assert_parity_subset(actual, expected, path):
+        assert isinstance(actual, dict), f"parity drift on {path!r}"
+        for child, val in expected.items():
+            assert child in actual, f"parity drift on {path}.{child}"
+            if isinstance(val, dict):
+                TestConfigSupportFloor._assert_parity_subset(actual[child], val, f"{path}.{child}")
+            else:
+                assert actual[child] == val, f"parity drift on {path}.{child}"
 
 
 class TestCustomProviderCompatibility:
@@ -1186,9 +1205,7 @@ class TestInterimAssistantMessageConfig:
     """Test the explicit gateway interim-message config gate."""
 
 
-    def test_migrate_to_v15_supplies_interim_message_gate_at_read_time(
-        self, tmp_path, capsys
-    ):
+    def test_migrate_materializes_interim_message_gate(self, tmp_path):
         config_path = tmp_path / "config.yaml"
         config_path.write_text(
             yaml.safe_dump({"_config_version": 14, "display": {"tool_progress": "off"}}),
@@ -1204,16 +1221,12 @@ class TestInterimAssistantMessageConfig:
         assert raw["_config_version"] == DEFAULT_CONFIG["_config_version"]
         # The user's explicit non-default value is preserved on disk.
         assert raw["display"]["tool_progress"] == "off"
-        # interim_assistant_messages defaults to True and merges in transparently
-        # at read time, so the migration must NOT materialise it to disk (that
-        # was the config-bloat bug). It is still effective via load_config().
-        assert "interim_assistant_messages" not in raw.get("display", {})
+        # The backfill materialises every missing DEFAULT_CONFIG key with its
+        # default (it used to merge in transparently at read time only), and the
+        # backfill records what it wrote.
+        assert raw["display"]["interim_assistant_messages"] is True
         assert loaded["display"]["interim_assistant_messages"] is True
-        assert not any(
-            "interim_assistant_messages" in item
-            for item in results["config_added"]
-        )
-        assert "Added display.interim_assistant_messages" not in capsys.readouterr().out
+        assert "display.interim_assistant_messages" in results["config_added"]
 
 
 
@@ -1478,25 +1491,28 @@ class TestLegacyWriteModeDropped:
 
 class TestMigrationWriteInvariant:
     """Architectural guard: every migration write routes through the single
-    _persist_migration() chokepoint, which strips schema defaults so a lean
-    config is never bloated into a DEFAULT_CONFIG dump on a version bump.
+    _persist_migration() chokepoint. Migration STEPS strip schema defaults (a
+    step never bloats the config); migrate_config() then backfills every
+    missing DEFAULT_CONFIG key once — the update contract: config.yaml carries
+    the full schema, and a user value always wins over the default.
 
-    These lock the centralised invariant so a future migration that calls
+    These lock the centralised chokepoint so a future migration that calls
     save_config(...) directly (re-introducing the config-bloat bug class) is
     caught immediately.
     """
 
 
     @pytest.mark.parametrize("start_version", [12, "latest_minus_one"])
-    def test_version_bump_keeps_config_lean(self, tmp_path, start_version):
-        """A lean config migrated to the latest version must never be rewritten
-        into a defaults dump — neither across the whole supported range
+    def test_version_bump_materializes_defaults_and_preserves_user_values(
+        self, tmp_path, start_version
+    ):
+        """A config migrated to the latest version lands every DEFAULT_CONFIG
+        top-level section on disk with its default (the backfill), while the
+        user's explicit non-default value survives and the merged view still
+        exposes every default — neither across the whole supported range
         (start=12, the auto-migration floor, where per-version seeds also
         fire) nor on a bare one-version bump (where only
-        the catch-all finalizer runs). In both cases no default-only top-level
-        section the user never wrote may land on disk, the merged view still
-        exposes every default, and the user's explicit non-default value
-        survives.
+        the catch-all finalizer runs).
         """
         latest = DEFAULT_CONFIG["_config_version"]
         start = latest - 1 if start_version == "latest_minus_one" else start_version
@@ -1518,17 +1534,13 @@ class TestMigrationWriteInvariant:
         # User's explicit non-default value preserved (not reset to True default).
         assert raw["matrix"]["require_mention"] is False
         assert loaded["matrix"]["require_mention"] is False
-        # No default-only top-level section the user never wrote lands on disk —
-        # neither from per-version seeds nor the catch-all finalizer.
-        for default_key in (
-            "timezone", "curator", "auxiliary", "tts", "compression",
-            "whatsapp", "bedrock",
-        ):
-            assert default_key not in raw, (
-                f"{default_key} was materialised into a lean config by the "
-                f"version bump — the default-dump regression returned"
-            )
-        # Defaults still take effect transparently via the read-time merge.
+        # Backfill: every schema top-level section is on disk now…
+        for default_key in DEFAULT_CONFIG:
+            if not default_key.startswith("_"):
+                assert default_key in raw, f"{default_key} missing after backfill"
+        # …carrying the schema defaults the merged view already exposed.
+        assert raw["curator"]["enabled"] == DEFAULT_CONFIG["curator"]["enabled"]
+        assert raw["display"]["compact"] == DEFAULT_CONFIG["display"]["compact"]
         assert loaded["curator"]["enabled"] == DEFAULT_CONFIG["curator"]["enabled"]
         assert loaded["display"]["compact"] == DEFAULT_CONFIG["display"]["compact"]
 
@@ -1645,13 +1657,15 @@ class TestDelegationCapUnificationMigration:
         (tmp_path / "config.yaml").write_text(body, encoding="utf-8")
 
 
-    def test_no_delegation_section_is_noop(self, tmp_path):
+    def test_no_delegation_section_gets_schema_defaults(self, tmp_path):
         with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
             self._write(tmp_path, "_config_version: 32\nmodel:\n  provider: openrouter\n")
             migrate_config(interactive=False, quiet=True)
             raw = yaml.safe_load((tmp_path / "config.yaml").read_text())
-        # Migration must not materialize a delegation section it never had.
-        assert "delegation" not in raw
+        # The v33 step is a no-op without the section; the backfill materialises
+        # the schema defaults — the retired max_async_children is never folded in.
+        assert "max_async_children" not in raw.get("delegation", {})
+        assert set(DEFAULT_CONFIG["delegation"]) <= set(raw.get("delegation", {}))
 
 
 class TestBackgroundNotificationsConciseMigration:
@@ -1690,13 +1704,15 @@ class TestBackgroundNotificationsConciseMigration:
                 raw = yaml.safe_load((tmp_path / "config.yaml").read_text())
             assert raw["display"]["background_process_notifications"] == expected
 
-    def test_unset_key_is_not_materialized(self, tmp_path):
+    def test_unset_key_is_materialized_with_default(self, tmp_path):
         with patch.dict(os.environ, {"HERMES_HOME": str(tmp_path)}):
             self._write(tmp_path, "_config_version: 34\nmodel:\n  provider: openrouter\n")
             migrate_config(interactive=False, quiet=True)
             raw = yaml.safe_load((tmp_path / "config.yaml").read_text())
-        # Unset users inherit the new default at read time; no write needed.
-        assert "display" not in raw or "background_process_notifications" not in raw.get("display", {})
+        # The backfill materialises the schema default for unset users (it used
+        # to be inherited at read time only).
+        assert raw["display"]["background_process_notifications"] == \
+            DEFAULT_CONFIG["display"]["background_process_notifications"]
 
 
 

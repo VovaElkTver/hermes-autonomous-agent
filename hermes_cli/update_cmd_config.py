@@ -44,7 +44,9 @@ def _migrate_sibling_profile_configs(notes: dict[str, list[str]] | None = None) 
     ``_get_default_hermes_home()``, not under ``profiles/``, so a named-profile
     ``hermes update`` still migrates it.
     """
-    from hermes_cli.config import check_config_version, get_missing_config_fields, migrate_config
+    from hermes_cli.config import (
+        backfill_missing_config_defaults, check_config_version, get_missing_config_fields,
+        migrate_config)
     migrated: list[tuple[str, int, int]] = []
     with _best_effort('Sibling profile enumeration failed: %s'):
         from hermes_constants import (
@@ -58,14 +60,20 @@ def _migrate_sibling_profile_configs(notes: dict[str, list[str]] | None = None) 
             try:
                 current_ver, latest_ver = check_config_version(raise_on_parse_error=True)
                 if current_ver >= latest_ver:
+                    # Stamp is current: no migration steps are due, but a config stripped of
+                    # default keys still gets them backfilled — hermes update materialises the
+                    # full schema whatever the stamp says. Best-effort; the sweep never raises.
+                    backfill_missing_config_defaults()
                     continue
+                # Capture the pre-migration missing-key set BEFORE migrate_config backfills it:
+                # config_added also lists the new default keys; those are not changes.
+                new_keys = ({field["key"] for field in get_missing_config_fields()}
+                            if notes is not None else set())
                 results = migrate_config(interactive=False, quiet=True)
                 after_ver, _ = check_config_version(raise_on_parse_error=True)
                 if after_ver > current_ver:
                     migrated.append((name, current_ver, after_ver))
                     if notes is not None:
-                        # config_added also lists the new default keys; those are not changes.
-                        new_keys = {field["key"] for field in get_missing_config_fields()}
                         notes[name] = [f"ℹ {note}" for note in results["config_added"] if note not in new_keys]
                         notes[name] += [f"⚠️  {warning}" for warning in results["warnings"]]
             except Exception as exc:
@@ -221,17 +229,34 @@ def _check_and_apply_config_migration(
             # Gateway/--yes/non-interactive can't prompt for API keys; still run the
             # non-interactive pass so defaults and version bumps land before the gateway restarts.
             unattended = gateway_mode or assume_yes or response == "auto"
-            results = migrate_config(interactive=not unattended, quiet=False)
-            if results["env_added"] or results["config_added"]:
-                print()
-                print("✓ Configuration updated!")
-            if unattended and missing_env:
-                print("  ℹ API keys require manual entry: hermes config migrate")
+            try:
+                results = migrate_config(interactive=not unattended, quiet=False)
+            except Exception as _mig_err:
+                # Same owed-debt contract as the version-bump-only branch: the sibling sweep and
+                # the snapshot safety nets below still run, then the failure is raised so the
+                # caller's owed-step guard keeps the tail pending.
+                print(f"  ⚠️  Config migration failed: {_mig_err}")
+                print("     Run 'hermes config migrate' to retry.")
+                owed_error = RuntimeError(f"config migration was not written: {_mig_err}")
+                owed_error.__cause__ = _mig_err
+            else:
+                if results["env_added"] or results["config_added"]:
+                    print()
+                    print("✓ Configuration updated!")
+                if unattended and missing_env:
+                    print("  ℹ API keys require manual entry: hermes config migrate")
         else:
             print()
             print("Skipped. Run 'hermes config migrate' later to configure.")
     else:
         print("  ✓ Configuration is up to date")
+
+    # Backfill the raw config with every missing DEFAULT_CONFIG key even when the version stamp
+    # is current — and even when the configure prompt above was declined: writing defaults needs
+    # no input. Idempotent, so a no-op when migrate_config() already backfilled.
+    with _best_effort('Config default backfill failed: %s'):
+        from hermes_cli.config import backfill_missing_config_defaults
+        backfill_missing_config_defaults()
 
     # The migration above touched only the active profile; run the same NON-INTERACTIVE
     # migration per sibling home via the context-local HERMES_HOME override (never os.environ).

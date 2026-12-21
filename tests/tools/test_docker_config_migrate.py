@@ -66,9 +66,12 @@ def test_docker_config_migrate_backs_up_and_migrates_legacy_config(tmp_path: Pat
     assert raw["_config_version"] == DEFAULT_CONFIG["_config_version"]
     # v24→25 lowers the old default model_catalog TTL to 1h, v39→40 drops
     # that default so ttl_minutes (20) applies; v32→33 folds
-    # max_async_children into max_concurrent_children.
+    # max_async_children into max_concurrent_children; the backfill then
+    # materialises the rest of the delegation schema around the folded value.
     assert "ttl_hours" not in raw["model_catalog"]
-    assert raw["delegation"] == {"max_concurrent_children": 8}
+    assert raw["delegation"]["max_concurrent_children"] == 8
+    assert "max_async_children" not in raw["delegation"]
+    assert set(DEFAULT_CONFIG["delegation"]) <= set(raw["delegation"])
     assert list((tmp_path / "backups" / "config").glob("config.yaml.pre-docker-migrate.*"))
     assert list((tmp_path / "backups" / "config").glob(".env.pre-docker-migrate.*"))
 
