@@ -1205,6 +1205,15 @@ def _persist_migration(config: dict[str, Any], *, strip_defaults: bool = True) -
     if not supports_file_tooling():
         get_config_backend().apply_in_memory(get_config_path().parent, config)
         return
+    # The save-path reconcile guard (config_worker_save._preserve_concurrent_branches)
+    # restores live branches the process never "saw" (no _LAST_EXPANDED_CONFIG_BY_PATH
+    # entry) — including branches a migration step deliberately deleted (e.g. v12's
+    # custom_providers). Load once so the current file is seen and deletions persist.
+    # Best-effort: a load failure must not block the migration write.
+    try:
+        load_config()
+    except Exception:
+        pass
     with hermes_applied_write():
         save_config(config, strip_defaults=strip_defaults)
 
