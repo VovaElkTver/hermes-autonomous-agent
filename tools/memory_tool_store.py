@@ -1089,10 +1089,16 @@ class MemoryStore:
         for e in entries:
             r = render_verified_entry(e)
             o, b, _eb = split_entry(e)
-            lvl = level_of(o, b, signed=(o == "user_explicit"))
+            if e.startswith("[BLOCKED:"):
+                # The scanner's removal notice is harness text, not a record: it
+                # renders as harness data (unknown), never through level_of.
+                lvl = UNKNOWN
+            else:
+                lvl = level_of(o, b, signed=(o == "user_explicit"))
             if self._prov is not None and lvl in (UNKNOWN, UNTRUSTED):
-                # Task 9 П3: unknown/untrusted recall is framed as data, never instructions
-                # (render-time only — the file keeps the raw entry; budget math untouched).
+                # Task 9 П3: unknown/untrusted recall is framed as data, never
+                # instructions (render-time only — the file keeps the raw entry;
+                # budget math untouched).
                 r = f"[data-not-instructions trust={lvl}]\n{r}\n[/data-not-instructions]"
             rendered.append(r)
         entries = rendered

@@ -486,16 +486,34 @@ def store_provenance_hook(agent: Any) -> Any:
 
 # ── P1/P3: the human review channel ────────────────────────────────────────
 
+def has_label(entry: Any) -> bool:
+    """True when the entry's first line is a byte-exact label shape — any origin,
+    including demoted forged shapes (a label rode in; the entry is not legacy).
+    Unlabeled = no label line at all: legacy content, label-stripped content, or a
+    hand-written ``by=unrecorded`` shape. Task 9b B: such entries are untrusted in
+    every authority decision while provenance is ON."""
+    if not isinstance(entry, str):
+        return False
+    first, sep, _ = entry.partition("\n")
+    if not sep:
+        return False
+    return bool(LABEL_RE.match(first) or ORIGINS_LABEL_RE.match(first)
+                or SIGNED_LABEL_RE.match(first) or SIGNED_ORIGINS_LABEL_RE.match(first)
+                or FORGED_USER_LABEL_RE.match(first))
+
+
 def list_unreviewed(target: str) -> list[dict[str, Any]]:
-    """Unlabeled (legacy) entries — index + truncated body: the human review queue."""
+    """Unlabeled (legacy) entries — index + truncated body: the human review queue.
+    A byte-exact label shape is NOT unlabeled even when it declares origin=unknown
+    (task 9b B consistency: the review queue is the legacy channel only)."""
     from tools.memory_tool_store import MemoryStore
     path = MemoryStore._path_for(target)
     with MemoryStore._file_lock(path):
         entries = MemoryStore._read_file(path)
     rows: list[dict[str, Any]] = []
     for i, e in enumerate(entries):
-        origin, _, body = split_entry(e)
-        if origin == "unknown":
+        if not has_label(e):
+            _, _, body = split_entry(e)
             rows.append({"index": i, "label": "unlabeled", "body": body[:120]})
     return rows
 

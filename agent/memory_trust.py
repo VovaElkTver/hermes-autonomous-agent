@@ -60,9 +60,18 @@ def level_of(origin: str, created_by: str, signed: bool) -> str:
     Authority rule (task 9b A): ``by=user`` label text carries NO authority — a
     byte-exact label is forgeable through any file-edit path. Only the signer-verified
     ``user_explicit`` shape (``hermes memory trust promote``) is a structural human
-    path; everything else reads its origin's own level."""
+    path; everything else reads its origin's own level.
+
+    Task 9b B: with provenance ON, an entry WITHOUT a valid label
+    (``unknown``/``unrecorded`` — legacy, label-stripped, or a demoted forgery) is
+    untrusted in every authority decision; removing a label can never raise the
+    level. The unknown/untrusted distinction survives in display text only."""
     if origin == "user_explicit":
         return TRUSTED if signed else UNKNOWN  # unsigned user_explicit never parses (8c strips it)
+    if origin == "unknown" and created_by == "unrecorded":
+        from agent.memory_provenance import enabled  # late import: the test seam patches the module attr
+        if enabled():
+            return UNTRUSTED
     return ORIGIN_TRUST_MAP[origin]
 
 

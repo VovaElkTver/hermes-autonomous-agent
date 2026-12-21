@@ -4,9 +4,9 @@ window, so every write the model makes afterwards is external_derived (untrusted
 
 Contract:
 - The store sets ``agent._memory_untrusted_recall`` from the loaded snapshot:
-  True iff any entry verifies at UNTRUSTED level. ONLY untrusted opens the window —
-  unknown (unreviewed legacy / agent_inferred) does NOT, keeping legacy stores
-  reachable (documented decision).
+  True iff any entry verifies at UNTRUSTED level. Task 9b B: an unlabeled entry
+  IS untrusted while provenance is ON, so a legacy-only store opens the window
+  (fail-closed); labeled agent_inferred does not.
 - With the window open, ``MemoryProvenance.new_content_origin()`` ⇒ external_derived;
   a write lands as external_derived (untrusted) regardless of the retelling.
 - Flag OFF: no window bookkeeping at all (prov hook is None).
@@ -89,18 +89,19 @@ class TestUntrustedRecallInheritance:
         origin, _, _ = _mp().split_entry(_entries(s)[1])
         assert origin == "agent_inferred"
 
-    def test_unknown_snapshot_does_not_open_window(self, tmp_path, monkeypatch):
-        # Documented decision: ONLY untrusted opens the window. Unreviewed legacy
-        # (unknown) stays reachable — legacy stores must not flip every later write
-        # to external_derived.
+    def test_unlabeled_snapshot_opens_window(self, tmp_path, monkeypatch):
+        # 9b B supersedes the old "legacy stays reachable" decision: an unlabeled
+        # entry is untrusted while provenance is ON, so recalling it opens the
+        # external write window and later writes inherit external_derived
+        # (fail-closed — a legacy store cannot launder unreviewed content).
         agent = _FakeAgent()
         _write(tmp_path, "legacy unreviewed fact")
         s = _store(tmp_path, monkeypatch, _prov(monkeypatch, agent))
-        assert agent._memory_untrusted_recall is False
+        assert agent._memory_untrusted_recall is True
         r = s.add("memory", "fresh fact")
         assert r["success"] is True
         origin, _, _ = _mp().split_entry(_entries(s)[1])
-        assert origin == "agent_inferred"
+        assert origin == "external_derived"
 
     def test_window_closes_when_untrusted_entry_removed_and_reloaded(self, tmp_path, monkeypatch):
         agent = _FakeAgent()

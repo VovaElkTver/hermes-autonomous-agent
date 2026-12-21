@@ -126,12 +126,14 @@ class TestTrustMarkers:
         assert seg is not None
         assert "brew install tea" in seg
 
-    def test_unknown_entry_wrapped_as_data(self, tmp_path, monkeypatch):
+    def test_unlabeled_entry_wrapped_as_untrusted(self, tmp_path, monkeypatch):
+        # Task 9b B: an entry without a valid label is untrusted while provenance
+        # is ON — the unknown/untrusted distinction survives in display text only.
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
         (tmp_path / "MEMORY.md").write_text("legacy unreviewed fact", encoding="utf-8")
         s = _store(tmp_path, monkeypatch, _prov(monkeypatch))
         block = s.format_for_system_prompt("memory")
-        seg = _wrapped(block, "unknown")
+        seg = _wrapped(block, "untrusted")
         assert seg is not None
         assert "legacy unreviewed fact" in seg
 

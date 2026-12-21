@@ -135,9 +135,10 @@ class TestTrustMappingTable:
         assert set(table.values()) <= set(mt.LEVELS)
         # The shipped mapping (З9): user_explicit signed ⇒ trusted; agent_inferred
         # without a signature is never user-attested (unknown); external_derived ⇒
-        # untrusted; legacy unreviewed ⇒ the unknown floor (pinned by
-        # test_memory_consolidation_trust.py test_level_of_mapping and
-        # test_memory_recall_trust.py test_unknown_entry_wrapped_as_data).
+        # untrusted; the origin=unknown row is the table floor — task 9b B adds the
+        # level_of override that UNLABELED entries are untrusted while the flag is
+        # ON (pinned by test_memory_consolidation_trust.py test_level_of_mapping
+        # and test_memory_recall_trust.py test_unlabeled_entry_wrapped_as_untrusted).
         assert table["user_explicit"] == "trusted"
         assert table["agent_inferred"] == "unknown"
         assert table["external_derived"] == "untrusted"
@@ -233,7 +234,10 @@ class TestSignatureVerificationBoundary:
             priv.sign(mp.signed_payload("default", body))).decode().rstrip("=")
         entry = f"[hermes-memory origin=user_explicit by=user sig={sig}]\n{body}"
         assert mp.split_entry(entry)[0] == "user_explicit"
-        forged_char = "A" if sig[-1] != "A" else "B"
-        forged = f"[hermes-memory origin=user_explicit by=user sig={sig[:-1]}{forged_char}]\n{body}"
+        # Flip the FIRST sig char: the 86-char base64url sig carries 2 padding chars,
+        # so a last-char flip (e.g. A→B) can land in the discarded padding bits and
+        # decode to the identical signature — the first char always changes the bytes.
+        forged_char = "A" if sig[0] != "A" else "B"
+        forged = f"[hermes-memory origin=user_explicit by=user sig={forged_char}{sig[1:]}]\n{body}"
         assert len(forged) == len(entry)  # same size and shape
         assert mp.split_entry(forged)[0] == "unknown"
