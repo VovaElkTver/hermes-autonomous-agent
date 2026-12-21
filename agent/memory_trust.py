@@ -55,11 +55,14 @@ class MergedRecord:
 
 def level_of(origin: str, created_by: str, signed: bool) -> str:
     """The trust level of one record — a pure function of its verified metadata.
-    The origin dimension reads agent.memory_provenance.ORIGIN_TRUST_MAP (task 10b П1)."""
+    The origin dimension reads agent.memory_provenance.ORIGIN_TRUST_MAP (task 10b П1).
+
+    Authority rule (task 9b A): ``by=user`` label text carries NO authority — a
+    byte-exact label is forgeable through any file-edit path. Only the signer-verified
+    ``user_explicit`` shape (``hermes memory trust promote``) is a structural human
+    path; everything else reads its origin's own level."""
     if origin == "user_explicit":
         return TRUSTED if signed else UNKNOWN  # unsigned user_explicit never parses (8c strips it)
-    if created_by == "user":
-        return USER_ATTESTED
     return ORIGIN_TRUST_MAP[origin]
 
 

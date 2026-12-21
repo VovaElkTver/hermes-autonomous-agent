@@ -119,7 +119,7 @@ class TestMinTrustMerge:
         mt = _mt()
         assert mt.level_of("user_explicit", "user", True) == mt.TRUSTED
         assert mt.level_of("user_explicit", "user", False) == mt.UNKNOWN  # unsigned ⇒ never trusted
-        assert mt.level_of("agent_inferred", "user", False) == mt.USER_ATTESTED
+        assert mt.level_of("agent_inferred", "user", False) == mt.UNKNOWN  # 9b A: bare by=user carries no authority
         assert mt.level_of("external_derived", "assistant_tool", False) == mt.UNTRUSTED
         assert mt.level_of("agent_inferred", "assistant_tool", False) == mt.UNKNOWN
         assert mt.level_of("unknown", "unrecorded", False) == mt.UNKNOWN
