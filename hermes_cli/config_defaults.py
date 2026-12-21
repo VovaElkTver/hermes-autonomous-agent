@@ -146,10 +146,10 @@ DEFAULT_CONFIG = {
                                   "notify_cap": 10}},
     # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
     # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
-    # and planning artifact search. ON by default (primary toolkit, Vovak 2026-12-13);
-    # LadybugDB + LanceDB backends are now core deps.
+    # and planning artifact search. OFF by default (Vovak 2026-12-22: planning glitches and
+    # does not work; enable explicitly per profile). LadybugDB + LanceDB backends are core deps.
     "planning": {
-        "enabled": True,
+        "enabled": False,
         "auto_sync": True,  # Sync tasks on create/update
         "forecast_model": "",  # Optional model for task duration/resource forecasting
     },
