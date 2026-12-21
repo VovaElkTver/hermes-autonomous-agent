@@ -32,10 +32,14 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# LLM endpoint (flash .100:8002 per Вл 12.12)
-LLM_ENDPOINT = "http://127.0.0.1:8002/v1/chat/completions"
-LLM_MODEL = "qwen4"
+# LLM endpoint: config/env-overridable; empty ⇒ curator LLM pass disabled (fail-soft).
+# No host-specific defaults in code — deployment binds via HERMES_CURATOR_* env or config.
+LLM_ENDPOINT = os.environ.get("HERMES_CURATOR_ENDPOINT", "")
+LLM_MODEL = os.environ.get("HERMES_CURATOR_MODEL", "")
 LLM_TIMEOUT_S = 30
+
+def _llm_configured() -> bool:
+    return bool(LLM_ENDPOINT and LLM_MODEL)
 
 # Evidence limit (50 rows per skill per Вл 12.12)
 EVIDENCE_LIMIT = 50
@@ -208,7 +212,12 @@ def run_curator_pass(state_db_path: str, selection_db_path: str) -> int:
         ORDER BY created_at ASC
         LIMIT ?
     """, (MAX_EVENTS_PER_PASS,)).fetchall()
-    
+
+    if events and not _llm_configured():
+        logger.warning("Curator pass: LLM endpoint not configured (HERMES_CURATOR_ENDPOINT/MODEL) — skipping %d pending event(s)", len(events))
+        conn.close()
+        return 0
+
     if not events:
         logger.info("Curator pass: no pending events")
         conn.close()
