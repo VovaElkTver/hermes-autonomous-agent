@@ -2951,7 +2951,7 @@ DEFAULT_CONFIG = {
     # hermes_cli.fleet_endpoints.FLEET_ENDPOINTS (drift-guarded by test); a v57
     # migration remaps stale known hosts (192.168.9.99) into operator configs.
     "fleet": dict(FLEET_ENDPOINTS),
-    "_config_version": 57,  # Config schema version - bump this when adding new required fields
+    "_config_version": 58,  # Config schema version - bump this when adding new required fields
 }
 
 

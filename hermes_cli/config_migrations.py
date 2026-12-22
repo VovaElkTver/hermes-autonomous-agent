@@ -861,6 +861,36 @@ def _migrate_to_57(results: dict[str, Any], quiet: bool) -> None:
                 ") to the current services node per hermes_cli/fleet_endpoints.py")
 
 
+def _migrate_to_58(results: dict[str, Any], quiet: bool) -> None:
+    # 57 → 58: self-provision the fork's internals MCP adapter (Vovak 2026-12-22).
+    # The gateway executable always runs from THIS checkout (editable install), so both
+    # paths resolve from the running interpreter — no per-machine hardcode. Only WRITES
+    # when absent: an operator's existing entry (or explicit removal) is never touched.
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    config = read_raw_config()
+    servers = _dict_at(config, "mcp_servers")
+    if "hermes-internals" in servers:
+        return
+    repo_root = _Path(__file__).resolve().parents[1]
+    server_py = repo_root / "hermes-internals-mcp" / "internals_server.py"
+    venv_python = repo_root / ".venv" / "bin" / "python"
+    if not server_py.exists():
+        return  # exotic layout without the bundled adapter — skip silently
+    command = str(venv_python) if venv_python.exists() else _sys.executable
+    servers["hermes-internals"] = {
+        "command": command,
+        "args": [str(server_py)],
+        "enabled": True,
+    }
+    config["mcp_servers"] = servers
+    _commit(config, results, quiet, None,
+            "  ✓ Registered the hermes-internals MCP adapter (self-provisioning: "
+            "<checkout>/hermes-internals-mcp/internals_server.py via this checkout's "
+            "python). Tools appear in the agent catalog after a gateway restart.")
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], bool], None]], ...] = (
     (12, _migrate_to_12),
     (13, _migrate_to_13),
@@ -1020,6 +1050,7 @@ MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], bool], None]], ...] = (
     (55, _migrate_to_55),
     (56, _migrate_to_56),
     (57, _migrate_to_57),
+    (58, _migrate_to_58),
 )
 
 #: Steps triggered by a legacy key or identifier (a renamed or retired key, a removed plugin or

@@ -60,7 +60,7 @@ def test_v57_remaps_stale_host(home):
     migrate_config(interactive=False, quiet=True)
 
     raw = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
-    assert raw["_config_version"] == 57
+    assert raw["_config_version"] == 58
     assert raw["plugins"]["sqlite"]["embedding_url"] == \
         "http://192.168.9.100:8003/v1/embeddings"
     assert raw["keep"][0] == "http://192.168.9.100:8004/x"
@@ -78,10 +78,44 @@ def test_reconcile_migrates_lagged_stamp(home, monkeypatch):
     })
     assert cfg_mod.reconcile_config_at_start() is True
     raw = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
-    assert raw["_config_version"] == 57
+    assert raw["_config_version"] == 58
     assert ".99" not in str(raw)
     # Current stamp: no-op.
     assert cfg_mod.reconcile_config_at_start() is False
+
+
+def test_v58_self_provisions_internals_mcp(home, monkeypatch):
+    # Stamp 57 + no mcp_servers entry -> migration 58 registers the bundled adapter
+    # with THIS checkout's interpreter (paths resolved, not hardcoded).
+    _write(home, {"_config_version": 57, "model": {"provider": "nous"}})
+    from hermes_cli.config import migrate_config
+
+    migrate_config(interactive=False, quiet=True)
+    raw = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+    entry = raw["mcp_servers"]["hermes-internals"]
+    assert entry["enabled"] is True
+    import sys as _sys
+    from hermes_cli.config_defaults import DEFAULT_CONFIG as _DC
+
+    expected_ver = _DC["_config_version"]
+    assert raw["_config_version"] == expected_ver >= 58
+    assert entry["args"] == [str(_repo_root() / "hermes-internals-mcp" / "internals_server.py")]
+    # Operator's existing entry is never touched.
+    _write(home, {
+        "_config_version": 57,
+        "mcp_servers": {"hermes-internals": {"command": "/custom/python", "enabled": False}},
+    })
+    migrate_config(interactive=False, quiet=True)
+    raw = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+    assert raw["mcp_servers"]["hermes-internals"]["command"] == "/custom/python"
+
+
+def _repo_root():
+    from pathlib import Path
+
+    import hermes_cli
+
+    return Path(hermes_cli.__file__).resolve().parent.parent
 
 
 def test_reconcile_noop_when_current(home):
