@@ -1165,6 +1165,26 @@ def print_config_warnings(config: Optional[dict[str, Any]] = None) -> None:
     sys.stderr.write("\n".join(lines) + "\n\n")
 
 
+def reconcile_config_at_start() -> bool:
+    """Start-after-update config reconcile: on gateway boot, a schema stamp that lags
+    the shipped defaults means an update landed without its completion migration (or the
+    completion path was skipped) — run the ladder quietly now.
+
+    Covers the versioned steps AND the DEFAULT_CONFIG backfill/fleet remaps, so a node
+    that boots new code converges to the current schema without operator action.
+    Returns True when a migration ran; best-effort — any failure is warned and False.
+    """
+    try:
+        stamp, latest = check_config_version(raise_on_parse_error=True)
+        if not (stamp is None or stamp < latest):
+            return False
+        migrate_config(interactive=False, quiet=True)
+        return True
+    except Exception as exc:  # health: never block gateway boot on config reconcile
+        logger.warning("start-after-update config reconcile failed: %s", exc)
+        return False
+
+
 def warn_deprecated_cwd_env_vars() -> None:
     """Warn if MESSAGING_CWD / TERMINAL_CWD is set in .env (canonical: terminal.cwd in config.yaml).
     Reads the file rather than ``os.environ`` because runtime bridges and session restoration

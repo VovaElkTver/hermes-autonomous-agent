@@ -37,6 +37,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from agent.memory_provider import (PRE_COMPRESS_CHECKPOINT_API_VERSION, MemoryProvider,
                            spawn_context_thread)
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS, fleet_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,7 @@ class SqliteMemoryProvider(MemoryProvider):
     def get_config_schema(self):
         return [
             {"key": "embedding_url", "description": "OpenAI-compatible embeddings endpoint",
-             "required": False, "default": "http://192.168.9.99:8003/v1/embeddings"},
+             "required": False, "default": FLEET_ENDPOINTS["embeddings"]},
             {"key": "embedding_model", "description": "Embedding model id",
              "required": False, "default": "qwen3-vl-embedding-2b-fp8"},
             {"key": "recall_top_k", "description": "Facts injected per turn",
@@ -296,7 +297,7 @@ class SqliteMemoryProvider(MemoryProvider):
 
     def _embed(self, text: str) -> list[float]:
         import httpx
-        url = str(self._cfg("embedding_url", "http://192.168.9.100:8003/v1/embeddings"))
+        url = str(self._cfg("embedding_url", fleet_endpoint("embeddings")))
         model = str(self._cfg("embedding_model", "qwen3-vl-embedding-2b-fp8"))
         r = httpx.post(url, json={"model": model, "input": text[:4000]}, timeout=30)
         r.raise_for_status()

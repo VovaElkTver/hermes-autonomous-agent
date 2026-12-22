@@ -26,6 +26,8 @@ import math
 import re
 import time
 
+from hermes_cli.fleet_endpoints import fleet_endpoint
+
 logger = logging.getLogger(__name__)
 
 # Terminal-ish states: a finished/cancelled task's goal is no longer a live
@@ -106,7 +108,7 @@ def _embed(text: str, config: dict | None) -> list[float] | None:
     cached = _EMBED_CACHE.get(key)
     if cached is not None:
         return cached
-    url = str(_plugin_cfg(config, "embedding_url", "http://192.168.9.100:8003/v1/embeddings"))
+    url = str(_plugin_cfg(config, "embedding_url", fleet_endpoint("embeddings")))
     model = str(_plugin_cfg(config, "embedding_model", "qwen3-vl-embedding-2b-fp8"))
     try:
         import httpx

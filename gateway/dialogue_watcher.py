@@ -28,6 +28,8 @@ import urllib.request
 
 import numpy as np
 
+from hermes_cli.fleet_endpoints import fleet_endpoint
+
 logger_default = None
 
 # --- configuration -----------------------------------------------------------
@@ -44,7 +46,7 @@ def _db_path() -> str:
     return _env("DB", os.path.join(home, "state.db"))
 
 
-_EMBED_URL = _env("EMBED_URL", "http://192.168.9.99:8003/v1/embeddings")
+_EMBED_URL = fleet_endpoint("embeddings", env_var="EMBED_URL")
 _EMBED_MODEL = _env("EMBED_MODEL", "qwen3-vl-embedding-2b-fp8")
 _THRESHOLD = float(_env("THRESHOLD", "0.95"))
 _WINDOW_S = float(_env("WINDOW_S", "3600"))          # rolling lookback for matches

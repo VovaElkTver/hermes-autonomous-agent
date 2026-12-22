@@ -16,7 +16,10 @@ from pathlib import Path
 from typing import cast
 
 HERE = Path(__file__).resolve().parent
-BASE = os.getenv("EVAL_BASE", "http://192.168.9.100:8001/v1")
+sys.path.insert(0, str(HERE.parent.parent))  # repo root: fleet registry
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
+BASE = os.getenv("EVAL_BASE", FLEET_ENDPOINTS["llm_main"])
 MODEL = os.getenv("EVAL_MODEL", "Inferact/Qwen3.8-27B-NVFP4")
 
 

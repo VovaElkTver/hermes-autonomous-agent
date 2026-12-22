@@ -17,14 +17,18 @@ import math
 from copy import deepcopy
 from typing import Any
 
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
 MOA_MARKER_PREFIX = "__HERMES_MOA_TURN_V1__"
 DEFAULT_MOA_PRESET_NAME = "default"
 
 # Local MoE endpoint (directive 11.12: «дефолтом MoE ставим 192.168.9.100:8012»). One-name constants:
-# switching endpoint or model is a one-line change. The endpoint also serves glm-5.3-flash-dealign
-# and glm53; a second advisor is one more entry in DEFAULT_MOA_REFERENCE_MODELS.
+# switching endpoint or model is a one-line change; the URL itself lives in the fleet registry
+# (hermes_cli/fleet_endpoints.py, editable per install via config.yaml `fleet.glm`). The endpoint
+# also serves glm-5.3-flash-dealign and glm53; a second advisor is one more entry in
+# DEFAULT_MOA_REFERENCE_MODELS.
 MOA_LOCAL_PROVIDER = "custom"  # bare custom + slot base_url => direct-alias rung, zero provider config
-MOA_LOCAL_BASE_URL = "http://192.168.9.100:8012/v1"
+MOA_LOCAL_BASE_URL = FLEET_ENDPOINTS["glm"]
 MOA_LOCAL_MODEL = "glm-5.3-flash-libert"
 
 DEFAULT_MOA_REFERENCE_MODELS: list[dict[str, str]] = [

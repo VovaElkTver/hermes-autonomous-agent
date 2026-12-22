@@ -6,6 +6,7 @@ docs of config.yaml.
 """
 
 from hermes_cli.config_defaults_auxiliary import _aux
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
 from hermes_cli.moa_config import MOA_LOCAL_BASE_URL, MOA_LOCAL_MODEL, MOA_LOCAL_PROVIDER
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
@@ -2945,7 +2946,12 @@ DEFAULT_CONFIG = {
         # Extra ports detection probes for an external llama-server (besides 8080).
         "detect_ports": [],
     },
-    "_config_version": 56,  # Config schema version - bump this when adding new required fields
+    # Fleet service endpoints (Vovak 2026-12-22): the ONE editable place for node
+    # addresses every runtime default previously hardcoded. Values come from
+    # hermes_cli.fleet_endpoints.FLEET_ENDPOINTS (drift-guarded by test); a v57
+    # migration remaps stale known hosts (192.168.9.99) into operator configs.
+    "fleet": dict(FLEET_ENDPOINTS),
+    "_config_version": 57,  # Config schema version - bump this when adding new required fields
 }
 
 

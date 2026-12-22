@@ -24,8 +24,10 @@ import urllib.request
 
 logger = logging.getLogger("agent.ttsr_judge_client")
 
-# Fleet judge endpoint (qwen4-35b @ .100:8002) — NOT localhost. Config overrides.
-_DEFAULT_BASE_URL = "http://192.168.9.100:8002/v1"
+# Fleet judge endpoint (qwen4-35b @ fleet flash_next node) — NOT localhost. Config overrides.
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
+_DEFAULT_BASE_URL = FLEET_ENDPOINTS["flash_next"]
 _DEFAULT_MODEL = "qwen4-35b"
 _CLIP_CHARS = 12000
 _MAX_TIMEOUT_S = 30.0
