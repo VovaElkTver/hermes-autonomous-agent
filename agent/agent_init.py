@@ -1817,6 +1817,9 @@ def _build_context_engine(agent, _agent_cfg, cs, _custom_providers, _effective_c
             min_tail_user_messages=cs.min_tail_users, tail_mode=cs.tail_mode,
             custom_providers=_custom_providers,
         )
+    # Level-C steering registry: back-reference for the post-compaction ledger
+    # reset (ContextCompressor._finalize_compressed → reset_after_compaction).
+    agent.context_compressor.owner_agent = agent
     _bind_session_state = getattr(agent.context_compressor, "bind_session_state", None)
     if callable(_bind_session_state):
         with suppress(Exception):

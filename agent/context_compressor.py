@@ -5439,6 +5439,13 @@ Write only the summary body. Do not include any preamble or prefix."""
         compressed = self._reappend_inflight_user_task(compressed, self._find_inflight_user_task(messages))
         from agent.compaction_task_reminder import maybe_append_task_reminder
         compressed = maybe_append_task_reminder(compressed, messages)
+        # Steering registry (level C): the pass may have summarized away steer
+        # rows inserted earlier; rules declared survives_compaction=False get
+        # their ledger entries dropped so they can fire again. Same master gate
+        # as the registry seams — off ⇒ this is a no-op.
+        from agent.steering_rules import master_enabled, reset_after_compaction
+        if master_enabled():
+            reset_after_compaction(getattr(self, "owner_agent", None))
         self.compression_count += 1
         # Replace historical image payloads with placeholders; multi-MB base64 blobs otherwise
         # exceed body limits.

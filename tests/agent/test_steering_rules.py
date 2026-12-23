@@ -13,7 +13,11 @@ Contract under test:
 * migrate-parity: the registry-routed SteerRepeat row is byte-equal to the
   legacy direct-path row for the same inputs;
 * priority ordering is stable and over-budget low-priority rules are dropped,
-  never deferred.
+  never deferred;
+* level C: at most one soft insert per seam evaluation (phase cap, losers
+  logged as ``suppressed``), per-rule fact fingerprints keying the ledger,
+  ``reset_after_compaction`` letting non-surviving rules re-fire, and the
+  per-turn ``result["steering"]`` observability buffer.
 """
 
 from types import SimpleNamespace
@@ -49,7 +53,8 @@ def _tool_tail(n=1, content="ok"):
     ]
 
 
-def _rule(rule_id="r", *, fired=None, priority=100, cooldown=0, once=False, text="advice"):
+def _rule(rule_id="r", *, fired=None, priority=100, cooldown=0, once=False, text="advice",
+          survives=True, signature=None):
     """Always-true rule recording its firings into ``fired``. ``text`` may be a
     string or a ``(state) -> str`` callable."""
     from agent.steering_rules import Rule, SCOPE_PRE_API
@@ -60,6 +65,7 @@ def _rule(rule_id="r", *, fired=None, priority=100, cooldown=0, once=False, text
         when=lambda state: True,
         text=text_fn,
         priority=priority, cooldown_turns=cooldown, once_per_state=once,
+        signature=signature, survives_compaction=survives,
         origin="test",
     ), fired
 
@@ -87,6 +93,8 @@ class TestMasterOff:
         assert messages == golden
         # No ledger state is created on the agent either.
         assert not hasattr(agent, "_steering_ledger")
+        # Nor the level-C observability buffer ⇒ finalize_turn adds no key.
+        assert not hasattr(agent, "_steering")
 
     def test_master_off_no_registry_consult(self, monkeypatch):
         """With the master off the registry module must not even be imported by
@@ -194,8 +202,10 @@ class TestPerTurnBudget:
         from agent.steering_rules import SteeringState, evaluate_and_format
 
         rules = [_rule(f"r{i}", priority=priority)[0] for i, priority in enumerate([10, 50, 100, 200, 1])]
+        # Level-C phase cap: only the top soft candidate of the evaluation fires;
+        # lower-priority ones are suppressed (see TestPhaseCap), never deferred.
         firings = evaluate_and_format(rules, SteeringState(_agent(), []))
-        assert [rule.id for rule, _ in firings] == ["r3", "r2", "r1"]  # top-3 by priority, stable
+        assert [rule.id for rule, _ in firings] == ["r3"]
 
     def test_ties_keep_registration_order(self, monkeypatch):
         _set_config(monkeypatch)
@@ -203,18 +213,21 @@ class TestPerTurnBudget:
 
         rules = [_rule("first", priority=5)[0], _rule("second", priority=5)[0]]
         firings = evaluate_and_format(rules, SteeringState(_agent(), []))
-        assert [rule.id for rule, _ in firings] == ["first", "second"]
+        assert [rule.id for rule, _ in firings] == ["first"]  # registration order picks the winner
 
     def test_token_budget_truncates_selection(self, monkeypatch):
         _set_config(monkeypatch)
         from agent.context_steer import MAX_TOKENS_PER_TURN
         from agent.steering_rules import SteeringState, evaluate_and_format
 
+        too_big = "x" * (MAX_TOKENS_PER_TURN * 4 + 8)  # cost > the whole per-turn token budget
         big = "x" * (MAX_TOKENS_PER_TURN * 4 // 2)  # half the per-turn token budget
-        rules = [_rule("big1", priority=10, text=big)[0], _rule("big2", priority=9, text=big)[0],
+        rules = [_rule("huge", priority=10, text=too_big)[0], _rule("big1", priority=9, text=big)[0],
                  _rule("small", priority=1, text="tiny")[0]]
         firings = evaluate_and_format(rules, SteeringState(_agent(), []))
-        assert [rule.id for rule, _ in firings] == ["big1", "big2"]  # small no longer fits
+        # The over-budget head is dropped (never deferred); the cheaper next
+        # candidate still fires and the phase cap then stops the rest.
+        assert [rule.id for rule, _ in firings] == ["big1"]
 
 
 # ── migrate-parity: steer-repeat through the registry ────────────────────────
@@ -343,3 +356,160 @@ class TestPreApiSeam:
         assert any("CONTEXT_THRESHOLD_NUDGE" in str(m.get("content")) or
                    "compaction threshold" in str(m.get("content")) for m in messages)
         assert agent._context_threshold_nudge_injected is True
+
+
+# ── level C1: phase cap — one soft insert per seam evaluation ────────────────
+
+
+class TestPhaseCap:
+    def test_only_top_soft_rule_fires_other_suppressed(self, monkeypatch, caplog):
+        _set_config(monkeypatch, steering={"enabled": True})
+        import agent.steering_rules_registry as reg
+        high, _ = _rule("high", priority=100, text="high advice")
+        low, _ = _rule("low", priority=50, text="low advice")
+        monkeypatch.setattr(reg, "SEED_RULES", (low, high))
+        from agent.steering_rules import evaluate_pre_api
+
+        agent = _agent(iteration=1)
+        messages = _tool_tail(1)
+        with caplog.at_level("INFO", logger="agent.steering_rules"):
+            evaluate_pre_api(agent, messages)
+
+        steer_rows = [m for m in messages[1:] if m.get("role") == "user"]
+        assert len(steer_rows) == 1  # exactly one soft insert, the top-priority one
+        assert "high advice" in steer_rows[0]["content"]
+        assert not any("low advice" in str(m.get("content")) for m in messages)
+        record = next(r for r in caplog.records if "suppressed" in r.message)
+        assert record.getMessage() == \
+            "steering: suppressed rule=low phase=pre_api reason=phase-cap"
+        # Observability buffer (C4) carries both events.
+        assert {(e["rule"], e["action"]) for e in agent._steering} == \
+            {("high", "fired"), ("low", "suppressed")}
+
+    def test_deliver_rule_not_capped_by_phase_cap(self, monkeypatch):
+        """The migrated deliver latches fire alongside the one soft insert: the
+        phase cap counts soft steer-rows only (budget-wrapup stays 1/turn as
+        before)."""
+        _set_config(monkeypatch, steering={"enabled": True})
+        import agent.steering_rules_registry as reg
+        from agent.steering_rules import Rule, SCOPE_PRE_API, evaluate_pre_api
+        deliver = Rule(
+            id="deliver-rule", kind="latch", scope=SCOPE_PRE_API,
+            when=lambda state: True, text=None, deliver=lambda state: True,
+            priority=200, origin="test",
+        )
+        soft, _ = _rule("soft", priority=100)
+        monkeypatch.setattr(reg, "SEED_RULES", (deliver, soft))
+
+        agent = _agent(iteration=1)
+        messages = _tool_tail(1)
+        evaluate_pre_api(agent, messages)
+        assert len(messages) == 2  # tool row + the single soft insert
+        assert [(e["rule"], e["action"]) for e in agent._steering] == [
+            ("deliver-rule", "fired"), ("soft", "fired"),
+        ]
+
+
+# ── level C2: fact fingerprints ──────────────────────────────────────────────
+
+
+class TestSignatureFingerprint:
+    @staticmethod
+    def _fingerprinted(fact: list):
+        return _rule("sig", cooldown=10, signature=lambda state: fact[0])
+
+    def test_changed_signature_fires_before_cooldown_expires(self, monkeypatch):
+        _set_config(monkeypatch)
+        from agent.steering_rules import SteeringState, _apply, evaluate_and_format
+        fact = ["read_file:h1"]
+        rule, _ = self._fingerprinted(fact)
+        agent = _agent(iteration=1)
+        _apply(agent, [], evaluate_and_format([rule], SteeringState(agent, [])),
+               SteeringState(agent, []))
+        # Cooldown (10) has NOT expired, but the fact is new ⇒ fires.
+        fact[0] = "read_file:h2"
+        agent._api_call_count = 2
+        firings = evaluate_and_format([rule], SteeringState(agent, []))
+        assert [r.id for r, _ in firings] == ["sig"]
+
+    def test_same_signature_suppressed_until_cooldown_expires(self, monkeypatch):
+        _set_config(monkeypatch)
+        from agent.steering_rules import SteeringState, _apply, evaluate_and_format
+        fact = ["read_file:h1"]
+        rule, _ = self._fingerprinted(fact)
+        agent = _agent(iteration=1)
+        _apply(agent, [], evaluate_and_format([rule], SteeringState(agent, [])),
+               SteeringState(agent, []))
+        agent._api_call_count = 5  # 5 - 1 < 10, same fact ⇒ suppressed
+        assert evaluate_and_format([rule], SteeringState(agent, [])) == []
+        agent._api_call_count = 11  # 11 - 1 >= 10 ⇒ fires again
+        assert len(evaluate_and_format([rule], SteeringState(agent, []))) == 1
+
+
+# ── level C3: compaction-aware ledger ────────────────────────────────────────
+
+
+class TestCompactionReset:
+    def test_non_surviving_rule_refires_after_reset(self, monkeypatch):
+        _set_config(monkeypatch, steering={"enabled": True})
+        import agent.steering_rules_registry as reg
+        sticky, _ = _rule("sticky", once=True, survives=True, text="sticky advice")
+        eph, _ = _rule("ephemeral", once=True, survives=False, text="ephemeral advice")
+        monkeypatch.setattr(reg, "SEED_RULES", (sticky, eph))
+        from agent.steering_rules import evaluate_pre_api, reset_after_compaction
+
+        agent = _agent(iteration=1)
+        first = _tool_tail(1)
+        evaluate_pre_api(agent, first)
+        assert len(first) == 2  # sticky fired; ephemeral phase-cap-suppressed
+        second = _tool_tail(1)
+        evaluate_pre_api(agent, second)
+        assert len(second) == 2  # now ephemeral's turn (sticky deduped)
+        third = _tool_tail(1)
+        evaluate_pre_api(agent, third)
+        assert len(third) == 1  # same state ⇒ both deduped
+
+        reset_after_compaction(agent)  # the compressor's post-compaction hook
+        fourth = _tool_tail(1)
+        evaluate_pre_api(agent, fourth)
+        assert len(fourth) == 2  # exactly the non-surviving rule re-fires
+        assert "ephemeral advice" in fourth[-1]["content"]
+        assert not any("sticky advice" in str(m.get("content")) for m in fourth)
+
+    def test_reset_without_ledger_is_noop(self, monkeypatch):
+        _set_config(monkeypatch)
+        from agent.steering_rules import reset_after_compaction
+        assert reset_after_compaction(_agent()) == 0
+        assert reset_after_compaction(None) == 0
+
+
+# ── level C4: result["steering"] observability ───────────────────────────────
+
+
+class TestResultObservability:
+    @staticmethod
+    def _finalize(agent, monkeypatch):
+        monkeypatch.setattr("hermes_cli.plugins.invoke_hook", lambda *_a, **_kw: [])
+        from agent.turn_finalizer import finalize_turn
+        return finalize_turn(
+            agent, final_response="done", api_call_count=1, interrupted=False,
+            failed=False, messages=[{"role": "user", "content": "q"}],
+            conversation_history=[], effective_task_id="t", turn_id="tid",
+            user_message="q", original_user_message="q", _should_review_memory=False,
+            _turn_exit_reason="text_response(final)",
+        )
+
+    def test_buffer_surfaces_as_result_steering_and_clears(self, monkeypatch):
+        from tests.agent.test_turn_finalizer_final_response_persistence import FakeAgent
+        agent = FakeAgent()
+        event = {"rule": "r", "phase": "pre_api", "action": "fired",
+                 "iter": 3, "kind": "test-kind"}
+        agent._steering = [event]
+        result = self._finalize(agent, monkeypatch)
+        assert result["steering"] == [event]
+        assert agent._steering == []  # cleared for the next turn
+
+    def test_no_buffer_means_no_steering_key(self, monkeypatch):
+        from tests.agent.test_turn_finalizer_final_response_persistence import FakeAgent
+        result = self._finalize(FakeAgent(), monkeypatch)
+        assert "steering" not in result

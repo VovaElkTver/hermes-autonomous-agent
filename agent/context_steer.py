@@ -39,6 +39,10 @@ MAX_TOKENS = 200
 # seam evaluation, so re-injection can never scale with tool-call count.
 MAX_INSERTS_PER_TURN = 3
 MAX_TOKENS_PER_TURN = 600
+# Level-C phase cap: per seam evaluation (one tool-batch finalize / one pre-API
+# prep) at most one soft steer-row insert fires — the highest-priority candidate.
+# The global budgets above stay on top as the second stage.
+MAX_SOFT_INSERTS_PER_PHASE = 1
 
 
 def enabled() -> bool:

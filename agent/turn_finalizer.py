@@ -758,6 +758,14 @@ def finalize_turn(
     }
     if agent._tool_guardrail_halt_decision is not None:
         result["guardrail"] = agent._tool_guardrail_halt_decision.to_metadata()
+    # Steering registry observability (level C): fired/suppressed rule events
+    # collected by the seam evaluators into the per-turn buffer; consumed and
+    # cleared here so the next turn starts empty. Master off ⇒ buffer never
+    # created ⇒ no "steering" key.
+    _steering_events = getattr(agent, "_steering", None)
+    if _steering_events:
+        result["steering"] = _steering_events
+        agent._steering = []
     # Persistence failures already set failed=True; also stamp `error` so the gateway
     # surfaces status="error" (desktop can toast) instead of a quiet complete frame, plus
     # the machine-readable cause 'session_persistence_failed:<locked|compression|...>'.

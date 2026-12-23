@@ -62,6 +62,14 @@ def _steer_repeat_text(state: SteeringState) -> str | None:
     return context_steer.trim_to_budget(remind_text(sig.tool_name, THRESHOLD))
 
 
+def _steer_repeat_signature(state: SteeringState) -> str:
+    """Fact fingerprint (C2): the deterministic pick's ``(tool_name, args_hash)``.
+    A NEW streak reaching the threshold is a new fact and may fire before an
+    older fact's cooldown expires."""
+    pick = _steer_repeat_pick(state)
+    return f"{pick.tool_name}:{pick.args_hash}" if pick is not None else ""
+
+
 STEER_REPEAT_RULE = Rule(
     id="steer-repeat",
     kind="repeat-failure",
@@ -70,6 +78,7 @@ STEER_REPEAT_RULE = Rule(
     text=_steer_repeat_text,
     level="trusted",
     priority=100,
+    signature=_steer_repeat_signature,
     origin="seed-migrated:agent.steer_repeat",
 )
 
@@ -87,6 +96,12 @@ def _budget_wrapup_deliver(state: SteeringState) -> bool:
     return bool(_maybe_inject_context_threshold_nudge(state.agent, state.messages))
 
 
+def _budget_wrapup_signature(_state: SteeringState) -> str:
+    # Constant fact: "the context crossed its threshold". The A4 latch owns
+    # once-per-conversation semantics; the fingerprint only names the fact.
+    return "budget:80%"
+
+
 BUDGET_WRAPUP_RULE = Rule(
     id="budget-wrapup",
     kind="context-threshold",
@@ -95,6 +110,7 @@ BUDGET_WRAPUP_RULE = Rule(
     text=None,
     deliver=_budget_wrapup_deliver,
     priority=100,
+    signature=_budget_wrapup_signature,
     origin="seed-migrated:agent.turn_iteration_prep",
 )
 
