@@ -2118,6 +2118,21 @@ DEFAULT_CONFIG = {
     "compaction_task_reminder": {
         "enabled": False,
     },
+    # Level-A steering tagging: the unified <system-reminder> tag. When ON, the
+    # system prompt declares the tag (agent/prompt_builder.SYSTEM_REMINDER_NOTE) and
+    # marked context-steer injections ride inside <system-reminder>…</system-reminder>
+    # (trust marker stays the first line inside the tag). OFF (default): the system
+    # prompt and all injection bodies are byte-identical to the untagged behavior.
+    "steering_reminders_enabled": False,
+    # Empty-result nudge — after 3 consecutive empty tool results (batch-granular),
+    # one marked "verify path/arguments" steer row after the last tool result; resets
+    # on any non-empty result, re-fires no earlier than 3 batch-finalizations after
+    # the previous one. Requires context_steer.enabled. OFF (default): byte-identical.
+    "steering_empty_result_nudge": False,
+    # One-shot planning nudge appended to the newest tool result when the conversation
+    # first crosses the context compressor's compaction threshold. Independent channel
+    # (tool-result append, not a marked row). OFF (default): byte-identical.
+    "steering_context_threshold_nudge": False,
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below

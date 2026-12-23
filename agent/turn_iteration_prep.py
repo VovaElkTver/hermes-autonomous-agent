@@ -44,6 +44,64 @@ ITERATION_BUDGET_WARNING_TEMPLATE = (
     "solely because of this warning."
 )
 
+# One-shot planning hint fired when the conversation first crosses the context
+# compressor's compaction threshold (steering_context_threshold_nudge, default OFF).
+CONTEXT_THRESHOLD_NUDGE_NOTICE = (
+    "Context is at ~80% of the model's window — the compaction threshold was just crossed. "
+    "Plan the remaining steps larger: prefer fewer, bigger tool calls, checkpoint durable "
+    "progress, and start converging on the final answer."
+)
+
+
+def _maybe_inject_context_threshold_nudge(agent: Any, messages: list) -> bool:
+    """Inject the one-time context-threshold planning nudge, latch-shaped like
+    ``_maybe_inject_run_budget_wrapup``: appended to the NEWEST non-persisted
+    ``role:"tool"`` row (cache-safe), latched on the agent only after a successful
+    append. Threshold comes from the agent's ContextCompressor; pressure is the same
+    rough-estimate-with-real-floor figure the pre-API compression guard compares."""
+    if getattr(agent, "_context_threshold_nudge_injected", False):
+        return False
+    from agent.context_steer import steering_flag
+    if not steering_flag("steering_context_threshold_nudge"):
+        return False
+    compressor = getattr(agent, "context_compressor", None)
+    if compressor is None:
+        return False
+    try:
+        threshold = compressor.threshold_tokens
+    except Exception:  # health: allow BLE001 -- window may be unresolved; a nudge must never break request assembly
+        return False
+    if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
+        return False
+    from agent.model_metadata import estimate_messages_tokens_rough
+    from agent.conversation_loop import _pressure_with_real_floor
+    pressure = _pressure_with_real_floor(compressor, estimate_messages_tokens_rough(messages))
+    if pressure < threshold:
+        return False
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+    for msg in reversed(messages):
+        if isinstance(msg, dict) and msg.get("role") == "tool":
+            # Only the current tool-result tail is mutable; an older turn may already be
+            # cached (same contract as _maybe_inject_run_budget_wrapup).
+            if msg.get(_DB_PERSISTED_MARKER):
+                return False
+            existing = msg.get("content", "")
+            if isinstance(existing, str):
+                msg["content"] = existing + f"\n\n{CONTEXT_THRESHOLD_NUDGE_NOTICE}"
+            else:  # multimodal content blocks — append a text block
+                try:
+                    msg["content"] = [*(existing or []), {"type": "text", "text": CONTEXT_THRESHOLD_NUDGE_NOTICE}]
+                except Exception:
+                    return False
+            agent._context_threshold_nudge_injected = True
+            logger.info(
+                "Context-threshold nudge injected (~%d of %d tokens)",
+                pressure, threshold,
+            )
+            return True
+    return False
+
+
 
 def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
     """Append the opt-in one-shot warning to the newest tool result."""
@@ -196,6 +254,10 @@ def prepare_iteration(
 
     # Appended to the newest tool result; never a synthetic user/system row.
     _maybe_inject_iteration_budget_warning(agent, messages)
+
+    # One-shot planning nudge when the compressor's compaction threshold is first crossed;
+    # appended to the newest tool result (cache-safe), latch-shaped like the wrap-up notice.
+    _maybe_inject_context_threshold_nudge(agent, messages)
 
     request_logger = getattr(agent, "logger", None) or logger  # same name as the origin module
     # Per-agent validation cursor skips re-parsing tool_call args already validated.

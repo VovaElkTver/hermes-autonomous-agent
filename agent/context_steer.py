@@ -47,6 +47,39 @@ def enabled() -> bool:
         return False
 
 
+def reminders_enabled() -> bool:
+    """``steering_reminders_enabled`` — master flag for the <system-reminder> tag
+    (system-prompt declaration + wrapping of marked injections). Default OFF, fail-closed."""
+    return steering_flag("steering_reminders_enabled")
+
+
+def steering_flag(name: str) -> bool:
+    """Top-level boolean steering flag *name* from config.yaml — default OFF, fail-closed."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly() or {}
+        return bool(cfg.get(name))
+    except Exception:  # health: allow BLE001 -- fail-closed config boundary: an unreadable config must never silently enable a steering feature
+        return False
+
+
+TAG_OPEN = "<system-reminder>"
+TAG_CLOSE = "</system-reminder>"
+
+
+def tag(text: str) -> str:
+    """Wrap a harness steering block in the <system-reminder> tag when
+    ``steering_reminders_enabled`` is on; the text unchanged otherwise.
+
+    The wrapped text keeps its own trust marker as the FIRST line inside the
+    tag, so byte-exact verification survives (verify() peels exactly this
+    wrapper shape).
+    """
+    if not reminders_enabled():
+        return text
+    return f"{TAG_OPEN}\n{text}\n{TAG_CLOSE}"
+
+
 def mark(level: str, kind: str, body: str) -> str:
     """The ONLY harness write path: canonical marker first line + trimmed body."""
     if level not in LEVELS:
@@ -59,11 +92,16 @@ def mark(level: str, kind: str, body: str) -> str:
 def verify(text: str) -> tuple[str, str, str] | None:
     """``(level, kind, body)`` when *text* starts with a byte-exact marker line.
 
-    ``None`` for anything else — a marker quoted mid-content, decorated, or
-    case-shifted is model/tool output, not harness context.
+    Accepts the optional <system-reminder> wrapper produced by :func:`tag`
+    (first line ``<system-reminder>``, last line ``</system-reminder>``); the
+    peeled inner text must still be a canonical marker-first block. Anything
+    else — a marker quoted mid-content, decorated, or case-shifted — is
+    model/tool output, not harness context.
     """
     if not isinstance(text, str):
         return None
+    if text.startswith(f"{TAG_OPEN}\n") and text.endswith(f"\n{TAG_CLOSE}"):
+        text = text[len(TAG_OPEN) + 1:-len(TAG_CLOSE) - 1]
     first, _sep, rest = text.partition("\n")
     m = MARKER_RE.match(first)
     if m is None:
@@ -84,5 +122,7 @@ def trim_to_budget(text: str, max_tokens: int = MAX_TOKENS) -> str:
 
 def steer_row(body: str, level: str, kind: str) -> dict:
     """Conversation row carrying a marked injection: harness context, not
-    human input. Append-only (never merged into a tool row)."""
-    return {"role": "user", "content": mark(level, kind, body), "display_kind": DISPLAY_KIND}
+    human input. Append-only (never merged into a tool row). With
+    ``steering_reminders_enabled`` the marked block rides inside a
+    <system-reminder> tag (marker stays the first line inside the tag)."""
+    return {"role": "user", "content": tag(mark(level, kind, body)), "display_kind": DISPLAY_KIND}

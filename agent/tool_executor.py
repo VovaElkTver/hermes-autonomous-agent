@@ -1258,6 +1258,8 @@ def _finalize_tool_batch(agent, messages: list, effective_task_id: str, num_tool
     agent._apply_pending_steer_to_tool_results(messages, num_tools)
     from agent.steer_repeat import maybe_inject as _maybe_inject_repeat
     _maybe_inject_repeat(agent, messages)
+    from agent.empty_result_nudge import maybe_inject as _maybe_inject_empty_result
+    _maybe_inject_empty_result(agent, messages, batch)
 
 
 def _tool_progress_enabled(agent) -> bool:
