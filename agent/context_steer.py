@@ -34,6 +34,11 @@ _KIND_RE = re.compile(r"^[a-z][a-z-]*$")
 # full user authority), so the compressor treats the row as non-human context.
 DISPLAY_KIND = "context_steer"
 MAX_TOKENS = 200
+# Level-B rule registry per-evaluation budget (agent/steering_rules.py): at most
+# MAX_INSERTS_PER_TURN rows and ~MAX_TOKENS_PER_TURN tokens of steering text per
+# seam evaluation, so re-injection can never scale with tool-call count.
+MAX_INSERTS_PER_TURN = 3
+MAX_TOKENS_PER_TURN = 600
 
 
 def enabled() -> bool:

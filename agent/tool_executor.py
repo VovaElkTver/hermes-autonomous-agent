@@ -1256,10 +1256,17 @@ def _finalize_tool_batch(agent, messages: list, effective_task_id: str, num_tool
     sync_rewritten_tool_rows(agent, batch, contents_before)
     record_tool_batch(agent, batch, contents_before)
     agent._apply_pending_steer_to_tool_results(messages, num_tools)
-    from agent.steer_repeat import maybe_inject as _maybe_inject_repeat
-    _maybe_inject_repeat(agent, messages)
+    from agent.steering_rules import master_enabled
+    if not master_enabled():
+        # Legacy direct path (byte-identical); under the registry master the
+        # migrated SteerRepeat seed rule evaluates after the detectors below.
+        from agent.steer_repeat import maybe_inject as _maybe_inject_repeat
+        _maybe_inject_repeat(agent, messages)
     from agent.empty_result_nudge import maybe_inject as _maybe_inject_empty_result
     _maybe_inject_empty_result(agent, messages, batch)
+    if master_enabled():
+        from agent.steering_rules import evaluate_tool_batch
+        evaluate_tool_batch(agent, messages)
 
 
 def _tool_progress_enabled(agent) -> bool:

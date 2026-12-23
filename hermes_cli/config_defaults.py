@@ -2133,6 +2133,21 @@ DEFAULT_CONFIG = {
     # first crosses the context compressor's compaction threshold. Independent channel
     # (tool-result append, not a marked row). OFF (default): byte-identical.
     "steering_context_threshold_nudge": False,
+    # Level-B steering rule registry (agent/steering_rules.py): declarative
+    # condition(state)->text rules with a cooldown/once-per-state ledger and a
+    # per-turn insert/token budget, evaluated in the post-tool-batch and pre-API
+    # seams. ``enabled`` is the master gate: OFF (default) no seam calls into the
+    # registry and messages are byte-identical. Seed rules (steer-repeat,
+    # budget-wrapup) keep their legacy direct paths while the master is off.
+    # Optional per-rule overrides live under ``rules``:
+    #   steering:
+    #     enabled: true
+    #     rules:
+    #       steer-repeat: {enabled: false, cooldown_turns: 5}
+    "steering": {
+        "enabled": False,
+        "rules": {},
+    },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
     # Working-set core tools stay eager, while the explicit ``defer`` list below
