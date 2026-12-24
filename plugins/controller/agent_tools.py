@@ -601,7 +601,10 @@ def _ctl_followup(args: dict, **kw: Any) -> str:
             # = validation error, not a silent DEFAULT_MAX_REPEATS.
             explicit_mr = args.get("max_repeats")
             l2_form = args.get("times") is not None or args.get("expiry_h") is not None
-            if explicit_mr is None and not l2_form:
+            # TZ rtx5090-reflect-wake-class v1: a reflect row never exhausts
+            # (the timer re-plates forever until cancelled or owner-disabled),
+            # so the explicit-cap mandate is reminder/review-only.
+            if explicit_mr is None and not l2_form and kind != "reflect":
                 return _err("add requires an explicit repeat cap: max_repeats, or "
                             "the L2 form times/expiry_h (no implicit default, §1)")
             max_repeats: int | None = None
@@ -644,6 +647,7 @@ def _ctl_followup(args: dict, **kw: Any) -> str:
                                     recipient=str(args.get("recipient") or "agent"),
                                     steps=steps,
                                     check_cmd=args.get("check_cmd"),
+                                    model_class=args.get("model_class"),
                                     max_repeats=max_repeats,
                                     full=True,
                                     **periodic)

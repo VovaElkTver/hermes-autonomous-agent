@@ -21,10 +21,15 @@ import json
 import sqlite3
 import time
 
+from . import model
+
 #: Canonical digest id for the DECIDE digest as of a given scan ts.
 DECIDE_EVENT_KIND = "decide-digest"
 FOLLOWUP_WAKE_KIND = "followup-wake"
 PUMP_REPLAY_KIND = "pump-replay"
+#: TZ rtx5090-reflect-wake-class v1: the heartbeat-initiative wake carrying an
+#: inbound snapshot payload (durable, agent channel only).
+REFLECT_EVENT_KIND = "reflect-wake"
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:

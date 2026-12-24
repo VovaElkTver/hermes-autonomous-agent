@@ -1029,9 +1029,13 @@ CREATE INDEX IF NOT EXISTS idx_ctl_outbox_conv ON ctl_outbox(conv_key, status);
 -- the ticker finds due rows and delivers via the live chat port. Reminder:
 -- due_at + repeat_beats/max_repeats (donor evals REQUEUES→unavailable parity);
 -- review: periodic by period_s. Created in-task scope only (stage003 rule).
+-- TZ rtx5090-reflect-wake-class v1: third kind `reflect` — periodic timer wake
+-- whose carrier is an INBOUND SNAPSHOT (heartbeat-initiative): fired with no
+-- rc-gate, processed by the cheap model class, phase-shifted by a stable
+-- crc32(agent_id) jitter, rate-limited per node, owner-switchable as a class.
 CREATE TABLE IF NOT EXISTS ctl_followup (
   followup_id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('reminder','review')),
+  kind TEXT NOT NULL CHECK (kind IN ('reminder','review','reflect')),
   scope_task TEXT NOT NULL,
   scope_project TEXT,
   text TEXT NOT NULL,
@@ -1048,10 +1052,33 @@ CREATE TABLE IF NOT EXISTS ctl_followup (
   created_by TEXT NOT NULL, created_at REAL NOT NULL, provenance_json TEXT,
   -- TZ controller-wake-syscalls v1 (S1): shadow-task step spec
   -- [{kind,title,check_cmd?,accept?}]; empty = wake-only row, no task.
-  steps_json TEXT
+  steps_json TEXT,
+  -- TZ rtx5090-reflect-wake-class v1: `cheap` for reflect rows (default
+  -- 'standard' keeps reminder/review byte-compatible with pre-reflect DBs).
+  model_class TEXT NOT NULL DEFAULT 'standard'
 );
 CREATE INDEX IF NOT EXISTS idx_followup_open ON ctl_followup(state, due_at);
 CREATE INDEX IF NOT EXISTS idx_followup_review ON ctl_followup(state, last_fired_at);
+-- TZ rtx5090-reflect-wake-class v1: per-node rolling fire ledger — the mechanical
+-- wakes/min cap on reflect wakes (storm guard; excess is never laid on the channel).
+CREATE TABLE IF NOT EXISTS ctl_wake_budget (
+  node TEXT NOT NULL,
+  fired_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wake_budget_node ON ctl_wake_budget(node, fired_at);
+-- TZ rtx5090-reflect-wake-class v1: one row per delivered reflect wake — the
+-- audit anchor for the degeneracy check (a wake with non-empty inbound and zero
+-- attributable artifacts afterwards = reflect_degenerate, emitted to ctl_event).
+CREATE TABLE IF NOT EXISTS ctl_reflect_fire (
+  fire_id TEXT PRIMARY KEY,
+  followup_id TEXT NOT NULL,
+  msg_id TEXT,
+  fired_at REAL NOT NULL,
+  snapshot_json TEXT,
+  artifact_count INTEGER NOT NULL DEFAULT 0,
+  audited INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_reflect_fire_row ON ctl_reflect_fire(followup_id, fired_at);
 -- TZ controller-wake-syscalls v1 (S2/E): the AGENT channel — DECIDE digests and
 -- agent-directed followup wakes land HERE (durable, per-profile), never in the
 -- user's chat. The ticker's delivery filter routes machine text to this queue;

@@ -25,8 +25,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import socket
 import sqlite3
 import time
+import zlib
 
 logger = logging.getLogger("controller.followups")
 
@@ -34,9 +37,183 @@ logger = logging.getLogger("controller.followups")
 DEFAULT_REPEAT_BEATS = 300
 DEFAULT_MAX_REPEATS = 3
 
-KINDS = ("reminder", "review")
+KINDS = ("reminder", "review", "reflect")
 RECIPIENTS = ("agent", "user")
 _STATES = ("pending", "awaiting_ack", "done", "cancelled")
+
+# ---------------------------------------------------------------------------
+# TZ rtx5090-reflect-wake-class v1: the third wake class.
+#
+# reflect = «heartbeat-инициатива»: on the timer the agent wakes, an INBOUND
+# SNAPSHOT is injected into the wake payload, and the agent decides what to do
+# with it (a quiet tick when there is nothing to answer and nothing stalled).
+# Differences from review, by design:
+#   - check_cmd empty: the timer always fires — no rc-gate may strangle it;
+#   - the wake carries a snapshot of fresh inbound (unanswered since the last
+#     reflect), not a bare followup text;
+#   - model_class='cheap' — the class is processed by the cheap model;
+#   - first-fire jitter = crc32(agent_id) % period_s (stable across restarts;
+#     Python hash() is salted and must NOT be used) so wakes of different
+#     agents do not phase-lock to each other;
+#   - per-node wakes/min budget (ctl_wake_budget) — storm guard for the class,
+#     NOT the per-task tool_calls budget;
+#   - owner kill-switch: the whole class turns off with a config/env flag the
+#     agent surface does not expose.
+DEFAULT_REFLECT_PERIOD_S = 1800          # TZ §2: 30 min
+REFLECT_MODEL_CLASSES = ("cheap",)
+DEFAULT_WAKES_PER_MIN = 6                # per-node cap over a rolling 60 s window
+
+
+def reflect_enabled() -> bool:
+    """Owner-level class switch (env wins, then config [reflect_wake].enabled).
+
+    OFF by default: flipping it ON is an owner action; the agent's tool
+    surface never exposes this flag (acceptance criterion 5)."""
+    env = os.environ.get("HERMES_REFLECT_WAKE")
+    if env is not None:
+        return env.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        from hermes_cli.config import load_config
+        cfg = load_config() or {}
+        return bool((cfg.get("reflect_wake") or {}).get("enabled"))
+    except Exception:
+        return False
+
+
+def wakes_per_min_limit() -> int:
+    """Per-node reflect wakes/min ceiling (owner-configurable)."""
+    raw = os.environ.get("HERMES_REFLECT_MAX_WPM") or ""
+    try:
+        val = int(raw)
+        if val > 0:
+            return val
+    except (TypeError, ValueError):
+        pass
+    try:
+        from hermes_cli.config import load_config
+        cfg = load_config() or {}
+        return int((cfg.get("reflect_wake") or {}).get("max_wakes_per_min")
+                   or DEFAULT_WAKES_PER_MIN)
+    except Exception:
+        return DEFAULT_WAKES_PER_MIN
+
+
+def node_id() -> str:
+    """The budget/jitter identity of this controller instance."""
+    nid = os.environ.get("HERMES_AGENT_NODE") or ""
+    return nid.strip() or socket.gethostname()
+
+
+def reflect_phase(agent_id: str, period_s: int) -> int:
+    """Stable first-fire phase shift: crc32 % period_s.
+
+    zlib.crc32 is deterministic across processes/restarts (unlike salted
+    ``hash()``) — two agents with different ids get different first-wake
+    moments instead of phase-locking."""
+    return zlib.crc32(str(agent_id).encode()) % max(1, int(period_s))
+
+
+def _connect_reflect_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ctl_wake_budget (
+          node TEXT NOT NULL,
+          fired_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_wake_budget_node ON ctl_wake_budget(node, fired_at);
+        CREATE TABLE IF NOT EXISTS ctl_reflect_fire (
+          fire_id TEXT PRIMARY KEY,
+          followup_id TEXT NOT NULL,
+          msg_id TEXT,
+          fired_at REAL NOT NULL,
+          snapshot_json TEXT,
+          artifact_count INTEGER NOT NULL DEFAULT 0,
+          audited INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_reflect_fire_row ON ctl_reflect_fire(followup_id, fired_at);
+        """
+    )
+
+
+def inbound_snapshot(conn: sqlite3.Connection, cutoff_ts: float, limit: int = 10):
+    """Fresh unanswered user messages since *cutoff_ts* (the reflect semantics:
+    «новые входящие, не отвечавшие с прошлого reflect»). Mechanical rule: a
+    user message with no later assistant message in its session, active rows
+    only, newest first, content trimmed. Reads the shared ``messages`` table
+    of state.db — no external service, no chat delivery."""
+    rows = conn.execute(
+        """SELECT m.session_id AS session_id, m.timestamp AS ts,
+                  substr(m.content,1,200) AS content
+           FROM messages m
+           WHERE m.role='user' AND m.active=1 AND m.timestamp > ?
+             AND m.content IS NOT NULL AND TRIM(m.content) <> ''
+             AND NOT EXISTS (
+                   SELECT 1 FROM messages r
+                    WHERE r.session_id = m.session_id
+                      AND r.role = 'assistant' AND r.active=1
+                      AND r.timestamp > m.timestamp)
+           ORDER BY m.timestamp DESC LIMIT ?""",
+        (cutoff_ts, limit)).fetchall()
+    return [{"session_id": r["session_id"], "ts": r["ts"], "content": r["content"]}
+            for r in rows]
+
+
+def stall_running(conn: sqlite3.Connection) -> int:
+    """Tasks hanging in running right now (TZ §3 seeds one; the presence of
+    stall alone justifies a non-quiet reflect tick)."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM ctl_task WHERE state='running'").fetchone()[0]
+
+
+def reflect_artifact_count(conn: sqlite3.Connection, ref: str) -> dict:
+    """Attributable artifacts of one reflect fire (SQL read-back): new task
+    rows / followup rows / event payloads / outbound messages whose text or
+    provenance carries the fire reference ``ref`` (the wake itself stamps that
+    hint into every payload it carries)."""
+    like = f"%{ref}%"
+    def one(sql: str) -> int:
+        return conn.execute(sql, (like,)).fetchone()[0]
+    return {
+        "tasks": one("SELECT COUNT(*) FROM ctl_task WHERE goal LIKE ?"),
+        "followups": one("SELECT COUNT(*) FROM ctl_followup WHERE provenance_json LIKE ?"),
+        "events": one("SELECT COUNT(*) FROM ctl_event WHERE payload LIKE ?"),
+        "outbound": one("SELECT COUNT(*) FROM ctl_outbox WHERE text LIKE ?"),
+    }
+
+
+def reflect_audit_degenerate(conn: sqlite3.Connection, *, now: float | None = None,
+                             grace_s: float = 60.0) -> list[str]:
+    """Emit ``reflect_degenerate`` once per fire that woke with a non-empty
+    inbound but produced zero attributable artifacts within grace. This is the
+    mechanical proof demanded by the TZ: reflect does not merely tick — and if
+    it degenerates into ticking, the failure is NAMED in ctl_event."""
+    now = now if now is not None else time.time()
+    bad: list[str] = []
+    from . import model
+    fires = conn.execute(
+        "SELECT fire_id, followup_id, msg_id, snapshot_json FROM ctl_reflect_fire"
+        " WHERE audited=0 AND artifact_count=0 AND fired_at <= ?",
+        (now - grace_s,)).fetchall()
+    for f in fires:
+        try:
+            snap = json.loads(f["snapshot_json"] or "[]")
+        except (TypeError, ValueError):
+            snap = []
+        counts = reflect_artifact_count(conn, f["fire_id"])
+        total = sum(counts.values())
+        if total == 0 and snap:
+            model.emit(conn, kind="reflect_degenerate",
+                       origin="controller.followups",
+                       payload={"fire_id": f["fire_id"], "followup_id": f["followup_id"],
+                                "msg_id": f["msg_id"],
+                                "snapshot_len": len(snap), **counts})
+            logger.warning("reflect fire %s degraded: inbound present, zero artifacts",
+                           f["fire_id"])
+            bad.append(f["fire_id"])
+        with conn:
+            conn.execute("UPDATE ctl_reflect_fire SET artifact_count=?, audited=1"
+                         " WHERE fire_id=?", (total, f["fire_id"]))
+    return bad
 
 #: Task states that mean «the dispatched work is still somebody's problem».
 _OPEN_TASK_STATES = ("draft", "ready", "running", "blocked", "paused",
@@ -103,7 +280,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS ctl_followup (
           followup_id TEXT PRIMARY KEY,
-          kind TEXT NOT NULL CHECK (kind IN ('reminder','review')),
+          kind TEXT NOT NULL CHECK (kind IN ('reminder','review','reflect')),
           scope_task TEXT NOT NULL,
           scope_project TEXT,
           text TEXT NOT NULL,
@@ -122,13 +299,16 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
           created_by TEXT NOT NULL,
           created_at REAL NOT NULL,
           provenance_json TEXT,
-          steps_json TEXT
+          steps_json TEXT,
+          model_class TEXT NOT NULL DEFAULT 'standard'
         );
         CREATE INDEX IF NOT EXISTS idx_followup_open ON ctl_followup(state, due_at);
         CREATE INDEX IF NOT EXISTS idx_followup_review ON ctl_followup(state, last_fired_at);
         """
     )
     _ensure_steps_column(conn)
+    _ensure_reflect_columns(conn)
+    _connect_reflect_tables(conn)
 
 
 def _ensure_steps_column(conn: sqlite3.Connection) -> None:
@@ -138,6 +318,15 @@ def _ensure_steps_column(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(ctl_followup)")}
     if "steps_json" not in cols:
         conn.execute("ALTER TABLE ctl_followup ADD COLUMN steps_json TEXT")
+
+
+def _ensure_reflect_columns(conn: sqlite3.Connection) -> None:
+    """ALTER path for DBs created before the reflect class existed (same seam
+    as ``_ensure_steps_column``): existing ctl_followup tables gain model_class."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ctl_followup)")}
+    if "model_class" not in cols:
+        conn.execute("ALTER TABLE ctl_followup ADD COLUMN model_class TEXT"
+                     " NOT NULL DEFAULT 'standard'")
 
 
 def _new_id(conn: sqlite3.Connection, prefix: str) -> str:
@@ -158,11 +347,16 @@ def add(conn: sqlite3.Connection, *, kind: str, scope_task: str, text: str,
         max_repeats: int = DEFAULT_MAX_REPEATS,
         steps: list[dict] | None = None,
         check_cmd: str | None = None,
+        model_class: str | None = None,
+        agent_id: str | None = None,
         created_by: str = "agent-proposal",
         provenance: dict | None = None, now: float | None = None,
         full: bool = False):
     """Register one follow-up. Reminder needs ``due_at``; review needs
-    ``period_s`` or an ``rrule`` (B4). Rings the ticker wake seam (go Вл
+    ``period_s`` or an ``rrule`` (B4); reflect needs neither — its clock is
+    ``period_s`` (default 1800) phase-shifted on the first fire by the stable
+    crc32 jitter over ``agent_id`` (TZ rtx5090-reflect-wake-class v1).
+    Rings the ticker wake seam (go Вл
     09.11): a reminder set for the next beat is counted off on the next
     beat, not at the next followups deadline.
 
@@ -187,6 +381,25 @@ def add(conn: sqlite3.Connection, *, kind: str, scope_task: str, text: str,
         raise ValueError("review requires period_s or rrule")
     if kind == "review" and rrule and due_at is None:
         raise ValueError("a review with rrule needs due_at (its first occurrence)")
+    if kind == "reflect":
+        # TZ rtx5090-reflect-wake-class v1: class semantics — no rc-gate
+        # (check_cmd/steps empty by design), agent-channel only, cheap model.
+        if due_at is not None or rrule is not None:
+            raise ValueError("reflect takes no due_at/rrule — its clock is "
+                             "period_s from creation")
+        if recipient != "agent":
+            raise ValueError("reflect is an agent-channel class; "
+                             "recipient must be 'agent'")
+        if steps or check_cmd:
+            raise ValueError("reflect carries an inbound snapshot, not "
+                             "steps/check_cmd (both empty by design)")
+        model_class = model_class or "cheap"
+        if model_class not in REFLECT_MODEL_CLASSES:
+            raise ValueError(f"reflect model_class must be one of "
+                             f"{REFLECT_MODEL_CLASSES} — the agent edits its "
+                             f"model inside its own class, never across it")
+    if model_class is None:
+        model_class = "standard"          # reminder/review rows: pre-reflect parity
     if rrule is not None:
         from . import rrule as rrule_mod
         rrule_mod.parse_rrule(rrule)  # fail early: a typo'd series never reaches the row
@@ -199,6 +412,11 @@ def add(conn: sqlite3.Connection, *, kind: str, scope_task: str, text: str,
         raise ValueError(err)
     steps_json = json.dumps(_normalize_steps(steps, check_cmd), ensure_ascii=False)
     now = now if now is not None else time.time()
+    if kind == "reflect":
+        period_s = int(period_s) if period_s else DEFAULT_REFLECT_PERIOD_S
+        phase = reflect_phase(agent_id if agent_id is not None else node_id(),
+                              period_s)
+        due_at = now + phase        # first fire phase-shifted; scan re-plates by period_s
     ensure_schema(conn)
     fid = _new_id(conn, "fup")
     with conn:
@@ -206,12 +424,12 @@ def add(conn: sqlite3.Connection, *, kind: str, scope_task: str, text: str,
             """INSERT INTO ctl_followup
                (followup_id, kind, scope_task, scope_project, text, due_at,
                 period_s, rrule, state, recipient, repeat_beats, max_repeats,
-                created_by, created_at, provenance_json, steps_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                created_by, created_at, provenance_json, steps_json, model_class)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (fid, kind, scope_task, scope_project, text, due_at, period_s, rrule,
              "pending", recipient, repeat_beats, max_repeats, created_by, now,
              json.dumps(provenance, ensure_ascii=False) if provenance else None,
-             steps_json))
+             steps_json, model_class))
         # S1: the shadow task is created at ADD time (parked in sleeping), not
         # at fire time — the fire only wakes it. The task graph shows the
         # consequence from the moment it is registered, in a parked,
@@ -310,7 +528,7 @@ def fire_state(conn: sqlite3.Connection, followup_id: str) -> dict | None:
     elif row["state"] == "cancelled":
         out["reason"] = "cancelled"
     elif row["state"] == "awaiting_ack":
-        out["reason"] = "in flight: dispatched task open (task_state=%s)" % task_state
+        out["reason"] = f"in flight: dispatched task open (task_state={task_state})"
     else:
         if row["retries"] > 0:
             out["reason"] = f"delivery refused {row['retries']} time(s); window restarted"
@@ -475,6 +693,64 @@ def _create_shadow(conn: sqlite3.Connection, row: dict, wake_now: bool) -> str:
     return tid
 
 
+def _fire_reflect_row(conn: sqlite3.Connection, row: dict, now: float):
+    """TZ rtx5090-reflect-wake-class v1: the timer always advances its window.
+    A tick is QUIET (nothing on any channel) when there is no fresh unanswered
+    inbound and nothing stalled; otherwise the INBOUND SNAPSHOT is enqueued as
+    a structured agent event (durable ctl_agent_event, model_class=cheap) —
+    never chat — through the per-node wakes/min budget (excess = silent skip)."""
+    rid = row["followup_id"]
+    period = int(row["period_s"] or DEFAULT_REFLECT_PERIOD_S)
+    cutoff = row["last_fired_at"] or row["created_at"]
+    snap = inbound_snapshot(conn, cutoff_ts=float(cutoff or 0.0))
+    stalled = stall_running(conn)
+
+    def _advance():
+        with conn:
+            conn.execute(
+                "UPDATE ctl_followup SET last_fired_at=?, due_at=?"
+                " WHERE followup_id=?", (now, now + period, rid))
+
+    if not reflect_enabled():
+        _advance()                      # owner kill-switch: window lives, channel silent
+        return None
+    _advance()
+    if not snap and not stalled:
+        return None                     # quiet tick: nothing to look at
+    node = node_id()
+    with conn:
+        conn.execute("DELETE FROM ctl_wake_budget WHERE fired_at < ?", (now - 60.0,))
+        recent = conn.execute(
+            "SELECT COUNT(*) FROM ctl_wake_budget WHERE node=? AND fired_at > ?",
+            (node, now - 60.0)).fetchone()[0]
+        if recent >= wakes_per_min_limit():
+            return None                 # storm guard: excess never hits the channel
+        conn.execute("INSERT INTO ctl_wake_budget(node, fired_at) VALUES (?,?)",
+                     (node, now))
+    from . import agent_events
+    from . import model
+    fire_id = model.new_id("refl")
+    msg_id = f"fuprefl-{rid}-{int(now)}"
+    ref = f"reflect:{fire_id}"
+    text = (f"[controller] reflect {rid}: инбаунд={len(snap)} stalled={stalled}"
+            f" — реши, что отвечать. Действия с проверяемым артефактом "
+            f"маркируй provenance/goal «{ref}».")
+    payload = {"text": text, "kind": "reflect", "followup_id": rid,
+               "fire_id": fire_id, "model_class": row.get("model_class") or "cheap",
+               "inbound": snap, "stalled_running": stalled,
+               "provenance_hint": ref, "period_s": period}
+    fire_id2 = agent_events.enqueue(conn, kind=agent_events.REFLECT_EVENT_KIND,
+                                    payload=payload, msg_id=msg_id, now=now)
+    with conn:
+        conn.execute(
+            "INSERT INTO ctl_reflect_fire(fire_id, followup_id, msg_id, fired_at,"
+            " snapshot_json) VALUES (?,?,?,?,?)",
+            (fire_id, rid, msg_id, now, json.dumps(snap, ensure_ascii=False)))
+    logger.info("reflect %s fired (%s): inbound=%d stalled=%d", rid, fire_id2,
+                len(snap), stalled)
+    return rid
+
+
 def _fire_session_row(conn: sqlite3.Connection, row: dict, deliver, now: float) -> str | None:
     """Session-scope agent follow-up (wake-note class): a headless ctl_task
     has no owner lane to inherit from a session id. Defect class closed
@@ -521,6 +797,8 @@ def _fire_agent_row(conn: sqlite3.Connection, row: dict, deliver, agent_deliver,
     consequence is queued, not lost, and never leaks into the user's message
     body. Chat keeps the user-recipient alert class only."""
     rid = row["followup_id"]
+    if row["kind"] == "reflect":
+        return _fire_reflect_row(conn, row, now)
     if str(row["scope_task"] or "").startswith("session:"):
         return _fire_session_row(conn, row, agent_deliver, now)
     steps = json.loads(row.get("steps_json") or "[]")
@@ -674,6 +952,8 @@ def scan(conn: sqlite3.Connection, deliver, *, now: float | None = None,
                      and row["due_at"] is not None and now >= row["due_at"])
                     or (row["kind"] == "reminder" and row["state"] == "awaiting_ack")
                     or (row["kind"] == "review" and now >= base + (row["period_s"] or 0))
+                    or (row["kind"] == "reflect" and row["state"] == "pending"
+                        and row["due_at"] is not None and now >= row["due_at"])
                 )
             if due_now:
                 # Cheap per-scan work: _fire_agent_row wakes the parked shadow
@@ -752,4 +1032,5 @@ def scan(conn: sqlite3.Connection, deliver, *, now: float | None = None,
                              (_next_due(row, now), rid))
         if ok:
             fired.append(rid)
+    reflect_audit_degenerate(conn, now=now)
     return fired
