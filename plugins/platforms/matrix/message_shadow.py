@@ -26,6 +26,8 @@ import time
 import urllib.request
 from collections import deque
 
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
 from typing import Any
 
 _MAX_JUDGE_MS = 8000  # reasoning-model judge: 2s truncated healthy probes to 'unavailable'
@@ -52,9 +54,9 @@ def judge_url() -> str:
         from hermes_cli.config import load_config
         cfg = load_config() or {}
         return str((cfg.get("message_shadow") or {}).get("judge_url")
-                   or "http://192.168.9.100:8012/v1/chat/completions")
+                   or (FLEET_ENDPOINTS["glm"] + "/chat/completions"))
     except Exception:
-        return "http://192.168.9.100:8012/v1/chat/completions"
+        return FLEET_ENDPOINTS["glm"] + "/chat/completions"
 
 
 def judge_model() -> str:

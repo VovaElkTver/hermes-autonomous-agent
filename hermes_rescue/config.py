@@ -5,6 +5,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
 
 def _read_env_file(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -27,8 +29,8 @@ class RescueConfig:
     home_room: str
     allowed_user: str
     main_unit: str = "hermes-gateway.service"
-    model_base: str = "http://192.168.9.100:8001/v1"
-    model_fallback: str = "http://192.168.9.100:8012/v1"
+    model_base: str = FLEET_ENDPOINTS["llm_main"]
+    model_fallback: str = FLEET_ENDPOINTS["glm"]
     model_id: str = "Inferact/Qwen3.8-27B-NVFP4"
     hermes_home: Path = field(default_factory=lambda: Path.home() / ".hermes")
     rescue_home: Path = field(default_factory=lambda: Path.home() / ".hermes-rescue")

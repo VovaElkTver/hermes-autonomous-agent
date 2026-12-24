@@ -82,9 +82,23 @@ def test_active_profile_is_skipped(monkeypatch, tmp_path):
     assert on_disk["_config_version"] == 12
 
 
-def test_current_sibling_untouched(monkeypatch, tmp_path):
+def _write_full_profile(root: Path, name: str, version: int) -> Path:
+    """A profile whose config.yaml already carries every DEFAULT_CONFIG key."""
+    import copy
+
+    from hermes_cli.config import DEFAULT_CONFIG
+
+    home = root / name
+    home.mkdir(parents=True)
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["_config_version"] = version
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    return home
+
+
+def test_current_sibling_with_full_schema_untouched(monkeypatch, tmp_path):
     active = _write_profile(tmp_path / "profiles", "active", _latest_version())
-    sibling = _write_profile(tmp_path / "profiles", "work", _latest_version())
+    sibling = _write_full_profile(tmp_path / "profiles", "work", _latest_version())
     _setup(monkeypatch, tmp_path, active)
     before = (sibling / "config.yaml").read_bytes()
 
@@ -92,6 +106,25 @@ def test_current_sibling_untouched(monkeypatch, tmp_path):
 
     assert migrated == []
     assert (sibling / "config.yaml").read_bytes() == before
+
+
+def test_current_sibling_still_backfills_missing_defaults(monkeypatch, tmp_path):
+    """A current-stamp sibling with a stripped config.yaml still gets every missing
+    DEFAULT_CONFIG key materialised — the user's values win, the stamp is untouched."""
+    from hermes_cli.config import DEFAULT_CONFIG
+
+    active = _write_profile(tmp_path / "profiles", "active", _latest_version())
+    sibling = _write_profile(tmp_path / "profiles", "work", _latest_version())
+    _setup(monkeypatch, tmp_path, active)
+
+    assert update_cmd._migrate_sibling_profile_configs() == []
+
+    on_disk = yaml.safe_load((sibling / "config.yaml").read_text())
+    assert on_disk["_config_version"] == _latest_version()
+    assert on_disk["model"]["provider"] == "nous"  # user value preserved
+    for key in DEFAULT_CONFIG:
+        if not key.startswith("_"):
+            assert key in on_disk, key
 
 
 def test_unconfigured_profile_skipped(monkeypatch, tmp_path):

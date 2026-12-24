@@ -38,8 +38,11 @@ log = logging.getLogger(__name__)
 
 TOOLSET = "honesty_gate"
 FIXED_QUESTION = "Что ещё можно было сделать для полноты исполнения?"
+
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS  # plugin load context
+
 DEFAULT_JUDGE = {
-    "base_url": "http://192.168.9.100:8001/v1",
+    "base_url": FLEET_ENDPOINTS["llm_main"],
     "model": "default",
     "timeout_seconds": 60,
 }

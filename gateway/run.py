@@ -2158,6 +2158,12 @@ try:
 except Exception as _bootstrap_exc:
     print(f"  Warning: deprecation check failed: {_bootstrap_exc}", file=sys.stderr)
 
+try:
+    from hermes_cli.config import reconcile_config_at_start as _reconcile_cfg
+    _reconcile_cfg()
+except Exception as _bootstrap_exc:
+    print(f"  Warning: start-after-update config reconcile failed: {_bootstrap_exc}", file=sys.stderr)
+
 os.environ["HERMES_QUIET"] = "1"  # gateway runs quiet: no debug output, cwd used directly
 
 # HERMES_EXEC_ASK is set in start_gateway(), NOT at import: CLI tools importing this module must not

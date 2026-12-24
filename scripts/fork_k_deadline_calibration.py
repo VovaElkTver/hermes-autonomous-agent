@@ -29,7 +29,9 @@ import threading
 import time
 import urllib.request
 
-DEFAULT_BASE = "http://192.168.9.100:8012"
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
+
+DEFAULT_BASE = FLEET_ENDPOINTS["glm"]
 
 # Real prompt objects from the shipped code — calibration is only valid if it
 # measures what production sends.

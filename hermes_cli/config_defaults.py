@@ -6,6 +6,7 @@ docs of config.yaml.
 """
 
 from hermes_cli.config_defaults_auxiliary import _aux
+from hermes_cli.fleet_endpoints import FLEET_ENDPOINTS
 from hermes_cli.moa_config import MOA_LOCAL_BASE_URL, MOA_LOCAL_MODEL, MOA_LOCAL_PROVIDER
 
 #: Image every container terminal backend (docker/modal/daytona, the singularity plugin) uses unless the
@@ -146,10 +147,10 @@ DEFAULT_CONFIG = {
                                   "notify_cap": 10}},
     # Planning controller bridge: syncs controller tasks (state.db) to LadybugDB graph and
     # LanceDB semantic search store. Enables dependency tracking, contract revision graph,
-    # and planning artifact search. ON by default (primary toolkit, Vovak 2026-12-13);
-    # LadybugDB + LanceDB backends are now core deps.
+    # and planning artifact search. OFF by default (Vovak 2026-12-22: planning glitches and
+    # does not work; enable explicitly per profile). LadybugDB + LanceDB backends are core deps.
     "planning": {
-        "enabled": True,
+        "enabled": False,
         "auto_sync": True,  # Sync tasks on create/update
         "forecast_model": "",  # Optional model for task duration/resource forecasting
     },
@@ -1670,6 +1671,15 @@ DEFAULT_CONFIG = {
             "enabled": True,
             "keep": 2,  # retain last N regular snapshots
         },
+        # Skill-health review pass (gateway/curator_llm_pass.py): full chat-completions URL of the
+        # judge LLM. Fleet default = shared gpu-gate .100:8002; per-node override via env
+        # HERMES_CURATOR_ENDPOINT/MODEL (env wins over config). Lesson of 1a3cbefdb6: a
+        # deploy-specific module constant silently broke every node pulling the update.
+        "health_llm": {
+            "endpoint": "http://192.168.9.100:8002/v1/chat/completions",
+            "model": "qwen4",
+            "timeout_s": 30,
+        },
     },
     # IANA timezone (e.g. "Asia/Kolkata", "America/New_York"). Empty = server-local time.
     "timezone": "",
@@ -2116,6 +2126,36 @@ DEFAULT_CONFIG = {
     # marker. Requires context_steer.enabled. OFF (default): byte-identical.
     "compaction_task_reminder": {
         "enabled": False,
+    },
+    # Level-A steering tagging: the unified <system-reminder> tag. When ON, the
+    # system prompt declares the tag (agent/prompt_builder.SYSTEM_REMINDER_NOTE) and
+    # marked context-steer injections ride inside <system-reminder>…</system-reminder>
+    # (trust marker stays the first line inside the tag). OFF (default): the system
+    # prompt and all injection bodies are byte-identical to the untagged behavior.
+    "steering_reminders_enabled": False,
+    # Empty-result nudge — after 3 consecutive empty tool results (batch-granular),
+    # one marked "verify path/arguments" steer row after the last tool result; resets
+    # on any non-empty result, re-fires no earlier than 3 batch-finalizations after
+    # the previous one. Requires context_steer.enabled. OFF (default): byte-identical.
+    "steering_empty_result_nudge": False,
+    # One-shot planning nudge appended to the newest tool result when the conversation
+    # first crosses the context compressor's compaction threshold. Independent channel
+    # (tool-result append, not a marked row). OFF (default): byte-identical.
+    "steering_context_threshold_nudge": False,
+    # Level-B steering rule registry (agent/steering_rules.py): declarative
+    # condition(state)->text rules with a cooldown/once-per-state ledger and a
+    # per-turn insert/token budget, evaluated in the post-tool-batch and pre-API
+    # seams. ``enabled`` is the master gate: OFF (default) no seam calls into the
+    # registry and messages are byte-identical. Seed rules (steer-repeat,
+    # budget-wrapup) keep their legacy direct paths while the master is off.
+    # Optional per-rule overrides live under ``rules``:
+    #   steering:
+    #     enabled: true
+    #     rules:
+    #       steer-repeat: {enabled: false, cooldown_turns: 5}
+    "steering": {
+        "enabled": False,
+        "rules": {},
     },
     # Tool Search replaces deferred tools in the model-facing array with the
     # tool_search / tool_describe / tool_call bridges and surfaces them on demand.
@@ -2945,7 +2985,12 @@ DEFAULT_CONFIG = {
         # Extra ports detection probes for an external llama-server (besides 8080).
         "detect_ports": [],
     },
-    "_config_version": 56,  # Config schema version - bump this when adding new required fields
+    # Fleet service endpoints (Vovak 2026-12-22): the ONE editable place for node
+    # addresses every runtime default previously hardcoded. Values come from
+    # hermes_cli.fleet_endpoints.FLEET_ENDPOINTS (drift-guarded by test); a v57
+    # migration remaps stale known hosts (192.168.9.99) into operator configs.
+    "fleet": dict(FLEET_ENDPOINTS),
+    "_config_version": 58,  # Config schema version - bump this when adding new required fields
 }
 
 

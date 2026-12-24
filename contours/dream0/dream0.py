@@ -46,7 +46,10 @@ DREAMS = DATA / "dreams"
 CARDS = HOME / "need2write.md"
 
 # --- микрослой донора: именованные константы ---------------------------------
-GLM_BASE_URL = os.environ.get("DREAM_GLM_URL", "http://192.168.9.100:8012/v1")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # repo root: fleet registry
+from hermes_cli.fleet_endpoints import fleet_endpoint as _fleet
+
+GLM_BASE_URL = _fleet("glm", env_var="DREAM_GLM_URL")
 GLM_MODEL = os.environ.get("DREAM_GLM_MODEL", "glm-5.3-flash-dealign")
 DAY_BYTES_MAX = 120_000          # бухгалтерия компакции: потолок выгрузки дня
 MAX_PROBES_PER_NIGHT = int(os.environ.get("DREAM_MAX_PROBES", "20"))

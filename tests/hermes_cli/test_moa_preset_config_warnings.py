@@ -7,7 +7,7 @@ def test_missing_config_fields_ignores_user_named_presets_but_checks_schema_opti
     """Custom preset names must not be compared against the built-in ``default`` name."""
     monkeypatch.setattr(
         hermes_config,
-        "load_config",
+        "read_raw_config",
         lambda: {"moa": {"presets": {"keep_a": {}}}, "terminal": {}},
     )
 

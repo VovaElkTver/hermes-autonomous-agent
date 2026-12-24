@@ -533,7 +533,40 @@ def _write_shell(target: Path, command: list[str]) -> Path | None:
 
 
 def _mint_shell_launcher(name: str, out_dir: Path, python_exe: Path, script: str) -> Path | None:
-    return _write_shell(out_dir / name, [str(python_exe), "-I", "-c", script])
+    # POSIX wrappers resolve their interpreter at LAUNCH time: the recorded store path
+    # (PY0) is the fast path, and when it vanished with a PM toolchain swap (#131745)
+    # the newest python-*/bin/python3 under $HERMES_HOME - or the home the recorded
+    # path came from - takes over. This keeps a launcher independent of WHICH
+    # HERMES_HOME generated it: the same file serves every profile that can see the
+    # toolchain, instead of baking one profile's tools dir as a literal.
+    python = shlex.quote(str(python_exe))
+    recorded_home = shlex.quote(str(Path(str(python_exe)).parents[2]))
+    body = (
+        "#!/bin/sh\n"
+        f"PY0={python}\n"
+        f"HB={recorded_home}\n"
+        'if [ ! -x "$PY0" ]; then\n'
+        '  for _c in "${HERMES_HOME:-$HB}"/tools/python-*/bin/python3; do\n'
+        '    [ -x "$_c" ] && PY0="$_c"\n'
+        "  done\n"
+        "fi\n"
+        f'exec "$PY0" -I -c {shlex.quote(script)} "$@"\n'
+    )
+
+    def write(staging: Path) -> None:
+        staging.write_text(body, encoding="utf-8", newline="\n")
+        staging.chmod(0o755)
+
+    target = out_dir / name
+    # Identical bytes => keep the existing file untouched (mtime-stable republication,
+    # the contract of test_source_launcher_publication).
+    try:
+        if not target.is_symlink() and target.read_bytes() == body.encode("utf-8") \
+                and os.access(target, os.X_OK):
+            return target
+    except OSError:
+        pass
+    return _write_atomic(target, write)
 
 
 def _owns_launcher(target: Path, root: Path) -> bool:
@@ -696,7 +729,19 @@ def _launcher_python(target: Path) -> Path | None:
             if line is None:
                 return None
         else:
-            # POSIX shell wrapper: "#!/bin/sh", then "exec <python> -I -c ...".
+            # POSIX shell wrapper. Current shape: "#!/bin/sh", a "PY0=<python>"
+            # definition (possibly re-globbed per HERMES_HOME at launch), then
+            # 'exec "$PY0" -I -c ...'. Legacy shape: "exec <python> -I -c ...".
+            py0 = next((entry for entry in lines if entry.startswith("PY0=")), None)
+            if py0 is not None:
+                lexer = shlex.shlex(py0[4:], posix=True)
+                lexer.whitespace_split = True
+                try:
+                    token = lexer.get_token()
+                except ValueError:
+                    return None
+                return Path(token) if token else None
+            # Legacy shape kept fail-open: an unrecognized layout republishes.
             line = next((entry for entry in lines if entry.startswith("exec ")), None)
             if line is None:
                 return None
