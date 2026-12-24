@@ -8,7 +8,7 @@ This module is the consequence side of the skill-health feedback loop:
 
 Doctrine (Вл 12.12):
 - Cadence: ticker-based 15s (through ctl_followup already wired)
-- LLM endpoint: .100:8002 (flash)
+- LLM endpoint: fleet default .100:8002 (qwen4); env HERMES_CURATOR_* or config curator.* override
 - Evidence limit: 50 rows from selection_log
 - Confidence threshold: log ALL proposals (unaccepted for future analysis)
 - Ledger location: ~/.hermes-dev/skills/.curator_ledger.jsonl
@@ -32,17 +32,53 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# LLM endpoint (flash .100:8002 per Вл 12.12)
-LLM_ENDPOINT = "http://127.0.0.1:8002/v1/chat/completions"
-LLM_MODEL = "qwen4"
+# Fleet default (gpu-gate .100:8002). NEVER pin a deploy-specific host here again:
+# these are only last-resort fallbacks. Resolution order = env > config > this.
+DEFAULT_LLM_ENDPOINT = "http://192.168.9.100:8002/v1/chat/completions"
+DEFAULT_LLM_MODEL = "qwen4"
 LLM_TIMEOUT_S = 30
+
+
+def _llm_settings() -> tuple[str, str, int]:
+    """Resolve curator LLM endpoint/model/timeout.
+
+    Precedence: env (HERMES_CURATOR_*) > config (curator.*) > fleet default.
+    Lesson of 1a3cbefdb6: a deploy-specific constant silently breaks every other
+    node after they pull the update — endpoints belong in configuration.
+    """
+    from hermes_cli.config import cfg_get, load_config_readonly
+
+    try:
+        cfg = load_config_readonly()
+    except Exception:
+        cfg = {}
+    endpoint = (
+        os.environ.get("HERMES_CURATOR_ENDPOINT")
+        or cfg_get(cfg, "curator", "health_llm", "endpoint")
+        or DEFAULT_LLM_ENDPOINT
+    )
+    model = (
+        os.environ.get("HERMES_CURATOR_MODEL")
+        or cfg_get(cfg, "curator", "health_llm", "model")
+        or DEFAULT_LLM_MODEL
+    )
+    raw_timeout = (
+        os.environ.get("HERMES_CURATOR_TIMEOUT_S")
+        or cfg_get(cfg, "curator", "health_llm", "timeout_s")
+        or LLM_TIMEOUT_S
+    )
+    try:
+        timeout = max(1, int(raw_timeout))
+    except (TypeError, ValueError):
+        timeout = LLM_TIMEOUT_S
+    return str(endpoint), str(model), timeout
 
 # Evidence limit (50 rows per skill per Вл 12.12)
 EVIDENCE_LIMIT = 50
 
 
 def _get_ledger_path() -> Path:
-    """Resolve ledger path: ~/.hermes-dev/skills/.curator_ledger.jsonl."""
+    """Resolve ledger path: <HERMES_HOME>/skills/.curator_ledger.jsonl (profile-aware)."""
     from hermes_constants import get_hermes_home
     
     home = get_hermes_home()
@@ -114,16 +150,17 @@ Propose a fix. Respond in JSON with keys:
 - confidence: 0.0-1.0 (how confident you are in this diagnosis)
 """
     
+    endpoint, model, timeout = _llm_settings()
     try:
         response = requests.post(
-            LLM_ENDPOINT,
+            endpoint,
             json={
-                "model": LLM_MODEL,
+                "model": model,
                 "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": 500,
                 "temperature": 0.3,
             },
-            timeout=LLM_TIMEOUT_S,
+            timeout=timeout,
         )
         response.raise_for_status()
         
@@ -167,6 +204,7 @@ def _append_to_ledger(proposal: dict[str, Any], skill_name: str, evidence_count:
     """
     ledger_path = _get_ledger_path()
     
+    endpoint, model, _ = _llm_settings()
     entry = {
         "ts": datetime.now(UTC).isoformat(),
         "skill": skill_name,
@@ -175,8 +213,8 @@ def _append_to_ledger(proposal: dict[str, Any], skill_name: str, evidence_count:
         "proposed_fix": proposal.get("proposed_fix"),
         "confidence": proposal.get("confidence"),
         "evidence_count": evidence_count,
-        "llm_model": LLM_MODEL,
-        "llm_endpoint": LLM_ENDPOINT,
+        "llm_model": model,
+        "llm_endpoint": endpoint,
     }
     
     with ledger_path.open("a", encoding="utf-8") as f:

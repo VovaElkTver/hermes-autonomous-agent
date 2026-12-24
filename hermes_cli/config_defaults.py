@@ -1671,6 +1671,15 @@ DEFAULT_CONFIG = {
             "enabled": True,
             "keep": 2,  # retain last N regular snapshots
         },
+        # Skill-health review pass (gateway/curator_llm_pass.py): full chat-completions URL of the
+        # judge LLM. Fleet default = shared gpu-gate .100:8002; per-node override via env
+        # HERMES_CURATOR_ENDPOINT/MODEL (env wins over config). Lesson of 1a3cbefdb6: a
+        # deploy-specific module constant silently broke every node pulling the update.
+        "health_llm": {
+            "endpoint": "http://192.168.9.100:8002/v1/chat/completions",
+            "model": "qwen4",
+            "timeout_s": 30,
+        },
     },
     # IANA timezone (e.g. "Asia/Kolkata", "America/New_York"). Empty = server-local time.
     "timezone": "",

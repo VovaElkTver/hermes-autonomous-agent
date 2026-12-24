@@ -5,6 +5,15 @@
 что умеет, как включить, как проверить, как откатить. Пиши для агента,
 который этого не знает.*
 
+## 24.12 curator LLM endpoint configurable
+
+- Skill-health curator pass читает `curator.health_llm.{endpoint,model,timeout_s}`
+  (env `HERMES_CURATOR_ENDPOINT`/`HERMES_CURATOR_MODEL` приоритетнее конфига).
+- Fleet default = общий gpu-gate `.100:8002`, модель `qwen4`. Нода без доступного .100
+  ставит свой эндпоинт: `hermes config set curator.health_llm.endpoint <url>` или env
+  в юните — userspace port-forwarders больше не нужны.
+- Урок `1a3cbefdb6` впечён тестом: `127.0.0.1` не может возвращаться как fleet-default.
+
 ## 24.12 steering + config features
 
 - **Steering / system-reminders**: harness вставляет короткие пометки
