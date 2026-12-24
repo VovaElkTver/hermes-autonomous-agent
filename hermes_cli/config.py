@@ -3711,11 +3711,16 @@ def _cmd_config_unset(args):
 def _cmd_config_features(args):
     """`hermes config features <bundle> [on|off|status]` — flip a named feature group."""
     from hermes_cli import feature_bundles
+    from hermes_constants import get_hermes_home
 
+    # Every action prints WHERE the config lives: the recurring incident is a CLI run under
+    # one HERMES_HOME while the gateway service runs another (e.g. .hermes-dev vs .hermes-next).
+    effective = Path(get_hermes_home()) / "config.yaml"
     bundle = getattr(args, 'bundle', None)
     action = getattr(args, 'action', 'status') or 'status'
     if bundle is None:
         # No bundle: list known bundles and their state.
+        print(f"config: {effective}")
         for name in feature_bundles.bundle_names():
             states = ", ".join(
                 f"{key}={value}" for key, value in feature_bundles.status_bundle(name))
@@ -3726,7 +3731,7 @@ def _cmd_config_features(args):
               file=sys.stderr)
         sys.exit(1)
     if action == "status":
-        print(f"Feature bundle '{bundle}':")
+        print(f"Feature bundle '{bundle}' (config: {effective}):")
         for key, value in feature_bundles.status_bundle(bundle):
             print(f"  {key} = {value}")
         return

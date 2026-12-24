@@ -104,3 +104,15 @@ class TestFeaturesBundles:
         _run("steering", "status")
         out = capsys.readouterr().out + captured.out
         assert "context_steer.enabled = True" in out
+
+
+def test_features_status_prints_effective_config_path(tmp_path, monkeypatch, capsys):
+    """Incident rtx5000 24.12: CLI wrote home A while gateway ran home B. Every
+    features action must echo the effective config.yaml path."""
+    from hermes_cli.config import _cmd_config_features
+    import hermes_constants
+    monkeypatch.setattr(hermes_constants, "get_hermes_home", lambda: str(tmp_path / "hm"))
+    ns = SimpleNamespace(config_command="features", bundle="steering", action="status")
+    _cmd_config_features(ns)
+    out = capsys.readouterr().out
+    assert str(tmp_path / "hm" / "config.yaml") in out

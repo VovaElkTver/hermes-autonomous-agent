@@ -5,6 +5,15 @@
 что умеет, как включить, как проверить, как откатить. Пиши для агента,
 который этого не знает.*
 
+## 24.12 launchers home-independent; features echo config path
+
+- POSIX-лаунчеры (hermes, hermes-acp) больше не прибивают интерпретатор одного
+  HERMES_HOME: recorded path = fast path, при пропаже — новейший
+  `$HERMES_HOME/tools/python-*/bin/python3` (или home записанного пути).
+  Лаунчер, сгенерированный под одним профилем, работает у всех.
+- `hermes config features ...` печатает эффективный путь config.yaml — ловит
+  раскол «CLI писал в .hermes-dev, гейтвей читает .hermes-next» на месте.
+
 ## 24.12 curator LLM endpoint configurable
 
 - Skill-health curator pass читает `curator.health_llm.{endpoint,model,timeout_s}`
