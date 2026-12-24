@@ -271,6 +271,12 @@ def _check_and_apply_config_migration(
     if owed_error is not None:
         raise owed_error
 
+    # The updating agent reads THIS stream: on a moved HEAD, surface the newest
+    # FLEET-FEATURES.md section so feature surfaces are discovered, not guessed.
+    with _best_effort('Fleet-notes print failed: %s'):
+        from hermes_cli.fleet_notes import maybe_print_fleet_notes
+        maybe_print_fleet_notes()
+
 
 # {profile: snapshot_id} from this run's pre-update backup, consumed by the per-profile
 # safety nets. Module-level because snapshot and restore run far apart in _cmd_update_impl.

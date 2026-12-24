@@ -90,3 +90,18 @@ Auto-detect priority: local faster-whisper (`python -c "import pm; pm.sync_venv(
 | NeuTTS / Piper / KittenTTS (local) | None | Free |
 
 Voice commands: `/voice on` (voice-to-voice), `/voice tts` (always voice), `/voice off`.
+
+## Feature bundles (`hermes config features`)
+
+Named groups of config flags flipped together — the fast path for "activate X" without
+knowing every flag name. Registry: `hermes_cli/feature_bundles.py`.
+
+```bash
+hermes config features                    # list bundles and current values
+hermes config features steering on        # all steering flags true (persists, comment-safe)
+hermes config features steering status    # per-key state from the raw on-disk config
+```
+
+Bundled today: **steering** (system-reminder tagging + rule registry seams +
+repeat-failure seed; see `FLEET-FEATURES.md` in the repo root). Adding a bundle =
+one dict entry. After flipping, restart the agent process to pick the flags up.
