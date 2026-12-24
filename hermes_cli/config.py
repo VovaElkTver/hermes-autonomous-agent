@@ -3708,6 +3708,31 @@ def _cmd_config_unset(args):
     _run_write_command(unset_config_value, key)
 
 
+def _cmd_config_features(args):
+    """`hermes config features <bundle> [on|off|status]` — flip a named feature group."""
+    from hermes_cli import feature_bundles
+
+    bundle = getattr(args, 'bundle', None)
+    action = getattr(args, 'action', 'status') or 'status'
+    if bundle is None:
+        # No bundle: list known bundles and their state.
+        for name in feature_bundles.bundle_names():
+            states = ", ".join(
+                f"{key}={value}" for key, value in feature_bundles.status_bundle(name))
+            print(f"{name}: {states}")
+        return
+    if bundle not in feature_bundles.FEATURE_BUNDLES:
+        print(f"Unknown feature bundle: {bundle} (known: {', '.join(feature_bundles.bundle_names())})",
+              file=sys.stderr)
+        sys.exit(1)
+    if action == "status":
+        print(f"Feature bundle '{bundle}':")
+        for key, value in feature_bundles.status_bundle(bundle):
+            print(f"  {key} = {value}")
+        return
+    _run_write_command(feature_bundles.apply_bundle, bundle, action == "on")
+
+
 def _tools_suffix(info: dict[str, Any], fmt: str) -> str:
     tools = info.get("tools", [])
     return fmt.format(", ".join(tools[:2])) if tools else ""
@@ -3812,7 +3837,8 @@ _CONFIG_SUBCOMMANDS = {
     "path": lambda args: print(get_config_path()),
     "env-path": lambda args: print(get_env_path()),
     "migrate": _cmd_config_migrate,
-    "check": _cmd_config_check}
+    "check": _cmd_config_check,
+    "features": _cmd_config_features}
 
 _CONFIG_USAGE = """Available commands:
   hermes config           Show current configuration
@@ -3820,6 +3846,7 @@ _CONFIG_USAGE = """Available commands:
   hermes config get <key>          Print a resolved config value
   hermes config set <key> <value>   Set a config value
   hermes config unset <key>        Remove a config value
+  hermes config features <bundle> [on|off|status]   Flip/show a named feature group
   hermes config check     Check for missing, outdated, or inactive config
   hermes config migrate   Update config with new options
   hermes config path      Show config file path

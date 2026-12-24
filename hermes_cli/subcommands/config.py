@@ -41,4 +41,11 @@ def build_config_parser(subparsers, *, cmd_config: Callable) -> None:
     config_subparsers.add_parser("check", help="Check for missing/outdated config")
     config_subparsers.add_parser("migrate", help="Update config with new options")
 
+    features = config_subparsers.add_parser(
+        "features", help="Flip a named group of feature flags together")
+    features.add_argument("bundle", nargs="?", help="Feature bundle (e.g., steering)")
+    features.add_argument(
+        "action", nargs="?", default="status", choices=["on", "off", "status"],
+        help="on = set all bundle keys true, off = false, status = show current values")
+
     config_parser.set_defaults(func=cmd_config)
