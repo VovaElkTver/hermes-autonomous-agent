@@ -903,6 +903,13 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
                 from gateway.dialogue_watcher import ensure_started as _dw_ensure_started
                 _dw_ensure_started()
 
+            # emotion-trigger: stages self-check notes (dw_notes channel) when an assistant
+            # reply lands in the confident register with zero tool verification in-turn.
+            # HERMES_ET_DISABLE=1 turns the contour off.
+            with contextlib.suppress(Exception):
+                from gateway.emotion_trigger import ensure_started as _et_ensure_started
+                _et_ensure_started()
+
             # Planning controller bridge: sync controller tasks to LadybugDB graph.
             # Only initializes when planning.enabled = true in config.yaml.
             from gateway.run_planning_integration import should_initialize_planning_bridge, initialize_planning_bridge
