@@ -909,8 +909,12 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                      "delivers it on the AGENT channel when it comes due — you cannot "
                      "wake yourself with model text, only with a row like this. "
                      "kind='reminder' needs due_at (epoch seconds); kind='review' "
-                     "needs period_s or rrule (periodic re-check). max_repeats is "
-                     "REQUIRED (no implicit default, §1) and read back in the "
+                     "needs period_s or rrule (periodic re-check); kind='reflect' "
+                     "is the periodic heartbeat-initiative class (period_s, "
+                     "model_class=cheap, inbound snapshot injected; whole class "
+                     "gated by the owner flag). max_repeats is "
+                     "REQUIRED (no implicit default, §1) for reminder/review and "
+                     "read back in the "
                      "persisted row the reply carries. A shadow task is created "
                      "ONLY when you pass steps=[...] (S1) — wake-only notes have no "
                      "queue task. list: open rows with next_due (state filter "
@@ -919,7 +923,7 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
                      "task in one transaction. Text goes through the "
                      "scheduled-prompt tripwire at INSERT.",
                      {"op": {"type": "string", "enum": ["add", "list", "fire_state", "cancel"]},
-                      "kind": {"type": "string", "enum": ["reminder", "review"]},
+                      "kind": {"type": "string", "enum": ["reminder", "review", "reflect"]},
                       "text": _str("What to do when it fires, one line (add)"),
                       "due_at": {"type": "number", "description": "Epoch seconds (reminder)"},
                       "period_s": {"type": "integer", "description": "Review period seconds"},
