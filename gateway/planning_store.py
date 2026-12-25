@@ -8,9 +8,10 @@ PlanningStore — semantic search по planning artifacts в LanceDB.
   (contract texts, step outputs) для поиска похожего по смыслу
 
 Embeddings генерируются через gateway.dialogue_watcher._embed
-(qwen3-vl-embedding-2b-fp8, dim 2048) с fallback на детерминированный
-hash-based embedding, если endpoint недоступен — чтобы migration и тесты
-работали офлайн.
+(qwen3-vl-embedding-2b-fp8, dim 2048). Вл 25.12: недоступный endpoint =
+НУЛЕВОЙ вектор (честная метка «не посчитано»), НЕ hash-мусор — cosine guard
+в memory_store исключает нулевые строки из выдачи, а backfill_zero_vectors
+досчитывает их при ожившем эндпоинте.
 
 Хранение — через plugins.agent_session.memory_store.LanceDBMemoryStore
 (таблица 'episodes', layer='planning').
@@ -18,7 +19,6 @@ hash-based embedding, если endpoint недоступен — чтобы migr
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -39,51 +39,44 @@ from plugins.agent_session.memory_store import LanceDBMemoryStore, EMBED_DIM
 
 PLANNING_LAYER = "planning"
 
+#: Честная метка «embedding не посчитан»: норма 0 → cosine guard даёт similarity 0,
+#: строка выпадает из выдачи, но видима бэкиллу как pending-к-досчёту.
+ZERO_EMBEDDING: list[float] = [0.0] * EMBED_DIM
+
 # Кэш embedding'ов (текст -> вектор), чтобы не дёргать endpoint на каждом вызове
 _EMBED_CACHE: dict[str, list[float]] = {}
 
 
-def get_embedding(text: str) -> list[float]:
-    """
-    Получить embedding текста (dim 2048).
+def embed_or_none(text: str) -> Optional[list[float]]:
+    """Real dim-2048 embedding, or None when the endpoint is unavailable.
 
-    Priority: gateway.dialogue_watcher._embed (real model).
-    Fallback: детерминированный hash-based embedding (тесты/офлайн),
-    чтобы не ломать migration при недоступном endpoint.
-    """
+    Честная семантика (Вл 25.12): нет связи — нет вектора; вызывающий код
+    решает сам (store пишет ZERO_EMBEDDING и помечает строку к досчёту)."""
     if not text:
         text = " "
-
     cached = _EMBED_CACHE.get(text)
     if cached is not None:
-        return cached
-
+        return None if not any(cached) else cached
     embedding: Optional[list[float]] = None
     try:
         from gateway.dialogue_watcher import _embed
         vectors = _embed([text])
-        if vectors and len(vectors[0]) == EMBED_DIM:
-            embedding = vectors[0]
+        if vectors and len(vectors[0]) == EMBED_DIM and any(vectors[0]):
+            embedding = list(vectors[0])
     except Exception as e:
-        logger.debug(f"Embedding endpoint unavailable ({e}); using hash fallback")
-
-    if embedding is None:
-        embedding = _hash_embedding(text)
-
-    _EMBED_CACHE[text] = embedding
+        logger.debug(f"Embedding endpoint unavailable ({e}); zero-vector marker")
+    if embedding is not None:
+        _EMBED_CACHE[text] = embedding
     return embedding
 
 
-def _hash_embedding(text: str) -> list[float]:
-    """Детерминированный hash-based embedding (fallback, dim 2048)."""
-    #sha256-2048 = 64 байт; expand через повторные хэши с солью, чтобы получить 2048 значений
-    out: list[float] = []
-    counter = 0
-    while len(out) < EMBED_DIM:
-        digest = hashlib.sha256(f"{counter}:{text}".encode()).digest()
-        out.extend(b / 255.0 for b in digest)
-        counter += 1
-    return out[:EMBED_DIM]
+def get_embedding(text: str) -> list[float]:
+    """Embedding для записи/поиска: живой вектор или ZERO_EMBEDDING.
+
+    Нулевой вектор — не мусор: cosine guard в memory_store даёт similarity 0
+    для нулевых строк (выпадают из любой выдачи с threshold>0), а
+    backfill_zero_vectors досчитывает их при ожившем эндпоинте."""
+    return embed_or_none(text) or ZERO_EMBEDDING
 
 
 class PlanningStore:
@@ -170,3 +163,41 @@ class PlanningStore:
     def delete(self, record_id: str) -> None:
         """Удалить запись по ID."""
         self.store.delete(record_id)
+
+    def backfill_zero_vectors(self, limit: int = 500) -> int:
+        """Досчитать строки, записанные с ZERO_EMBEDDING (endpoint был недоступен).
+
+        Идемпотентно: перебирает planning-слой, для каждой нуль-векторной строки
+        пробует получить настоящий embedding; при первом же отказе endpoint'а
+        останавливается чисто (остальное остаётся pending). id сохраняется
+        (delete + store), текст/metadata не меняются. Возвращает число досчитанных."""
+        rows = self.store.table.search().where(f"layer = '{PLANNING_LAYER}'").limit(limit).to_list()
+        fixed = 0
+        for r in rows:
+            vec = np.asarray(r["vector"], dtype=np.float32)
+            if vec.any():
+                continue
+            emb = embed_or_none(r["text"])
+            if emb is None:
+                break                      # endpoint всё ещё вниз — досчёт в следующий раз
+            self.store.delete(r["id"])
+            self.store.store(
+                id=r["id"],
+                head_uid=r["head_uid"],
+                n=r.get("n", 1),
+                layer=PLANNING_LAYER,
+                text=r["text"],
+                vector=np.asarray(emb, dtype=np.float32),
+                message_uids=r["message_uids"],
+                session_id=r["session_id"],
+                metadata=json.loads(r.get("metadata") or "{}")
+                if isinstance(r.get("metadata"), str) else (r.get("metadata") or {}),
+            )
+            fixed += 1
+            logger.info("planning backfill: re-embedded %s", r["id"])
+        return fixed
+
+    def count_zero_vectors(self) -> int:
+        """Диагностика здоровья провайдера: сколько planning-строк ждут досчёта."""
+        rows = self.store.table.search().where(f"layer = '{PLANNING_LAYER}'").limit(100000).to_list()
+        return sum(1 for r in rows if not np.asarray(r["vector"], dtype=np.float32).any())

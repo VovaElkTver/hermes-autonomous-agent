@@ -234,27 +234,51 @@ _TERMINAL_TASK_STATES = ("completed", "cancelled")
 # agents may use the token deliberately once the flag is on.
 HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK"
 
-_heartbeat_dedup_enabled = False   # ВЫКЛЮЧЕНО по умолчанию: при OFF поведение побайтово как до S3.
+_heartbeat_dedup_override: bool | None = None   # явный сет-аппер перекрывает конфиг (тесты/код)
+_heartbeat_dedup_cache: bool | None = None      # отложенное чтение env/config — один раз за процесс
 _last_body: dict[str, str] = {}    # followup_id -> last actually-delivered body (process-local)
 
 
+def heartbeat_dedup_configured() -> bool:
+    """S3 flag, resolved lazily: explicit override → env → config [heartbeat_dedup].enabled.
+    Default OFF = byte-for-byte pre-S3 behavior."""
+    global _heartbeat_dedup_cache
+    if _heartbeat_dedup_override is not None:
+        return _heartbeat_dedup_override
+    if _heartbeat_dedup_cache is not None:
+        return _heartbeat_dedup_cache
+    import os as _os
+    env = _os.environ.get("HERMES_HEARTBEAT_DEDUP")
+    if env is not None:
+        _heartbeat_dedup_cache = env.strip().lower() in ("1", "true", "yes", "on")
+        return _heartbeat_dedup_cache
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly() or {}
+        _heartbeat_dedup_cache = bool((cfg.get("heartbeat_dedup") or {}).get("enabled"))
+    except Exception:
+        _heartbeat_dedup_cache = False
+    return _heartbeat_dedup_cache
+
+
 def set_heartbeat_dedup_enabled(flag: bool) -> None:
-    """Enable S3 HEARTBEAT_OK dedup (bare-token / identical-body review answers are skipped_quiet)."""
-    global _heartbeat_dedup_enabled
-    _heartbeat_dedup_enabled = bool(flag)
+    """Enable S3 HEARTBEAT_OK dedup programmatically (beats env/config)."""
+    global _heartbeat_dedup_override, _heartbeat_dedup_cache
+    _heartbeat_dedup_override = bool(flag)
+    _heartbeat_dedup_cache = None
 
 
 def is_heartbeat_dedup_enabled() -> bool:
     """Whether S3 dedup is active (OFF = byte-for-byte pre-S3 behavior)."""
-    return _heartbeat_dedup_enabled
+    return heartbeat_dedup_configured()
 
 
 def _heartbeat_quiet(row: dict) -> bool:
     """S3: True when a review row's body should be skipped_quiet (flag-gated).
 
-    Quiet when the body is the bare HEARTBEAT_OK token, or identical to the body
-    last delivered for this followup. OFF -> always False."""
-    if not _heartbeat_dedup_enabled:
+    Quiet when the body is the bare HEARTBEAT_OK token, or identical to the
+    last delivered. OFF -> always False."""
+    if not heartbeat_dedup_configured():
         return False
     body = str(row.get("text") or "")
     if body.strip() == HEARTBEAT_OK_TOKEN:

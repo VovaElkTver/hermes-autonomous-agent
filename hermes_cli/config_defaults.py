@@ -112,6 +112,9 @@ DEFAULT_CONFIG = {
     # (open row with same scope+kind+text); self-remove is already the carrier's
     # max_repeats exhaustion. Env override: HERMES_AGENT_PERIODIC_BOUNDS.
     "agent_periodic_bounds": {"enabled": False},
+    # S3 HEARTBEAT_OK dedup of periodic review answers (followups.py): default
+    # OFF = byte-for-byte pre-S3. Bundle `heartbeat-dedup` flips this on.
+    "heartbeat_dedup": {"enabled": False},
     # L3 (TZ-memdoor-5090-v2): expand bare roster aliases (@hermes) to full MXIDs
     # in outbound Matrix text so the peer bot's m.mentions wake fires — from this
     # roster, never from display-name guessing. Env override: HERMES_BOT_RELAY_MENTIONS.

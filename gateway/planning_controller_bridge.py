@@ -67,6 +67,18 @@ class PlanningControllerBridge:
         self.store = PlanningStore(Path(lancedb_path))
         
         logger.info("✅ PlanningControllerBridge initialized")
+
+    def backfill_pending_embeddings(self, limit: int = 200) -> int:
+        """Досчёт нуль-векторных planning-строк (endpoint был недоступен).
+
+        Вызывается на auto_sync-пути: дёшево при здоровом провайдере
+        (ноль pending → один list-scan), при вниз-провайдере не бросает."""
+        try:
+            return self.store.backfill_zero_vectors(limit=limit)
+        except Exception as exc:
+            logger.warning("planning embedding backfill skipped: %s", exc)
+            return 0
+
     
     def sync_task(self, task_id: str) -> bool:
         """
@@ -300,7 +312,8 @@ class PlanningControllerBridge:
             
             synced = 0
             failed = 0
-            
+            backfilled = self.backfill_pending_embeddings()
+
             for (task_id,) in tasks:
                 try:
                     if self.sync_task(task_id):
@@ -314,7 +327,8 @@ class PlanningControllerBridge:
             stats = {
                 'total': len(tasks),
                 'synced': synced,
-                'failed': failed
+                'failed': failed,
+                'embeddings_backfilled': backfilled
             }
             
             logger.info(f"✅ Synced all tasks: {stats}")
