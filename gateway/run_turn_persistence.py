@@ -310,6 +310,25 @@ class GatewayTurnPersistenceMixin:
             "provider": agent_result.get("provider", ""),
         })
 
+        # llmlog: offline reasoning capture for self-improvement loops (machine-only).
+        # Fail-closed and silent by contract; env HERMES_LLMLOG / [llmlog].enabled gates it.
+        # to_thread: capture does sync sqlite/config I/O and must not block the loop.
+        try:
+            from agent.llmlog import capture_turn
+            await asyncio.to_thread(
+                capture_turn,
+                hook_ctx.get("session_id", ""),
+                agent_result.get("model", ""),
+                agent_result.get("provider", ""),
+                agent_result.get("last_reasoning") or "",
+                outcome="ok" if agent_result.get("completed") else (
+                    "failed" if agent_result.get("failed") else "incomplete"),
+                turn_exit_reason=str(agent_result.get("turn_exit_reason") or "")[:64],
+                api_calls=int(agent_result.get("api_calls") or 0),
+            )
+        except Exception as e:  # never break the turn on capture trouble
+            logger.debug("llmlog capture skipped: %s", e)
+
         # Pending process watchers (check_interval on background processes)
         try:
             from tools.process_registry import process_registry

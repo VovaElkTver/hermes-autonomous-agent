@@ -25,6 +25,10 @@ DEFAULT_CONFIG = {
     "model": "",
     "providers": {},
     "fallback_providers": [],
+    # llmlog: offline capture of assistant reasoning into ~/.hermes/llmlog.db
+    # (machine-only material for reflection/optimizer loops; never user-visible).
+    # Env override HERMES_LLMLOG=1|0 beats this block. See agent/llmlog.py.
+    "llmlog": {"enabled": False, "retention_days": 30, "max_chars": 200000},
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
     # of switching the turn to a fallback model.
