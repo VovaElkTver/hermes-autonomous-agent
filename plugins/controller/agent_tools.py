@@ -109,6 +109,18 @@ def _task_row(conn, task_id: str) -> dict | None:
 
 # ---------------------------------------------------------------- handlers ----
 
+def _fleet_subsystems() -> list[dict]:
+    """FULL subsystem catalog for agents (core + bundles + optional layers).
+    Read-only best-effort: hermes_cli/config layers are always importable in
+    the gateway, but ctl_status must stay honest if they ever fail."""
+    try:
+        from hermes_cli.feature_bundles import subsystem_catalog
+        return subsystem_catalog()
+    except Exception as exc:                       # pragma: no cover
+        logger.debug("subsystem catalog unavailable: %s", exc)
+        return []
+
+
 def ctl_status(args: dict, **_: Any) -> str:
     """Queue snapshot: tasks (+steps when a task_id is given) and the epoch."""
     task_id = str(args.get("task_id") or "").strip()
@@ -165,6 +177,12 @@ def ctl_status(args: dict, **_: Any) -> str:
         return _out(ok=True, as_of=as_of, permissions=perms,
                     tasks=[dict(r) for r in rows[:50]], has_more=has_more,
                     agent_events_pending=agent_events_pending,
+                    subsystems=_fleet_subsystems(),
+                    subsystems_note=("subsystems — FULL catalog of fork systems "
+                                     "(category core|bundle|optional-layer): what each "
+                                     "does and whether it is live. Agents reason about "
+                                     "these; keys are implementation detail (owner flips "
+                                     "bundles via `hermes config features <name> on|off`)."),
                     agent_events_note=("agent_events_pending is the oldest 20 pending rows; "
                                        "an empty list means no events are pending OR the "
                                        "channel table does not exist yet — treat as absence "

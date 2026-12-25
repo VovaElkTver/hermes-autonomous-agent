@@ -135,7 +135,9 @@ def test_tool_defs_shape():
         "ctl_followup", "ctl_todo", "ctl_decision",
         "ctl_step_add",  # TZ controller-wake-syscalls v1 §2.B
         "ctl_forecast",  # Phase B Task B5: approval forecast
-        "ctl_drain"}     # ctl-delivery: ack half of the agent-event read seam
+        "ctl_drain",     # ctl-delivery: ack half of the agent-event read seam
+        "ctl_request_grant",  # narrow scope grants (controller-wake §grants)
+        "ctl_grant_decide"}   # grant outcome applies the scope permission
     for name, schema, handler in defs:
         assert schema["name"] == name and callable(handler)
         assert schema["parameters"]["type"] == "object"

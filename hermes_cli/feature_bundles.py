@@ -86,6 +86,146 @@ def _check_planning_embeddings() -> Optional[str]:
 PRECONDITIONS["planning-sync"] = _check_planning_embeddings
 
 
+# ---------------------------------------------------------------------------
+# Subsystem catalog (Вл 25.12: агент должен знать ПОДСИСТЕМЫ, а не ключи).
+#
+# Полный реестр = флиппаемые бандлы + всегда-живое ядро + опциональные слои с
+# собственными конфиг-флагами. Каждый элемент честно резолвит своё состояние;
+# категория подсказывает, откуда берётся состояние.
+#
+
+#: Always-on core of the autonomy loop (no flag: these ARE the fork).
+_CORE_SUBSYSTEMS: list[tuple[str, str]] = [
+    ("core.ticker",
+     "Такт 1 Гц: pump (5 мин дренаж очередей), watchdog (30 мин), "
+     "followups-scan (15 c), decide, sensorium."),
+    ("core.task-queue",
+     "Очередь ctl_task: строгий draft-гейт контракта → ready → running → "
+     "терминалы; переходы через transitions + мандаты (ctl_mandate)."),
+    ("core.agent-events",
+     "Дюрабельный машинный канал ctl_agent_event: DECIDE-дайджесты, "
+     "reflect-wake'и, followup-wakes. Никогда не попадает в чат человеку."),
+    ("core.followups",
+     "Followups v2: reminder (due_at), review (period_s/rrule, B4 re-plate), "
+     "плюс kind=reflect при включённом reflect-wake."),
+    ("core.decide",
+     "S2.6 «решить, что делать»: событийный терн по watermark — переходы "
+     "needs_human/completed/blocked, noop-эскалации, материал при пустой очереди."),
+    ("core.outbox",
+     "Исходящие: идемпотентные msg_id, порядок на беседу, dropped не "
+     "переотправляется."),
+    ("core.grants",
+     "Узкие scope-гранты: ctl_request_grant → решение владельца → применение "
+     "права; аудируемый путь расширения полномочий."),
+]
+
+
+def _raw_flag(path: str) -> bool:
+    node: Any = _read_raw_safe()
+    for segment in path.split("."):
+        if not isinstance(node, dict) or segment not in node:
+            return False
+        node = node[segment]
+    return bool(node)
+
+
+#: Optional layers outside FEATURE_BUNDLES: own config gates, real subsystems.
+_OPTIONAL_SUBSYSTEMS: list[tuple[str, str, str]] = [
+    ("memory.sqlite", "sqlite L1 «Holographic»: facts/entities/FTS5-fallback "
+     "+ векторы; включён когда memory.provider=sqlite.",
+     "memory.provider"),
+    ("memory.agent-session", "L4 иерархическая память сессий на LanceDB "
+     "(episodes); плагин agent_session.",
+     "agent_session.enabled"),
+    ("memory.conversation-graph", "Граф сообщений NetworkX/LanceDB: identity "
+     "binding, тракинг диалогов.", "conversation_graph.enabled"),
+    ("recall.hybrid", "Гибридный RRF-recall: sqlite facts + lancedb episodes + "
+     "ladybug граф в префетч контекста.", "agent.hybrid_recall.enabled"),
+    ("emotional-system", "Phase-4 эмоциональный слой + выбор скиллов "
+     "(tone-hint в промпт; НЕ выгейтнут полностью — смотри journal).",
+     "emotional_system.enabled"),
+]
+
+
+def subsystem_catalog() -> list[dict]:
+    """FULL subsystem view of the fork: core (always on) + flippable bundles +
+    optional layers, each with a plain-language meaning and honest live state.
+    This is what agents reason about; dotted keys are implementation."""
+    cat: list[dict] = []
+    for name, desc in _CORE_SUBSYSTEMS:
+        cat.append({"name": name, "description": desc,
+                    "category": "core", "enabled": True, "keys": []})
+    cat.extend(describe_bundles())
+    for name, desc, key in _OPTIONAL_SUBSYSTEMS:
+        cat.append({"name": name, "description": desc, "category": "optional-layer",
+                    "enabled": _raw_flag(key), "keys": [key]})
+    return cat
+
+
+#: Human/agent-facing identity of each subsystem: what it IS, not which keys
+#: flip. Kept next to the registry so a bundle cannot land without its system
+#: description (agents reason about subsystems, not dotted keys — Вл 25.12).
+BUNDLE_DESCRIPTIONS: dict[str, str] = {
+    # Steering / system-reminders surface (levels A+B): unified <system-reminder>
+    # tag + steering rule registry seams + repeat-failure seed rule.
+    "steering":
+        "Steering: harness вставляет короткие system-reminder пометки между "
+        "шагами (реестр правил условие→текст, cooldown/fingerprint).",
+    # TZ rtx5090-reflect-wake-class v1: the heartbeat-initiative wake class.
+    "reflect-wake":
+        "Reflect wake: периодическая инициатива — агент просыпается по таймеру, "
+        "смотрит снимок непросмотренного инбаунда и stalled-задач; пусто = тихий ход.",
+    # TZ-memdoor-5090-v2 L2 caps on agent periodics.
+    "agent-periodic-bounds":
+        "Periodic bounds: ограничения на агентские периодические регистрации "
+        "(times<=60, expiry-горизонт, без наложений одинаковых строк).",
+    # target_accept: accept-target contract gates.
+    "target-accept":
+        "Target accept: контракты приёмки целей (accept-gates) в очереди задач.",
+    # Planning sync to LadybugDB/LanceDB (Вл 22.12: OFF until explicitly enabled).
+    "planning-sync":
+        "Planning sync: мост ctl_task -> LadybugDB/LanceDB (граф зависимостей + "
+        "семантический поиск артефактов). Требует живой embeddings-endpoint.",
+    # S3 HEARTBEAT_OK dedup of periodic review answers.
+    "heartbeat-dedup":
+        "Heartbeat dedup: периодический ответ 'HEARTBEAT_OK' не будит никого "
+        "(дедуп bare-token/идентичного тела ревью).",
+}
+
+
+def describe_bundles() -> list[dict]:
+    """The SUBSYSTEM catalog agents should reason about: name, meaning, live
+    on/off state, and the keys each maps to (keys are the implementation, the
+    name is the interface). Read-only."""
+    raw = _read_raw_safe()
+
+    def _live(key: str) -> bool:
+        node: Any = raw
+        for segment in key.split("."):
+            if not isinstance(node, dict) or segment not in node:
+                return False
+            node = node[segment]
+        return bool(node)
+
+    def _effective(name: str) -> bool:
+        # Config is the base truth; a bundle may declare an env-first owner
+        # switch that overrides the config value in the live process.
+        if name == "reflect-wake":
+            try:
+                from controller.followups import reflect_enabled
+                return reflect_enabled()
+            except Exception:
+                return False
+        return all(_live(k) for k in FEATURE_BUNDLES[name])
+
+    return [{"name": name,
+             "description": BUNDLE_DESCRIPTIONS.get(name, ""),
+             "category": "bundle",
+             "enabled": _effective(name),
+             "keys": sorted(FEATURE_BUNDLES[name])}
+            for name in bundle_names()]
+
+
 def bundle_names() -> list[str]:
     return sorted(FEATURE_BUNDLES)
 
