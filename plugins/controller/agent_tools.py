@@ -625,19 +625,25 @@ def _ctl_followup(args: dict, **kw: Any) -> str:
                 periodic = _periodic_kwargs(conn, args, kind, scope_task, text)
             except ValueError as exc:
                 return _err(str(exc))
-            if max_repeats is None:
-                # L2 form: the derived cap is the explicit statement
-                max_repeats = periodic.get("max_repeats")
+            if kind == "reflect":
+                # TZ rtx5090-reflect-wake-class v1: the timer re-plates forever
+                # until cancelled or owner-disabled — no repeat-cap semantics on
+                # reflect rows; store the column default to satisfy NOT NULL.
+                max_repeats = followups.DEFAULT_MAX_REPEATS
+            else:
                 if max_repeats is None:
-                    return _err("L2 form stated without a cap: give times or "
-                                "max_repeats (an expiry horizon alone does not "
-                                "say how many repeats)")
-            elif "max_repeats" in periodic:
-                return _err("'max_repeats' is stated explicitly AND derived from "
-                            "times/expiry_h (L2) — say one, not both")
-            # The cap is stated exactly once: it now rides the explicit
-            # keyword; strip the L2-derived copy so the call carries one value.
-            periodic.pop("max_repeats", None)
+                    # L2 form: the derived cap is the explicit statement
+                    max_repeats = periodic.get("max_repeats")
+                    if max_repeats is None:
+                        return _err("L2 form stated without a cap: give times or "
+                                    "max_repeats (an expiry horizon alone does not "
+                                    "say how many repeats)")
+                elif "max_repeats" in periodic:
+                    return _err("'max_repeats' is stated explicitly AND derived from "
+                                "times/expiry_h (L2) — say one, not both")
+                # The cap is stated exactly once: it now rides the explicit
+                # keyword; strip the L2-derived copy so the call carries one value.
+                periodic.pop("max_repeats", None)
             try:
                 row = followups.add(conn, kind=kind, scope_task=scope_task,
                                     text=text,

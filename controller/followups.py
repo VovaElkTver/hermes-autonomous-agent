@@ -327,6 +327,65 @@ def _ensure_reflect_columns(conn: sqlite3.Connection) -> None:
     if "model_class" not in cols:
         conn.execute("ALTER TABLE ctl_followup ADD COLUMN model_class TEXT"
                      " NOT NULL DEFAULT 'standard'")
+    _migrate_kind_check(conn)
+
+
+def _migrate_kind_check(conn: sqlite3.Connection) -> None:
+    """Living databases keep their original CREATE TABLE — SQLite cannot ALTER
+    a CHECK, so pre-reflect tables still carry CHECK(kind IN ('reminder',
+    'review')) and any reflect INSERT dies on it. Rebuild the table in place
+    when (and only when) the stored DDL lacks the reflect arm; rows, indexes
+    and columns are preserved."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='ctl_followup'"
+    ).fetchone()
+    if row is None or row["sql"] is None or "reflect" in row["sql"]:
+        return
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(ctl_followup)")]
+    with conn:
+        conn.execute("CREATE TABLE ctl_followup_migrate (\n"
+                     "  followup_id TEXT PRIMARY KEY,\n"
+                     "  kind TEXT NOT NULL CHECK (kind IN\n"
+                     "       ('reminder','review','reflect')),\n"
+                     "  scope_task TEXT NOT NULL,\n"
+                     "  scope_project TEXT,\n"
+                     "  text TEXT NOT NULL,\n"
+                     "  due_at REAL,\n"
+                     "  period_s INTEGER,\n"
+                     "  rrule TEXT,\n"
+                     "  state TEXT NOT NULL DEFAULT 'pending'\n"
+                     "       CHECK (state IN ('pending','awaiting_ack','done','cancelled')),\n"
+                     "  recipient TEXT NOT NULL DEFAULT 'agent'\n"
+                     "       CHECK (recipient IN ('agent','user')),\n"
+                     "  dispatch_ref TEXT,\n"
+                     "  last_fired_at REAL,\n"
+                     "  retries INTEGER NOT NULL DEFAULT 0,\n"
+                     "  repeat_beats INTEGER NOT NULL DEFAULT 300,\n"
+                     "  max_repeats INTEGER NOT NULL DEFAULT 3,\n"
+                     "  created_by TEXT NOT NULL,\n"
+                     "  created_at REAL NOT NULL,\n"
+                     "  provenance_json TEXT,\n"
+                     "  steps_json TEXT,\n"
+                     "  model_class TEXT NOT NULL DEFAULT 'standard'\n"
+                     ")")
+        missing = {"model_class", "steps_json"} - set(cols)
+        for name in sorted(missing):
+            conn.execute(f"ALTER TABLE ctl_followup ADD COLUMN {name} TEXT")
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(ctl_followup)")]
+        vals = []
+        for c in cols:
+            base = "model_class" if c == "model_class" else f"\"{c}\""
+            vals.append(base)
+        select = ",".join(vals)
+        conn.execute(f"INSERT INTO ctl_followup_migrate ({select})"
+                     f" SELECT {select} FROM ctl_followup")
+        conn.execute("DROP TABLE ctl_followup")
+        conn.execute("ALTER TABLE ctl_followup_migrate RENAME TO ctl_followup")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_followup_open"
+                     " ON ctl_followup(state, due_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_followup_review"
+                     " ON ctl_followup(state, last_fired_at)")
+    logger.info("ctl_followup kind-CHECK migrated to include 'reflect'")
 
 
 def _new_id(conn: sqlite3.Connection, prefix: str) -> str:
