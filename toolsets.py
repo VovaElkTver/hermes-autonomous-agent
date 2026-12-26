@@ -121,6 +121,10 @@ TOOLSETS = {
     ),
     "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
     "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
+    # Static entry required: _configurable_subset_of resolves with
+    # include_registry=False, so a registry-only "time" toolset never survives
+    # platform inference. (rtx5000, 21.12.2026)
+    "time": _ts("Relative-time resolution (Russian phrases → absolute intervals)", ["reltime"]),
     "tasks": _ts(
         "Durable task queue with event-driven continuation "
         "(create_batch/status/skip/emit/cancel); waits live in state.db",
