@@ -330,6 +330,13 @@ class GatewayStartupMixin:
             if planned_restart_notification_pending:
                 await self._replay_pending_planned_restart_notification()
             await self._redeliver_claimed_obligations(claimed)
+            # rtx5000 26.12 (Вл: «код после рестарта не начинает/продолжает диалог»):
+            # LAST step, internally guarded — a failing drain can never kill the
+            # boot sends above. ONE digest wake for the whole ctl_agent_event
+            # backlog; ack only after the digest was actually injected. The ticker
+            # sink stays None (advisor: sink+inject per enqueue loops with the
+            # passive seam); live immediacy is the passive seam's job.
+            await self._drain_agent_event_ledger()
 
         boot_task = asyncio.create_task(_boot_sends())
         timeout = _startup_restore_drain_timeout_secs()
