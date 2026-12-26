@@ -51,6 +51,58 @@ def _row(conn, fid):
     return dict(conn.execute("SELECT * FROM ctl_followup WHERE followup_id=?", (fid,)).fetchone())
 
 
+# ---- wake consumption contract (26.12): transport acceptance ≠ delivery ----
+
+def test_session_reminder_parks_until_acked(conn):
+    """Ledger sink returns msg_id → row parks in awaiting_ack with the event id;
+    only an acked ledger event closes it done."""
+    fid = followups.add(conn, kind="reminder", scope_task="session:s1", text="разбуди",
+                        due_at=100.0)
+    assert followups.scan(conn, _Deliver(), now=101.0) == [fid]
+    row = _row(conn, fid)
+    assert row["state"] == "awaiting_ack"
+    ref = row["dispatch_ref"]
+    assert ref and ref != "agent-channel"
+    ev = conn.execute("SELECT state FROM ctl_agent_event WHERE msg_id=?",
+                      (ref,)).fetchone()
+    assert ev is not None and ev[0] == "pending"
+
+    # within the repeat window no re-fire happens
+    assert followups.scan(conn, _Deliver(), now=111.0) == []
+
+    # agent turn acks the event → next scan closes the row
+    from controller import agent_events
+    agent_events.ack(conn, [ref], now=200.0)
+    assert followups.scan(conn, _Deliver(), now=201.0) == [fid]
+    assert _row(conn, fid)["state"] == "done"
+
+
+def test_session_reminder_repeats_then_escalates(conn):
+    """Unconsumed wakes re-fire each repeat window up to max_repeats, then the
+    owner chat gets ONE escalation line — never silent death."""
+    user = _Deliver()
+    fid = followups.add(conn, kind="reminder", scope_task="session:s2",
+                        text="разбуди", due_at=100.0, max_repeats=2,
+                        repeat_beats=300)
+    assert followups.scan(conn, user, now=101.0) == [fid]        # 1-я доставка
+    assert followups.scan(conn, user, now=401.0) == [fid]        # окно прошло: 2-я
+    row = _row(conn, fid)
+    assert row["state"] == "done"
+    assert row["dispatch_ref"] == "escalated-chat"
+    assert any("не потреблён" in t for t in user.sent)
+
+
+def test_session_reminder_refused_send_stays_pending(conn):
+    """A refusing AGENT sink (not chat transport) restarts the window."""
+    fid = followups.add(conn, kind="reminder", scope_task="session:s3",
+                        text="разбуди", due_at=100.0)
+    assert followups.scan(conn, _Deliver(), now=101.0,
+                          agent_deliver=_Deliver(fail_first=1)) == []
+    row = _row(conn, fid)
+    assert row["state"] == "pending"
+    assert row["retries"] == 0
+
+
 def _dispatched_tasks(conn):
     return conn.execute(
         "SELECT * FROM ctl_task WHERE goal LIKE '[followup %' ORDER BY created_at"
@@ -249,14 +301,25 @@ def test_session_review_wakes_agent_channel_and_cycles(conn):
 
 
 def test_session_reminder_fires_once_and_closes(conn):
+    """26.12 contract: fire parks the row in awaiting_ack (dispatch_ref=event
+    id); an agent turn acking the ledger event closes it — transport accept
+    alone no longer masquerades as delivery."""
     fid = followups.add(conn, kind="reminder", scope_task="session:abc",
                         text="одноразовый пуш", due_at=1000.0, now=900.0)
     d = _Deliver()
     followups.scan(conn, d, now=1001.0)
     assert d.sent == []                          # agent channel, not chat
-    assert len(_agent_events(conn)) == 1
+    events = _agent_events(conn)
+    assert len(events) == 1
     r = _row(conn, fid)
-    assert r["state"] == "done" and r["dispatch_ref"] == "agent-channel"
+    assert r["state"] == "awaiting_ack"
+    assert r["dispatch_ref"] == events[0]["msg_id"]
+    # consumption half of the contract:
+    from controller import agent_events
+    agent_events.ack(conn, [events[0]["msg_id"]], now=1100.0)
+    followups.scan(conn, d, now=1101.0)
+    r = _row(conn, fid)
+    assert r["state"] == "done"
 
 
 def test_session_row_survives_agent_sink_refusal(conn):

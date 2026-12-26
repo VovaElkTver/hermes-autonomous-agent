@@ -629,7 +629,7 @@ def _agent_ledger_sink(conn: sqlite3.Connection):
     drains the ledger into a real wake)."""
     from . import agent_events
 
-    def sink(receipt: dict) -> bool:
+    def sink(receipt: dict) -> "bool | str":
         ok, text = receipt.get("ok"), str(receipt.get("text") or "")
         if ok is False:
             return False
@@ -637,9 +637,11 @@ def _agent_ledger_sink(conn: sqlite3.Connection):
         if not text:
             return False
         agent_events.ensure_schema(conn)
-        agent_events.enqueue(conn, kind=agent_events.FOLLOWUP_WAKE_KIND,
-                             payload={"text": text})
-        return True
+        # Return the msg_id (truthy string): the caller records it in
+        # dispatch_ref so the row can track CONSUMPTION, not transport
+        # acceptance. A plain-True operator sink keeps its legacy meaning.
+        return agent_events.enqueue(conn, kind=agent_events.FOLLOWUP_WAKE_KIND,
+                                    payload={"text": text})
 
     return sink
 
@@ -676,12 +678,17 @@ def list_open(conn: sqlite3.Connection, scope_task: str | None = None,
     return rows
 
 
-def _deliver_one(receipt: dict, deliver) -> bool:
+def _deliver_one(receipt: dict, deliver):
     """One send attempt with a ``{"text": ...}`` receipt (live_ports contract:
     default_deliver unwraps the receipt itself; gateway deliver_fn gets text).
-    True = transport accepted; False/exception = retryable."""
+    Returns the sink's verdict verbatim when truthy: ``True`` (plain accept)
+    or a non-empty event id string (consumption-tracked send); False/None on
+    refusal."""
     try:
-        return bool(deliver(receipt))
+        res = deliver(receipt)
+        if isinstance(res, bool) or res is None:
+            return bool(res)
+        return res if res else False
     except Exception as exc:
         logger.debug("followup delivery refused: %s", exc)
         return False
@@ -834,32 +841,53 @@ def _fire_reflect_row(conn: sqlite3.Connection, row: dict, now: float):
     return rid
 
 
-def _fire_session_row(conn: sqlite3.Connection, row: dict, deliver, now: float) -> str | None:
+def _fire_session_row(conn: sqlite3.Connection, row: dict, deliver,
+                      agent_deliver, now: float) -> str | None:
     """Session-scope agent follow-up (wake-note class): a headless ctl_task
     has no owner lane to inherit from a session id. Defect class closed
     24.11: before this branch every auto-scoped ('session:<id>') row died in
     the LookupError->done closure having never fired (since 21.11 all
     tool-registered wakes silently died exactly this way).
 
-    TZ controller-wake-syscalls v1 (S2): ``deliver`` is the AGENT channel —
+    TZ controller-wake-syscalls v1 (S2): ``agent_deliver`` is the AGENT channel —
     the sink wired by the caller, or the durable agent-event ledger when no
     sink exists. The wake text is machine text: it never enters the user's
-    chat body.
+    chat body. ``deliver`` (owner chat) is reserved for the exhaustion
+    escalation below.
 
-    Reminder: fires once, closes on an accepted send (the wake text is
-    self-contained; there is no dispatched task to await an ack from).
+    Reminder: closes when the wake event is CONSUMED by an agent turn (acked in
+    the ledger) — transport acceptance only parks the row in 'awaiting_ack'.
+    Unconsumed wakes re-fire each repeat_beats window up to ``max_repeats``
+    attempts, then escalate once to the owner chat: silent death is the defect
+    this replaces (26.12: fup fired+done while no turn ever happened).
     Review: each accepted send advances the period window; the row closes at
     ``max_repeats`` cycles. A refused send still restarts the window (a broken
     transport must not be hammered every scan) but keeps the row pending.
     """
     rid = row["followup_id"]
     text = f"[controller] {row['kind']} {rid}: {row['text']}"
-    ok = _deliver_one({"text": text}, deliver)
-    cycles = row["retries"] + (1 if ok and row["kind"] == "review" else 0)
-    exhausted = (row["kind"] == "review"
-                 and cycles >= (row["max_repeats"] or DEFAULT_MAX_REPEATS))
+    sent = _deliver_one({"text": text}, agent_deliver)
+    msg_id = sent if isinstance(sent, str) and sent else None
+    cycles = row["retries"] + 1 if sent else row["retries"]
+    max_repeats = row["max_repeats"] or DEFAULT_MAX_REPEATS
+
+    # Legacy contract: an operator sink without a msg_id acknowledged real-time
+    # delivery into a live consumer — done-on-accept stays correct there.
+    legacy_ok = bool(sent) and msg_id is None
+    review_exhausted = (row["kind"] == "review"
+                        and cycles >= max_repeats)
     with conn:
-        if ok and (row["kind"] == "reminder" or exhausted):
+        if legacy_ok and (row["kind"] == "reminder" or review_exhausted):
+            conn.execute(
+                "UPDATE ctl_followup SET state='done', last_fired_at=?, retries=?,"
+                " dispatch_ref='agent-channel' WHERE followup_id=?", (now, cycles, rid))
+        elif sent and row["kind"] == "reminder":
+            # Park until an agent turn consumes (acks) the ledger event.
+            conn.execute(
+                "UPDATE ctl_followup SET state='awaiting_ack', last_fired_at=?,"
+                " retries=?, dispatch_ref=? WHERE followup_id=?",
+                (now, cycles, msg_id, rid))
+        elif sent and row["kind"] == "review" and cycles >= max_repeats:
             conn.execute(
                 "UPDATE ctl_followup SET state='done', last_fired_at=?, retries=?,"
                 " dispatch_ref='agent-channel' WHERE followup_id=?", (now, cycles, rid))
@@ -867,7 +895,20 @@ def _fire_session_row(conn: sqlite3.Connection, row: dict, deliver, now: float) 
             conn.execute(
                 "UPDATE ctl_followup SET last_fired_at=?, retries=?"
                 " WHERE followup_id=?", (now, cycles, rid))
-    return rid if ok else None
+
+    # Every repeat window exhausted with zero consumption: say it out loud ONCE
+    # on the owner channel, then rest. This is the anti-"exit(0)=success" gate.
+    if sent and row["kind"] == "reminder" and msg_id is not None \
+            and cycles >= max_repeats:
+        note = (f"[controller] wake {rid} не потреблён агентом после "
+                f"{cycles} доставок — событие {msg_id} лежит в ledger без ack. "
+                f"Текст: {row['text'][:100]}")
+        _deliver_one({"text": note}, deliver)
+        with conn:
+            conn.execute(
+                "UPDATE ctl_followup SET state='done', last_fired_at=?,"
+                " dispatch_ref='escalated-chat' WHERE followup_id=?", (now, rid))
+    return rid if sent else None
 
 
 def _fire_agent_row(conn: sqlite3.Connection, row: dict, deliver, agent_deliver,
@@ -883,7 +924,7 @@ def _fire_agent_row(conn: sqlite3.Connection, row: dict, deliver, agent_deliver,
     if row["kind"] == "reflect":
         return _fire_reflect_row(conn, row, now)
     if str(row["scope_task"] or "").startswith("session:"):
-        return _fire_session_row(conn, row, agent_deliver, now)
+        return _fire_session_row(conn, row, deliver, agent_deliver, now)
     steps = json.loads(row.get("steps_json") or "[]")
     prev = row["dispatch_ref"]
     status = _task_status(conn, prev) if prev else None
@@ -993,6 +1034,33 @@ def _record_wake_only(conn: sqlite3.Connection, row: dict, ok: bool,
     return rid if ok else None
 
 
+def _close_consumed(conn: sqlite3.Connection, now: float) -> list[str]:
+    """Rows parked in 'awaiting_ack' whose ledger event an agent turn CONSUMED
+    (acked) — or that no longer exists (pruned after consumption) — are done.
+    This is the delivery half of the wake contract: transport acceptance never
+    closes a row by itself."""
+    try:
+        rows = conn.execute(
+            "SELECT followup_id, dispatch_ref FROM ctl_followup"
+            " WHERE state='awaiting_ack' AND dispatch_ref IS NOT NULL").fetchall()
+    except sqlite3.Error:
+        return []
+    closed = []
+    for rid, ref in rows:
+        try:
+            hit = conn.execute(
+                "SELECT state FROM ctl_agent_event WHERE msg_id=?", (ref,)).fetchone()
+        except sqlite3.Error:
+            return closed
+        if hit is None or hit[0] == "acked":
+            with conn:
+                conn.execute(
+                    "UPDATE ctl_followup SET state='done', last_fired_at=?"
+                    " WHERE followup_id=? AND state='awaiting_ack'", (now, rid))
+            closed.append(rid)
+    return closed
+
+
 def scan(conn: sqlite3.Connection, deliver, *, now: float | None = None,
          beat_s: float = 1.0, agent_deliver=None) -> list[str]:
     """Find due follow-ups, act on them, advance state. Returns fired ids.
@@ -1008,7 +1076,7 @@ def scan(conn: sqlite3.Connection, deliver, *, now: float | None = None,
     sink, never delivered to the user's chat, never lost."""
     now = now if now is not None else time.time()
     agent_deliver = agent_deliver or _agent_ledger_sink(conn)
-    fired: list[str] = []
+    fired: list[str] = _close_consumed(conn, now)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM ctl_followup WHERE state IN ('pending','awaiting_ack') "
         "ORDER BY COALESCE(due_at, last_fired_at, created_at)")]
@@ -1033,7 +1101,9 @@ def scan(conn: sqlite3.Connection, deliver, *, now: float | None = None,
                 due_now = (
                     (row["kind"] == "reminder" and row["state"] == "pending"
                      and row["due_at"] is not None and now >= row["due_at"])
-                    or (row["kind"] == "reminder" and row["state"] == "awaiting_ack")
+                    or (row["kind"] == "reminder" and row["state"] == "awaiting_ack"
+                        and (now - (row["last_fired_at"] or 0))
+                        >= row["repeat_beats"] * beat_s)
                     or (row["kind"] == "review" and now >= base + (row["period_s"] or 0))
                     or (row["kind"] == "reflect" and row["state"] == "pending"
                         and row["due_at"] is not None and now >= row["due_at"])
