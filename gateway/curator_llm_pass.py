@@ -11,7 +11,7 @@ Doctrine (Вл 12.12):
 - LLM endpoint: fleet default .100:8002 (qwen4); env HERMES_CURATOR_* or config curator.* override
 - Evidence limit: 50 rows from selection_log
 - Confidence threshold: log ALL proposals (unaccepted for future analysis)
-- Ledger location: ~/.hermes-dev/skills/.curator_ledger.jsonl
+- Ledger location: $HERMES_HOME/skills/.curator_ledger.jsonl
 
 The curator pass is the FIRST LLM touchpoint in the loop — everything upstream
 is deterministic (selection_log → aggregate → dispatcher → ctl_followup →
@@ -195,7 +195,7 @@ Propose a fix. Respond in JSON with keys:
 
 
 def _append_to_ledger(proposal: dict[str, Any], skill_name: str, evidence_count: int) -> None:
-    """Append one proposal to ~/.hermes-dev/skills/.curator_ledger.jsonl.
+    """Append one proposal to $HERMES_HOME/skills/.curator_ledger.jsonl.
 
     Args:
         proposal: dict with problem, analysis, proposed_fix, confidence

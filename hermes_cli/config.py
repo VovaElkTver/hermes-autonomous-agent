@@ -3714,7 +3714,7 @@ def _cmd_config_features(args):
     from hermes_constants import get_hermes_home
 
     # Every action prints WHERE the config lives: the recurring incident is a CLI run under
-    # one HERMES_HOME while the gateway service runs another (e.g. .hermes-dev vs .hermes-next).
+    # one HERMES_HOME while the gateway service runs another (two different HERMES_HOME values).
     effective = Path(get_hermes_home()) / "config.yaml"
     bundle = getattr(args, 'bundle', None)
     action = getattr(args, 'action', 'status') or 'status'

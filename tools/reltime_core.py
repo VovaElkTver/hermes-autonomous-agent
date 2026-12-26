@@ -1,5 +1,5 @@
 # reltime_core v2 (fixed per tz-rtx5090-relative-time-v1 §4.1-4.3)
-# Канон: копия reltime_core.py из /home/qwen/.hermes-dev/cache/scratch/ (md5 9d5dfea1adf40ff0a22c9fa6775c7e70)
+# Канон: копия reltime_core.py из scratch рабочего дерева (md5 9d5dfea1adf40ff0a22c9fa6775c7e70)
 # исправлена в рабочем дереве задачи ~/projects/reltime-mcp/core/ (чужое дерево не правим).
 #
 # Исправления v2:

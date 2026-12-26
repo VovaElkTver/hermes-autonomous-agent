@@ -382,7 +382,8 @@ def aggregate_skill_health(db_path: str | None = None) -> list[dict[str, Any]]:
     Returns list of flagged skills (crossed threshold).
     """
     if db_path is None:
-        db_path = os.path.expanduser("~/.hermes-dev/cache/selection_evaluation.db")
+        _home = os.environ.get("HERMES_HOME", "").strip() or os.path.expanduser("~/.hermes")
+        db_path = os.path.join(_home, "cache", "selection_evaluation.db")
 
     aggregator = SkillHealthAggregator(db_path)
     return aggregator.aggregate()
