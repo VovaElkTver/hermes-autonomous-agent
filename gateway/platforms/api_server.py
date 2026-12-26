@@ -1095,6 +1095,120 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         except Exception:
             return 0
 
+    def _concurrency_limited_response(self):
+        """429 when the concurrent-run cap is reached (0 disables), else None. Uses the same
+        adapter-owned work count as shutdown draining (admitted requests included)."""
+        limit = self._max_concurrent_runs
+        if limit <= 0:
+            return None
+        inflight = self.active_agent_work_count()
+        # The current request's own reservation must not consume its last available slot.
+        reservation = _api_agent_request_reservation.get()
+        if reservation and reservation["active"]:
+            inflight -= 1
+        if inflight >= limit:
+            return _error_response(
+                f"Too many concurrent runs (max {limit})", 429, err_type="rate_limit_error",
+                code="rate_limit_exceeded", headers={"Retry-After": "1"})
+        return None
+
+    def _track_background_task(self, task, *, tolerate_missing: bool = False) -> None:
+        """Register a task in ``_background_tasks`` (tolerates test doubles) with auto-discard.
+        ``tolerate_missing`` also swallows AttributeError from the whole registration;
+        the run/sweep paths only tolerate an unhashable task."""
+        if tolerate_missing:
+            with suppress(TypeError, AttributeError):
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+            return
+        with suppress(TypeError):
+            self._background_tasks.add(task)
+        if hasattr(task, "add_done_callback"):
+            task.add_done_callback(self._background_tasks.discard)
+
+    def _turn_runtime_metadata(
+        self, agent: Any, *, route: Optional[dict[str, Any]], requested_runtime: Optional[dict[str, Any]],
+        route_source: str, confirmed_runtime_lock: bool) -> dict[str, Any]:
+        """Sanitized actual-vs-requested runtime for a finished turn; raises RuntimeError when a
+        confirmed model lock's provider/model differs from what the agent actually ran with."""
+        runtime = dict(getattr(agent, "_hermes_api_runtime", {}) or {})
+        raw_provider = getattr(agent, "provider", "")
+        raw_model = getattr(agent, "model", "")
+        actual_provider = self._clean_runtime_id(raw_provider, max_len=80) if isinstance(raw_provider, str) else ""
+        actual_model = self._clean_runtime_id(raw_model) if isinstance(raw_model, str) else ""
+        resolved_provider = self._clean_runtime_id(runtime.get("provider"), max_len=80)
+        for key, actual in (("provider", actual_provider), ("model", actual_model)):
+            if actual:
+                runtime[key] = actual
+            else:
+                runtime.setdefault(key, "")
+        route = route or {}
+        requested_runtime = requested_runtime or {}
+        if confirmed_runtime_lock:
+            requested_provider = self._clean_runtime_id(
+                route.get("provider") or requested_runtime.get("provider"), max_len=80)
+            expected_provider = self._clean_runtime_id(
+                resolved_provider or requested_provider, max_len=80)
+            expected_model = self._clean_runtime_id(route.get("model") or requested_runtime.get("model"))
+            if (expected_provider and actual_provider != expected_provider) or (
+                    expected_model and actual_model != expected_model):
+                raise RuntimeError(
+                    "confirmed model lock runtime mismatch: "
+                    f"expected provider={requested_provider or expected_provider or '<unspecified>'} "
+                    f"model={expected_model or '<unspecified>'}; "
+                    f"actual provider={actual_provider or '<unknown>'} "
+                    f"model={actual_model or '<unknown>'}")
+        if requested_runtime:
+            model, provider = self._requested_ids(requested_runtime)
+            runtime["requested"] = {"provider": provider, "model": model}
+        runtime["route_source"] = route_source or runtime.get("route_source") or "global"
+        return self._sanitize_runtime_metadata(
+            runtime=runtime, requested_runtime=requested_runtime or None, route_source=route_source or "global",
+            model_lock=("confirmed" if confirmed_runtime_lock else ""))
+
+    def _finish_turn_result(
+        self, agent: Any, result: Any, session_id: Optional[str], *, route, requested_runtime, route_source,
+        confirmed_runtime_lock: bool) -> tuple:
+        """Attach usage, effective session id, ``_compressed`` and runtime metadata to a finished turn."""
+        usage = {"input_tokens": getattr(agent, "session_prompt_tokens", 0) or 0,
+                 "output_tokens": getattr(agent, "session_completion_tokens", 0) or 0,
+                 "total_tokens": getattr(agent, "session_total_tokens", 0) or 0}
+        # Effective session id lets callers track compression-triggered rotations.
+        _eff_sid = getattr(agent, "session_id", session_id)
+        if isinstance(_eff_sid, str) and _eff_sid:
+            result["session_id"] = _eff_sid
+        # _compressed tells _build_response_conversation_history to store the compacted
+        # transcript as-is (rotation changes session_id; in-place compaction sets a flag).
+        _session_rotated = isinstance(_eff_sid, str) and isinstance(session_id, str) and _eff_sid != session_id
+        if getattr(agent, "_last_compaction_in_place", False) or _session_rotated:
+            result["_compressed"] = True
+        if requested_runtime or route or confirmed_runtime_lock or (route_source and route_source != "global"):
+            runtime = self._turn_runtime_metadata(
+                agent, route=route, requested_runtime=requested_runtime,
+                route_source=route_source, confirmed_runtime_lock=confirmed_runtime_lock)
+            if isinstance(result, dict):
+                result["runtime"] = runtime
+            usage["runtime"] = runtime
+        return result, usage
+
+    @staticmethod
+    def _bind_api_server_session(
+        *, chat_id: str = "", session_key: str = "", session_id: str = "", profile: str = "",
+        session_history_delivery: str = "") -> list:
+        """Bind an API turn with push disabled and history delivery default-denied.
+
+        Only routes whose continuation reads SessionDB may pass "1". An omitted
+        declaration or fingerprint-derived identity keeps delegation synchronous.
+
+        ``profile`` is the ``/p/<profile>/`` prefix serving the request (``""`` = default). It must
+        reach ``HERMES_SESSION_PROFILE``: the persistent-Docker container key is derived from it, so an
+        unbound profile collapses every profile's turns onto the default sandbox (#96370)."""
+        from gateway.session_context import set_session_vars
+        return set_session_vars(
+            platform="api_server", chat_id=chat_id, session_key=session_key, session_id=session_id,
+            profile=profile, async_delivery=False, scheduled_session="",
+            session_history_delivery=session_history_delivery)
+
     def interrupt_active_runs(self, reason: str) -> int:
         """Interrupt every adapter-owned agent during shutdown (they are not in
         ``GatewayRunner._running_agents``): exactly the set the drain waits on. Returns count."""
