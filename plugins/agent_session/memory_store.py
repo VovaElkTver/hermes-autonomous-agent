@@ -95,7 +95,7 @@ class LanceDBMemoryStore:
             "message_uids": message_uids,
             "children": children or [],
             "session_id": session_id,
-            "metadata": json.dumps(metadata or {}, ensure_ascii=False),
+            "metadata": json.dumps(metadata or {}, ensure_ascii=False, default=str),
         }
 
         self.table.add([row])
