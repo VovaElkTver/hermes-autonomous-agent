@@ -39,7 +39,7 @@ _FALLBACK = {
         "/home/qwen/.hermes": "rtx5090",
     },
     "exclusive_roots": {
-        "rtx5000": ["/home/qwen/.hermes-dev", "/home/qwen/hermes-autonomous-agent-next"],
+        "rtx5000": ["/home/qwen/.hermes-dev", "/home/qwen/rtx5000-runtime"],
         "rtx5090": ["/home/qwen/.hermes", "/home/qwen/rtx5090-agent"],
     },
 }

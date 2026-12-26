@@ -2,7 +2,7 @@
 #
 # Verified from systemd units 19.12 (not guessed):
 #   rtx5000: hermes-gateway-dev.service → HERMES_HOME=/home/qwen/.hermes-dev,
-#            ExecStart=/home/qwen/hermes-autonomous-agent-next/venv/bin/python
+#            ExecStart=/home/qwen/rtx5000-runtime/.hermes/bin/hermes  (26.12: рантайм переехал из -next)
 #   rtx5090: hermes-gateway.service → HERMES_HOME=/home/qwen/.hermes,
 #            ExecStart=/home/qwen/rtx5090-agent/.hermes/bin/hermes-venv
 #
@@ -24,7 +24,7 @@ identity_by_hermes_home:
 exclusive_roots:
   rtx5000:
     - /home/qwen/.hermes-dev
-    - /home/qwen/hermes-autonomous-agent-next
+    - /home/qwen/rtx5000-runtime
   rtx5090:
     - /home/qwen/.hermes
     - /home/qwen/rtx5090-agent
