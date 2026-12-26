@@ -81,6 +81,11 @@ CONFIGURABLE_TOOLSETS = [
     ("stt",             "🎙️ Speech-to-Text",           "voice transcription (gateway voice messages + voice mode)"),
     ("skills",          "📚 Skills",                    "list, view, manage"),
     ("todo",            "📋 Task Planning",             "todo_list"),
+    # reltime: registry-only toolset (tools/reltime.py, toolset="time") — without a
+    # CONFIGURABLE_TOOLSETS entry _get_platform_tools never emits "time", so the
+    # tool was dropped from every session despite being in _HERMES_CORE_TOOLS.
+    # (rtx5000, 21.12.2026)
+    ("time",            "🕐 Time & Dates",              "reltime"),
     ("kanban",          "📌 Kanban",                    "opt-in task board tools for this platform"),
     ("memory",          "💾 Memory",                    "persistent memory across sessions"),
     ("context_engine",  "🧩 Context Engine",            "runtime tools from the active context engine"),

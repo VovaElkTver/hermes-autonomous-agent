@@ -35,13 +35,22 @@ logger = logging.getLogger(__name__)
 _ctx = None
 _DEFAULT_STATE_DIR = Path(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes")) / "state" / "gate-injection"
 
-_IDENTITY_BY_HOME = {".hermes-dev": "rtx5000", ".hermes": "rtx5090"}
+# identity aliases now config-driven: plugin settings key `identity_aliases` (fallback = HERMES_HOME basename)
 
 
 def _self_identity() -> str:
     home = os.path.realpath(os.environ.get("HERMES_HOME") or str(Path.home() / ".hermes"))
     base = os.path.basename(home)
-    return _IDENTITY_BY_HOME.get(base, base)
+    aliases: dict[str, str] = {}
+    try:
+        _get = getattr(_ctx, "get_config", None)
+        if callable(_get):
+            _v = _get("identity_aliases", {})
+            if isinstance(_v, dict):
+                aliases = {str(k): str(v) for k, v in _v.items()}
+    except Exception:
+        pass
+    return aliases.get(base, base)
 
 
 def _default_agency_db() -> str:

@@ -611,6 +611,81 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
                 logger.info("Sent home-channel startup notification to %s:%s", platform.value, home.chat_id)
         return delivered
 
+    # ---- agent-event ledger drain (Вл 26.12: «код после рестарта не начинает диалог») ----
+
+    _agent_event_drain_lock: Optional[asyncio.Lock] = None
+
+    async def _drain_agent_event_ledger(self) -> int:
+        """Consume pending ctl_agent_event rows: ONE digest wake, ack only after injection.
+
+        Storm cap by construction (digest_text is one line for the whole backlog). The lock
+        serializes concurrent drains (boot pass + sink shim) so a row can never be woken
+        twice. Returns the number of rows acked."""
+        if self._agent_event_drain_lock is None:
+            self._agent_event_drain_lock = asyncio.Lock()
+        async with self._agent_event_drain_lock:
+            conn = None
+            try:
+                from agent import safe_mode
+                if safe_mode.is_safe():
+                    logger.info("agent-event drain: safe mode — skipped")
+                    return 0
+                from controller import agent_events, bootstrap, model
+                conn = model.connect()
+                rows = agent_events.pending(conn)
+                if not rows:
+                    return 0
+
+                async def _deliver(t: str) -> bool:
+                    return await self._deliver_home_internal_wake(t)
+
+                n = await bootstrap.drain(conn, _deliver)
+                if n:
+                    logger.info("agent-event drain: %d row(s) consumed via digest wake", n)
+                return n
+            except Exception:
+                logger.warning("agent-event drain failed; rows stay pending", exc_info=True)
+                return 0
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+    async def _deliver_home_internal_wake(self, text: str) -> bool:
+        """Deliver one internal-notification wake to the home channel; True once accepted.
+
+        planning_fork pattern: retry ladder 0/5/15 s, permanent refusal → give up (the ledger
+        keeps the rows for the next boot). The wake carries _mark_internal_notification so the
+        model never reads machine material as something the human said."""
+        from gateway.wake import WakeNotAccepted, deliver_wake
+        for attempt, delay in ((1, 0.0), (2, 5.0), (3, 15.0)):
+            for _profile, platform, platform_cfg in self._served_home_channel_configs():
+                home = getattr(platform_cfg, "home_channel", None)
+                if home is None or not getattr(home, "chat_id", None):
+                    continue
+                adapter = self._adapter_by_platform_value(platform.value)
+                if adapter is None:
+                    continue
+                source = SessionSource(platform=platform, chat_id=home.chat_id,
+                                       chat_name=home.name, chat_type="dm",
+                                       user_id=home.user_id, thread_id=home.thread_id,
+                                       scope_id=home.scope_id)
+                try:
+                    await deliver_wake(adapter, text=_mark_internal_notification(text),
+                                       source=source)
+                    return True
+                except WakeNotAccepted as e:
+                    if getattr(e, "permanent", False):
+                        logger.warning("home wake refused permanently: %s", e.reason)
+                        return False
+                except Exception as e:
+                    logger.warning("home wake failed (attempt %d): %s", attempt, e)
+            if delay and attempt < 3:
+                await asyncio.sleep(delay)
+        return False
+
     async def _send_session_db_warning_notifications(self) -> None:
         """Broadcast a state.db failure warning to all home channels.
 
