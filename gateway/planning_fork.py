@@ -29,6 +29,10 @@ def _planning_fork_cfg(user_config: dict) -> dict:
         "model": str(cfg.get("fork_model") or "").strip() or None,
         "api_key_env": str(cfg.get("fork_api_key_env") or "").strip() or None,
         "max_tokens": int(cfg.get("fork_max_tokens") or 0) or None,
+        # Reasoning-effort override for the fork child ONLY (low/medium/high/none).
+        # Without it the child inherits the session reasoning level, and a thinking
+        # model pays full reasoning tokens on every stage call of the 5-pass plan.
+        "fork_reasoning": str(cfg.get("fork_reasoning") or "").strip() or None,
     }
 
 
@@ -204,6 +208,11 @@ class GatewayPlanningForkMixin:  # composed into GatewayRunner (session plumbing
             runtime_overrides = {"base_url": fcfg["base_url"], "api_key": api_key,
                                  "api_mode": "chat"}
         reasoning_config = self._resolve_session_reasoning_config(source=source, model=model)
+        if fcfg["fork_reasoning"]:
+            from hermes_constants import parse_reasoning_effort
+            _fc = parse_reasoning_effort(fcfg["fork_reasoning"])
+            if _fc is not None:
+                reasoning_config = _fc
 
         def run_sync():
             from agent.planning_coordinator import PLANNING_PURPOSE
