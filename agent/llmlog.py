@@ -6,7 +6,9 @@ gateway turn path calls ``capture_turn`` after ``agent:end`` (off the event
 loop via ``asyncio.to_thread``); everything here fails closed and silent:
 capture errors must never break a chat turn.
 
-Storage lives in its own sqlite file (~/.hermes/llmlog.db) so the heavy
+Storage lives in its own sqlite file ``$HERMES_HOME/llmlog.db`` (the default
+home is ``~/.hermes`` on Linux/macOS and ``%LOCALAPPDATA%\\hermes`` on Windows)
+so the heavy
 reasoning blobs never bloat state.db and can be retained/pruned on their own
 schedule. The reasoning text arrives already normalized
 (``agent_result["last_reasoning"]``, produced by agent/turn_finalizer.py);
