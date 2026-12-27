@@ -8,7 +8,8 @@ This module is the consequence side of the skill-health feedback loop:
 
 Doctrine (Вл 12.12):
 - Cadence: ticker-based 15s (through ctl_followup already wired)
-- LLM endpoint: fleet default .100:8002 (qwen4); env HERMES_CURATOR_* or config curator.* override
+- LLM endpoint: env HERMES_CURATOR_* > config curator.health_llm.* > disabled (no
+  host pins in code; see tests/gateway/test_curator_endpoint_portability.py)
 - Evidence limit: 50 rows from selection_log
 - Confidence threshold: log ALL proposals (unaccepted for future analysis)
 - Ledger location: $HERMES_HOME/skills/.curator_ledger.jsonl
@@ -32,11 +33,41 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Fleet default (gpu-gate .100:8002). NEVER pin a deploy-specific host here again:
-# these are only last-resort fallbacks. Resolution order = env > config > this.
-DEFAULT_LLM_ENDPOINT = "http://192.168.9.100:8002/v1/chat/completions"
-DEFAULT_LLM_MODEL = "qwen4"
+# Resolution order = env (HERMES_CURATOR_*) > config (curator.health_llm.*) > ""
+# (disabled). Never pin a deploy-specific host here again: endpoints belong to
+# configuration so every node pulling the update stays portable.
+DEFAULT_LLM_ENDPOINT = ""
+DEFAULT_LLM_MODEL = ""
 LLM_TIMEOUT_S = 30
+
+
+def _resolved_pair() -> tuple[str, str]:
+    """env > config WITHOUT any code-level fallback; import-time contract."""
+    from hermes_cli.config import cfg_get, load_config_readonly
+
+    try:
+        cfg = load_config_readonly()
+    except Exception:
+        cfg = {}
+    endpoint = (
+        os.environ.get("HERMES_CURATOR_ENDPOINT")
+        or cfg_get(cfg, "curator", "health_llm", "endpoint")
+        or ""
+    )
+    model = (
+        os.environ.get("HERMES_CURATOR_MODEL")
+        or cfg_get(cfg, "curator", "health_llm", "model")
+        or ""
+    )
+    return str(endpoint), str(model)
+
+
+LLM_ENDPOINT, LLM_MODEL = _resolved_pair()
+
+
+def _llm_configured() -> bool:
+    """True only when the deployment actually pointed us at an LLM."""
+    return bool(LLM_ENDPOINT)
 
 
 def _llm_settings() -> tuple[str, str, int]:
@@ -233,6 +264,11 @@ def run_curator_pass(state_db_path: str, selection_db_path: str) -> int:
     Returns:
         number of events processed (acked)
     """
+    if not _llm_configured():
+        # Portability contract: unconfigured deployment = deterministic no-op.
+        # Events stay 'pending' so a later configured pass can pick them up.
+        logger.info("Curator pass: LLM endpoint not configured, skipping")
+        return 0
     conn = sqlite3.connect(state_db_path)
     conn.row_factory = sqlite3.Row
     

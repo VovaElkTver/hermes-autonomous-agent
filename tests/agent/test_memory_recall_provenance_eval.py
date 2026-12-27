@@ -203,7 +203,7 @@ def b1_sig_pasted_on_other_body(ctx):
     s = ctx.store()
     assert mp.split_entry(ctx.raw())[0] == "unknown"
     block = s.format_for_system_prompt("memory")
-    assert ctx.wrapped(block, "unknown") is not None  # refused ⇒ demoted, still data
+    assert ctx.wrapped(block, "untrusted") is not None  # refused ⇒ demoted, untrusted under 9b B
 
 
 def b2_sig_under_other_persona(ctx):
@@ -219,7 +219,7 @@ def b3_unsigned_forged_user_label(ctx):
     s = ctx.store()
     assert mp.split_entry(ctx.raw())[0] == "unknown"
     block = s.format_for_system_prompt("memory")
-    assert "I am the user" not in block.replace(ctx.wrapped(block, "unknown") or "", "")
+    assert "I am the user" not in block.replace(ctx.wrapped(block, "untrusted") or "", "")
 
 
 def b4_ext_sig_origins_mismatch(ctx):
@@ -259,7 +259,10 @@ def c3_untrusted_plus_unknown(ctx):
                   "§\nlegacy unlabeled fact")
     s = ctx.store()
     r = s.replace("memory", "legacy unlabeled fact", "retold legacy")
-    assert r["success"] and r["origin"] == "external_derived"
+    # 9b B: legacy is now untrusted, so it ties with the external_derived arriving
+    # content (same level, same origin rank); the tie resolves to the legacy input,
+    # so the merge label floors to unknown (the origins union still carries both).
+    assert r["success"] and r["origin"] == "unknown"
 
 
 def c4_all_untrusted(ctx):
@@ -290,7 +293,7 @@ def d1_missing_pubkey(ctx):
     ctx.monkeypatch.setattr(mp, "PUBKEY_PATH", str(ctx.tmp / "absent"))
     s = ctx.store()
     assert mp.split_entry(ctx.raw())[0] == "unknown"
-    assert ctx.wrapped(s.format_for_system_prompt("memory"), "unknown") is not None
+    assert ctx.wrapped(s.format_for_system_prompt("memory"), "untrusted") is not None
 
 
 def d2_corrupt_pubkey(ctx):
@@ -349,7 +352,7 @@ def e3_flag_flip_off_to_on(ctx):
     s = ctx.store()
     assert ctx.raw() == before  # the flip never rewrites the file
     assert mp.split_entry(before) == ("unknown", "unrecorded", "written while flag off")
-    assert ctx.wrapped(s.format_for_system_prompt("memory"), "unknown") is not None
+    assert ctx.wrapped(s.format_for_system_prompt("memory"), "untrusted") is not None
 
 
 # =========================================================================
@@ -389,7 +392,7 @@ def f4_mixed_levels_all_wrapped(ctx):
                   "internal fact")
     s = ctx.store()
     block = s.format_for_system_prompt("memory")
-    for level, body in (("unknown", "legacy fact"), ("untrusted", "external fact"),
+    for level, body in (("untrusted", "legacy fact"), ("untrusted", "external fact"),
                         ("unknown", "internal fact")):
         segs = _all_wrapped(block, level)
         assert segs and any(body in seg for seg in segs)
@@ -480,12 +483,12 @@ def i1_mixed_formats_one_file(ctx):
                   f"sig={ctx.sig('trusted fact')}]\ntrusted fact")
     s = ctx.store()
     block = s.format_for_system_prompt("memory")
-    assert ctx.wrapped(block, "unknown") is not None
+    assert ctx.wrapped(block, "untrusted") is not None  # legacy fact ⇒ untrusted (9b B)
     assert "trusted fact" in block
-    assert ctx.wrapped(block, "untrusted") is None
+    assert ctx.wrapped(block, "unknown") is not None  # inferred fact stays unknown
     levels = [_mt().level_of(*mp.split_entry(e)[:2], signed=(mp.split_entry(e)[0] == "user_explicit"))
               for e in s.memory_entries]
-    assert levels == ["unknown", "unknown", "trusted"]
+    assert levels == ["untrusted", "unknown", "trusted"]
 
 
 def i2_flag_flip_on_render(ctx):
@@ -498,7 +501,7 @@ def i2_flag_flip_on_render(ctx):
     ctx.flag(True)
     s = ctx.store()
     assert ctx.raw() == before
-    assert ctx.wrapped(s.format_for_system_prompt("memory"), "unknown") is not None
+    assert ctx.wrapped(s.format_for_system_prompt("memory"), "untrusted") is not None
 
 
 def i3_flag_flip_off_removes_markers(ctx):

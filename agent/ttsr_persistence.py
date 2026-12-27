@@ -172,4 +172,3 @@ class TtsrPersistence:
         """
         # Currently: no-op (injected state survives)
         # Future: could reset timeout counters, etc.
-        pass

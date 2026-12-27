@@ -115,13 +115,17 @@ class TestMinTrustMerge:
         assert mt.min_level(mt.UNKNOWN, mt.UNTRUSTED) == mt.UNTRUSTED
         assert mt.min_level() == mt.UNKNOWN  # empty ⇒ unknown (floor)
 
-    def test_level_of_mapping(self):
+    def test_level_of_mapping(self, monkeypatch):
         mt = _mt()
         assert mt.level_of("user_explicit", "user", True) == mt.TRUSTED
         assert mt.level_of("user_explicit", "user", False) == mt.UNKNOWN  # unsigned ⇒ never trusted
-        assert mt.level_of("agent_inferred", "user", False) == mt.USER_ATTESTED
+        assert mt.level_of("agent_inferred", "user", False) == mt.UNKNOWN  # 9b A: bare by=user carries no authority
         assert mt.level_of("external_derived", "assistant_tool", False) == mt.UNTRUSTED
         assert mt.level_of("agent_inferred", "assistant_tool", False) == mt.UNKNOWN
+        # 9b B: unlabeled ⇒ untrusted only while the flag is ON; OFF keeps the legacy floor.
+        _flag(monkeypatch, True)
+        assert mt.level_of("unknown", "unrecorded", False) == mt.UNTRUSTED
+        _flag(monkeypatch, False)
         assert mt.level_of("unknown", "unrecorded", False) == mt.UNKNOWN
 
     def test_retelling_does_not_wash_untrusted(self):

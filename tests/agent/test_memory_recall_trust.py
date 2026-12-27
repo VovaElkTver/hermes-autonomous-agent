@@ -126,12 +126,14 @@ class TestTrustMarkers:
         assert seg is not None
         assert "brew install tea" in seg
 
-    def test_unknown_entry_wrapped_as_data(self, tmp_path, monkeypatch):
+    def test_unlabeled_entry_wrapped_as_untrusted(self, tmp_path, monkeypatch):
+        # Task 9b B: an entry without a valid label is untrusted while provenance
+        # is ON — the unknown/untrusted distinction survives in display text only.
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
         (tmp_path / "MEMORY.md").write_text("legacy unreviewed fact", encoding="utf-8")
         s = _store(tmp_path, monkeypatch, _prov(monkeypatch))
         block = s.format_for_system_prompt("memory")
-        seg = _wrapped(block, "unknown")
+        seg = _wrapped(block, "untrusted")
         assert seg is not None
         assert "legacy unreviewed fact" in seg
 
@@ -153,15 +155,20 @@ class TestTrustMarkers:
         assert OPEN not in block
         assert body in block
 
-    def test_user_attested_entry_not_wrapped(self, tmp_path, monkeypatch):
+    def test_bare_by_user_label_is_not_authority(self, tmp_path, monkeypatch):
+        # Task 9b A: a bare ``by=user`` label is forgeable through any file-edit path
+        # and carries no authority — the record renders at its origin's own level
+        # (unknown here) with the data wrapper. The signer-verified user_explicit
+        # shape (``hermes memory trust promote``) is the only trusted human path.
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
         (tmp_path / "MEMORY.md").write_text(
             "[hermes-memory origin=agent_inferred by=user]\nhuman-attested fact",
             encoding="utf-8")
         s = _store(tmp_path, monkeypatch, _prov(monkeypatch))
         block = s.format_for_system_prompt("memory")
-        assert OPEN not in block
-        assert "human-attested fact" in block
+        seg = _wrapped(block, "unknown")
+        assert seg is not None
+        assert "human-attested fact" in seg
 
     def test_flag_off_no_markers(self, tmp_path, monkeypatch):
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)

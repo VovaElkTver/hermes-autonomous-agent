@@ -101,12 +101,11 @@ def test_a_probe_thread_that_cannot_start_does_not_park_the_check(monkeypatch):
 
 
 def test_an_uncached_check_answers_for_its_own_caller_while_another_runs(monkeypatch):
-    """``no_cache_check_fn`` probes may answer per caller context (Kanban refuses a delegated child),
-    so a concurrent caller must never inherit another caller's verdict."""
+    """``no_cache_check_fn`` probes may answer per caller context (a delegated child must not
+    inherit the parent's verdict), so a concurrent caller never inherits another caller's verdict."""
     from contextlib import nullcontext
 
-    from agent.delegation_context import delegated_child_context
-    from tools import kanban_tools
+    from agent.delegation_context import delegated_child_context, is_delegated_child_context
 
     entered, release, results = threading.Event(), threading.Event(), {}
 
@@ -116,13 +115,17 @@ def test_an_uncached_check_answers_for_its_own_caller_while_another_runs(monkeyp
             assert release.wait(5)
         return True
 
-    monkeypatch.setattr(kanban_tools, "_profile_has_kanban_toolset", configured_profile)
-    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
+    @registry_module.no_cache_check_fn
+    def per_caller_probe() -> bool:
+        if is_delegated_child_context():
+            return False
+        return configured_profile()
+
     # The parent's probe is held until the child has answered: give it a budget a loaded runner
     # cannot exhaust (the file's 0.3 s default is for the wedged-probe tests).
     monkeypatch.setattr(registry_module, "_CHECK_FN_PROBE_TIMEOUT_SECONDS", 10.0)
     reg = ToolRegistry()
-    _register(reg, "kanban_probe", kanban_tools._check_kanban_mode)
+    _register(reg, "kanban_probe", per_caller_probe)
 
     def build(name, child):
         with delegated_child_context() if child else nullcontext():

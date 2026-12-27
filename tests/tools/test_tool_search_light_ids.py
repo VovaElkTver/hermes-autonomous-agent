@@ -62,6 +62,37 @@ class TestLightRung:
             assert len(hint) <= tsc.LIGHT_HINT_MAX_CHARS + 1  # +1 for the ellipsis
         assert "parameters" not in text  # no schemas, ever
 
+    def test_light_rung_preserves_visible_tool_set(self, monkeypatch):
+        # task 10b П2: the light rung shrinks descriptions only — the visible
+        # tool-name set is identical to the flag-off "full" listing, byte for byte.
+        import tools.tool_search_catalog as tsc
+
+        def _listing(on: bool, max_tokens: int):
+            monkeypatch.setattr(tsc, "light_ids_enabled", lambda: on)
+            return tsc.build_catalog_listing_with_form(_catalog(), max_tokens=max_tokens)
+
+        def _names(text: str) -> set:
+            return {ln[2:].split(":", 1)[0].strip()
+                    for ln in text.splitlines() if ln.startswith("- ")}
+
+        names = {td["function"]["name"] for td in _catalog()}
+        light = None
+        for mt in range(50, 800):
+            text, form = _listing(True, mt)
+            if form == "light":
+                light = text
+                break
+        assert light is not None, "no budget produced the light form"
+        full = None
+        for mt in range(50, 4000):
+            text, form = _listing(False, mt)
+            if form == "full":
+                full = text
+                break
+        assert full is not None, "no budget produced the full form"
+        assert _names(light) == names
+        assert _names(full) == names
+
     def test_flag_off_ladder_bytes_unchanged(self, monkeypatch):
         import tools.tool_search_catalog as tsc
 

@@ -37,24 +37,32 @@ def _fresh_warning_latch():
 
 
 def test_seeded_plugin_platform_rows_log_nothing_on_schema_build(caplog):
-    """The kanban gate runs on every schema build and skills scan and resolves every saved row."""
+    """Resolving every saved platform_toolsets row (schema build, skills scan) logs no #38798
+    errors while only installer-seeded rows are present."""
+    import hermes_cli.tools_config as tc
+    from hermes_cli.config import read_raw_config
     from hermes_constants import get_hermes_home
-    from tools.kanban_tools import _profile_has_kanban_toolset
 
     _write_config(get_hermes_home(), _SEEDED_ROWS)
+    config = read_raw_config()
     with caplog.at_level(logging.WARNING, logger="hermes_cli.tools_config"):
-        _profile_has_kanban_toolset()
+        for platform in _SEEDED_ROWS:
+            tc._get_platform_tools(config, platform)
 
     assert _toolset_errors(caplog) == []
 
 
 def test_invalid_plugin_platform_row_still_warns(caplog):
+    import hermes_cli.tools_config as tc
+    from hermes_cli.config import read_raw_config
     from hermes_constants import get_hermes_home
-    from tools.kanban_tools import _profile_has_kanban_toolset
 
-    _write_config(get_hermes_home(), {"cli": ["hermes-cli"], "teams": ["hermes-tems"]})
+    rows = {"cli": ["hermes-cli"], "teams": ["hermes-tems"]}
+    _write_config(get_hermes_home(), rows)
+    config = read_raw_config()
     with caplog.at_level(logging.WARNING, logger="hermes_cli.tools_config"):
-        _profile_has_kanban_toolset()
+        for platform in rows:
+            tc._get_platform_tools(config, platform)
 
     errors = _toolset_errors(caplog)
     assert len(errors) == 1 and "'teams'" in errors[0] and "hermes-tems" in errors[0], errors
