@@ -19,8 +19,16 @@ Each rule carries ``origin='seed-migrated:<module>'``.
 
 from __future__ import annotations
 
+import re
+
 from agent import context_steer
-from agent.steering_rules import Rule, SCOPE_PRE_API, SCOPE_TOOL_BATCH, SteeringState
+from agent.steering_rules import (
+    Rule,
+    SCOPE_PRE_API,
+    SCOPE_TOOL_BATCH,
+    SteeringState,
+    rule_overrides,
+)
 
 
 # ── steer-repeat (seed-migrated: agent/steer_repeat.py) ─────────────────────
@@ -115,7 +123,106 @@ BUDGET_WRAPUP_RULE = Rule(
 )
 
 
-SEED_RULES: tuple[Rule, ...] = (STEER_REPEAT_RULE, BUDGET_WRAPUP_RULE)
+# ── retry-with-diff (new: advisor proposal, vovak 25.12) ────────────────────
+# Extends steer-repeat's fingerprint logic to the "same call failed twice" case:
+# steer-repeat only fires at threshold on the lowest streak; this one catches
+# a blind retry early and points at changing the arguments.
+
+def _retry_with_diff_when(state: SteeringState) -> bool:
+    if not context_steer.enabled():
+        return False
+    if rule_overrides("retry-with-diff").get("enabled") is not True:
+        return False  # per-rule default OFF — inert until explicitly enabled
+    streaks = state.failure_streaks()
+    return any(v >= 2 for v in streaks.values())
+
+
+def _retry_with_diff_signature(state: SteeringState) -> str:
+    # Fingerprint = the worst offender, so each distinct failing call gets its
+    # own cooldown window and a new failing call fires immediately.
+    streaks = state.failure_streaks()
+    if not streaks:
+        return "retry-with-diff:none"
+    key = max(streaks.items(), key=lambda kv: kv[1])[0]
+    return f"retry-with-diff:{key}"
+
+
+def _retry_with_diff_text(state: SteeringState) -> str | None:
+    streaks = state.failure_streaks()
+    if not streaks:
+        return None
+    key = max(streaks.items(), key=lambda kv: kv[1])[0]
+    tool, _, args_hash = key.partition(":")
+    return (
+        "[hermes-steer] Этот же вызов уже падал. Не повторяй вслепую: измени "
+        "аргументы/путь или проверь предусловие перед следующим вызовом."
+        f" (tool={tool})"
+    )
+
+
+RETRY_WITH_DIFF_RULE = Rule(
+    id="retry-with-diff",
+    kind="repeat-failure-early",
+    scope=SCOPE_TOOL_BATCH,
+    when=_retry_with_diff_when,
+    text=_retry_with_diff_text,
+    level="trusted",
+    priority=90,
+    signature=_retry_with_diff_signature,
+    origin="advisor:vovak-2026-12-25",
+)
+
+
+# ── verify-before-declare (new: advisor proposal, vovak 25.12) ──────────────
+# Intra-turn companion of gateway/emotion_trigger.py: when the newest assistant
+# message asserts completion without a single tool result in the turn, remind
+# to run a verification call first.
+
+_VERIFY_PHRASES = ("готово", "сделано", "работает", "завершено", "done")
+
+
+def _verify_before_declare_when(state: SteeringState) -> bool:
+    if not context_steer.enabled():
+        return False
+    if rule_overrides("verify-before-declare").get("enabled") is not True:
+        return False  # per-rule default OFF — inert until explicitly enabled
+    msgs = state.messages
+    if not msgs or msgs[-1].get("role") != "assistant":
+        return False
+    content = str(msgs[-1].get("content") or "").lower()
+    if not any(phrase in content for phrase in _VERIFY_PHRASES):
+        return False
+    # zero tool results in this turn
+    return not any(m.get("role") == "tool" for m in reversed(msgs))
+
+
+def _verify_before_declare_text(state: SteeringState) -> str | None:
+    return (
+        "[hermes-steer] Утверждение о завершении без верифицирующего вызова "
+        "в этом ходу. Прогони проверку (read-back/тест), прежде чем считать "
+        "задачу закрытой."
+    )
+
+
+VERIFY_BEFORE_DECLARE_RULE = Rule(
+    id="verify-before-declare",
+    kind="verify-nudge",
+    scope=SCOPE_PRE_API,
+    when=_verify_before_declare_when,
+    text=_verify_before_declare_text,
+    level="trusted",
+    priority=80,
+    signature=None,
+    origin="advisor:vovak-2026-12-25",
+)
+
+
+SEED_RULES: tuple[Rule, ...] = (
+    STEER_REPEAT_RULE,
+    BUDGET_WRAPUP_RULE,
+    RETRY_WITH_DIFF_RULE,
+    VERIFY_BEFORE_DECLARE_RULE,
+)
 
 
 def rules_for_scope(scope: str) -> list[Rule]:
