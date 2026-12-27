@@ -118,12 +118,20 @@ def ensure(conn) -> str | None:
     from . import model
 
     wd = workdir_of(c)
-    live = conn.execute(
-        "SELECT count(*) FROM ctl_task WHERE workdir=? AND goal LIKE ?"
+    Path(wd).mkdir(parents=True, exist_ok=True)
+    rows = conn.execute(
+        "SELECT task_id, state FROM ctl_task WHERE workdir=? AND goal LIKE ?"
         " AND state NOT IN ('completed','failed','cancelled')",
         (wd, f"%{MARKER}%"),
-    ).fetchone()[0]
-    if live:
+    ).fetchall()
+    if rows:
+        # Самолечение после апдейта: живой дежурный, севший в draft старым
+        # кодом (до промоушена), доводится до ready штатным переходом.
+        from . import transitions
+        for t in rows:
+            if t["state"] == "draft":
+                transitions.transition(conn, t["task_id"], "ready",
+                                       basis="night-sentinel heal")
         return None
     goal = c["goal"] or _default_goal(c)
     if MARKER not in goal:
@@ -131,6 +139,13 @@ def ensure(conn) -> str | None:
     tid = model.create_task(conn, owner="agent", workdir=wd, goal=goal,
                             project_id="night-sentinel")
     _stamp_contract(conn, tid, c)
+    # Дежурство как один шаг-инструкция: worker получит title брифом
+    # («Controlled step»), как у followup-теней; без шага loop паркирует
+    # задачу в 'blocked: empty plan' сразу после ready->running.
+    model.add_step(conn, tid, "step",
+                   "Ночной дежурный: прогнать steering_audit.py по state.db, "
+                   "сделать ToDo-sweep по ~/.hermes-dev/ToDo.md, сверить "
+                   "незакрытые claims; итог — одним сообщением владельцу.")
     # draft -> ready немедленно (предикат уже в контракте): «вечная» задача не
     # требует продюсера; guards отработают штатно, wake.notify() разбудит тикер.
     from . import transitions
