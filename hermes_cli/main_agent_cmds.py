@@ -279,6 +279,10 @@ def _cmd_memory_trust(args):
         print(f"\n  Unlabeled {target} entries:")
         for row in rows:
             print(f"    [{row['index']}] {row['body']}")
+        from agent.memory_provenance import enabled as _prov_enabled
+        if _prov_enabled():
+            print("\n  Note: unlabeled entries are treated as UNTRUSTED while memory")
+            print("  provenance is enabled (task 9b B) — promote only after review.\n")
         print("\n  Promote with: hermes memory trust promote --target "
               f"{target} --match \"<body substring>\"\n")
         return

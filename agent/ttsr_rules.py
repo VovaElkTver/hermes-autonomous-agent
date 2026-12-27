@@ -183,7 +183,6 @@ class TtsrRegistry:
         Currently no-op, but provides hook for future per-turn logic.
         """
         # Future: could reset timeout counters, etc.
-        pass
 
     def record_injection(self, rule_name: str, turn: int) -> None:
         """Record that a rule was injected.
@@ -277,7 +276,7 @@ class TtsrRegistry:
         return False
 
     @classmethod
-    def from_config(cls, config: dict[str, Any]) -> "TtsrRegistry":
+    def from_config(cls, config: dict[str, Any]) -> TtsrRegistry:
         """Build registry from config dict.
 
         Args:

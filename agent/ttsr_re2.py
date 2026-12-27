@@ -16,7 +16,7 @@ logger = logging.getLogger("agent.ttsr_re2")
 
 # Try to import RE2
 try:
-    import google.re2 as re2
+    from google import re2
 
     RE2_AVAILABLE = True
     logger.info("RE2 adapter available (google.re2)")

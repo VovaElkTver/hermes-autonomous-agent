@@ -191,6 +191,34 @@ class TestFailClosedAnchorSelection:
         entry = _signed_with(priv_pem, body)
         assert mp.split_entry(entry)[0] == "user_explicit"
 
+    @pytest.mark.parametrize("corrupt,bypass", [("content", True), ("chmod000", True),
+                                                ("owner", False), ("groupw", False)])
+    def test_corrupted_system_anchor_makes_user_explicit_unreachable(
+            self, tmp_path, monkeypatch, corrupt, bypass):
+        # task 10b П4: every pubkey-corruption variant keeps the provider on the
+        # system slot (fail-closed): no agency/home fall-through, and a signed
+        # entry never reads as user_explicit.
+        pub = tmp_path / "sys.pub"
+        pub.write_bytes(b"not an ed25519 key" if corrupt == "content" else _keypair("sys")[1])
+        if corrupt == "chmod000":
+            os.chmod(pub, 0o000)
+        elif corrupt == "groupw":
+            os.chmod(pub, 0o666)
+        monkeypatch.setattr(mp, "PUBKEY_PATH", str(pub))
+        if bypass:
+            # isolate the variant: hygiene passes, the corruption bites later
+            monkeypatch.setattr(mp, "_pubkey_file_ok", lambda st: True)
+        home = _seed_home(tmp_path, ["probe fact"])
+        _planted_home_key(home, "attacker")
+        (home / "trust" / "agency.marker").write_text("x", encoding="utf-8")
+        provider = ma.select_provider()
+        assert provider.anchor_level() == "system"
+        if not bypass:
+            assert getattr(provider, "untrusted", False) is True
+            assert provider.signing_invocation("promote", "memory", "x") is None
+        entry = _signed_with(_keypair("attacker")[0], "probe fact")
+        assert mp.split_entry(entry)[0] == "unknown"
+
 
 # =========================================================================
 # 3 — home key perms: 0600 + dir hygiene, WARNING on ignore; compare_digest

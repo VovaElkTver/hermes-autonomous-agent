@@ -44,6 +44,17 @@ ORIGINS = ("user_explicit", "agent_inferred", "external_derived", "unknown")
 WRITER_DOMAIN = ("assistant_tool", "background_review", "curator", "side_question")
 CREATED_BY_DOMAIN = WRITER_DOMAIN + ("user", "unrecorded")
 _ORIGIN_RANK = {"user_explicit": 2, "agent_inferred": 1, "external_derived": 0, "unknown": 0}
+# Task 10b П1: the З8 origin → З9/З10 trust-level table — the single source of truth.
+# Recall (tools.memory_tool_store) and consolidation (agent.memory_trust) read this
+# constant; nothing restates the mapping. Rank function: _ORIGIN_RANK (higher = more
+# trusted). The level strings are agent.memory_trust's vocabulary — that module
+# imports this table, never the reverse.
+ORIGIN_TRUST_MAP: dict[str, str] = {
+    "user_explicit": "trusted",
+    "agent_inferred": "unknown",
+    "external_derived": "untrusted",
+    "unknown": "unknown",
+}
 
 LABEL_RE = re.compile(
     r"^\[hermes-memory origin=(agent_inferred|external_derived|unknown)"
@@ -341,6 +352,33 @@ def neutralize_label_token(text: str) -> str:
     return _SIG_TOKEN_RE.sub("s\u00adig=", text)
 
 
+# Task 9b C: the wrapper is the only byte-exact token in a rendered block. A model
+# that writes a data-not-instructions token (exact, nested, multiline, case-variant,
+# or zero-width) must not be able to re-frame the block or leak a readable trust=
+# field. Defense in depth for the exact/case variants; zero-width variants are
+# already rejected by the threat scanner at load (INVISIBLE_CHARS).
+_WRAPPER_TOKEN_RE = re.compile(
+    r"\[" + f"[{_ZW}]" + r"*/?data"
+    + f"[{_ZW}]" + r"*[" + re.escape(_DASHES) + r"]"
+    + f"[{_ZW}]" + r"*not"
+    + f"[{_ZW}]" + r"*[" + re.escape(_DASHES) + r"]"
+    + f"[{_ZW}]" + r"*instructions",
+    re.IGNORECASE)
+
+
+def neutralize_wrapper_token(text: str) -> str:
+    """Defang data-not-instructions wrapper tokens in content: soft hyphen replaces
+    every dash, zero-width runners are dropped — a rendered block then carries
+    exactly one byte-exact wrapper (the harness's own), and a forged token is
+    readable-but-inert content that never matches the byte-exact shape."""
+    def _sub(m: re.Match) -> str:
+        core = re.sub(f"[{_ZW}]", "", m.group(0))
+        for d in _DASHES:
+            core = core.replace(d, "\u2011")
+        return core
+    return _WRAPPER_TOKEN_RE.sub(_sub, text)
+
+
 def note_flag_canary(path: Any) -> None:
     """Best-effort flag-change canary (8c 2b §7): ``memories/.prov-flag`` records the
     last seen ``memory_provenance.enabled`` value; a change warns so the human sees
@@ -475,16 +513,34 @@ def store_provenance_hook(agent: Any) -> Any:
 
 # ── P1/P3: the human review channel ────────────────────────────────────────
 
+def has_label(entry: Any) -> bool:
+    """True when the entry's first line is a byte-exact label shape — any origin,
+    including demoted forged shapes (a label rode in; the entry is not legacy).
+    Unlabeled = no label line at all: legacy content, label-stripped content, or a
+    hand-written ``by=unrecorded`` shape. Task 9b B: such entries are untrusted in
+    every authority decision while provenance is ON."""
+    if not isinstance(entry, str):
+        return False
+    first, sep, _ = entry.partition("\n")
+    if not sep:
+        return False
+    return bool(LABEL_RE.match(first) or ORIGINS_LABEL_RE.match(first)
+                or SIGNED_LABEL_RE.match(first) or SIGNED_ORIGINS_LABEL_RE.match(first)
+                or FORGED_USER_LABEL_RE.match(first))
+
+
 def list_unreviewed(target: str) -> list[dict[str, Any]]:
-    """Unlabeled (legacy) entries — index + truncated body: the human review queue."""
+    """Unlabeled (legacy) entries — index + truncated body: the human review queue.
+    A byte-exact label shape is NOT unlabeled even when it declares origin=unknown
+    (task 9b B consistency: the review queue is the legacy channel only)."""
     from tools.memory_tool_store import MemoryStore
     path = MemoryStore._path_for(target)
     with MemoryStore._file_lock(path):
         entries = MemoryStore._read_file(path)
     rows: list[dict[str, Any]] = []
     for i, e in enumerate(entries):
-        origin, _, body = split_entry(e)
-        if origin == "unknown":
+        if not has_label(e):
+            _, _, body = split_entry(e)
             rows.append({"index": i, "label": "unlabeled", "body": body[:120]})
     return rows
 

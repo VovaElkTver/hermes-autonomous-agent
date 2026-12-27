@@ -22,6 +22,18 @@ logger = logging.getLogger(__name__)
 EMBED_DIM = 2048
 
 
+
+def _json_default_ser(o):
+    """ISO for datetime (the contract consumers parse); repr fallback for the rest.
+
+    Root cause of the episode-drop bug is upstream timestamps arriving as real
+    datetime objects (hierarchical_memory passes window[0]['timestamp']).
+    """
+    import datetime as _dtmod
+    if isinstance(o, (_dtmod.datetime, _dtmod.date, _dtmod.time)):
+        return o.isoformat()
+    return str(o)
+
 class LanceDBMemoryStore:
     """Хранилище иерархической памяти через LanceDB.
 
@@ -95,7 +107,8 @@ class LanceDBMemoryStore:
             "message_uids": message_uids,
             "children": children or [],
             "session_id": session_id,
-            "metadata": json.dumps(metadata or {}, ensure_ascii=False, default=str),
+            "metadata": json.dumps(metadata or {}, ensure_ascii=False,
+                                   default=_json_default_ser),
         }
 
         self.table.add([row])

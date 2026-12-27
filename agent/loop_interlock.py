@@ -110,7 +110,7 @@ def check(
     assistant_message: Any,
     api_call_count: Any,
     messages: list,
-) -> Optional[Dict[str, str]]:
+) -> Optional[dict[str, str]]:
     """Interlock check at the top of a tool round, BEFORE execution.
 
     Returns ``None`` (continue) or ``{"reason", "message"}`` (end the turn).
@@ -151,6 +151,10 @@ def check(
 
 
 __all__ = [
-    "HARD_STOP_CONSECUTIVE", "DEFAULT_BUDGET_MAX_CALLS",
-    "hard_stop_enabled", "budget_enabled", "budget_max_calls", "check",
+    "DEFAULT_BUDGET_MAX_CALLS",
+    "HARD_STOP_CONSECUTIVE",
+    "budget_enabled",
+    "budget_max_calls",
+    "check",
+    "hard_stop_enabled",
 ]

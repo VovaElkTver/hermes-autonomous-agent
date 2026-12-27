@@ -7,8 +7,8 @@ first-seen union, and a signature appears only when EVERY input is validly signe
 AND a signer re-signs the merged body. The model can never set level, origin union,
 or signature — they are function outputs of the input set, audited per merge (П5).
 
-Import direction: this module imports nothing from ``agent.memory_provenance``
-(the store wires both), so there is no cycle.
+Import direction: the origin→level table is read from ``agent.memory_provenance``
+(task 10b П1); that module imports nothing from here, so there is no cycle.
 """
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Optional, Sequence
 
+from agent.memory_provenance import ORIGIN_TRUST_MAP, _ORIGIN_RANK
+
 logger = logging.getLogger("hermes.memory.consolidation")
 
 TRUSTED = "trusted"
@@ -26,9 +28,8 @@ UNKNOWN = "unknown"
 UNTRUSTED = "untrusted"
 LEVELS = (TRUSTED, USER_ATTESTED, UNKNOWN, UNTRUSTED)  # most trusted first
 _LEVEL_RANK = {lv: i for i, lv in enumerate(LEVELS)}
-# Same order as agent.memory_provenance._ORIGIN_RANK — a level tie resolves to the
-# least-trusted origin so a rendered label never overstates.
-_ORIGIN_RANK = {"user_explicit": 2, "agent_inferred": 1, "external_derived": 0, "unknown": 0}
+# _ORIGIN_RANK (imported): a level tie resolves to the least-trusted origin so a
+# rendered label never overstates.
 
 
 @dataclass(frozen=True)
@@ -53,14 +54,25 @@ class MergedRecord:
 
 
 def level_of(origin: str, created_by: str, signed: bool) -> str:
-    """The trust level of one record — a pure function of its verified metadata."""
+    """The trust level of one record — a pure function of its verified metadata.
+    The origin dimension reads agent.memory_provenance.ORIGIN_TRUST_MAP (task 10b П1).
+
+    Authority rule (task 9b A): ``by=user`` label text carries NO authority — a
+    byte-exact label is forgeable through any file-edit path. Only the signer-verified
+    ``user_explicit`` shape (``hermes memory trust promote``) is a structural human
+    path; everything else reads its origin's own level.
+
+    Task 9b B: with provenance ON, an entry WITHOUT a valid label
+    (``unknown``/``unrecorded`` — legacy, label-stripped, or a demoted forgery) is
+    untrusted in every authority decision; removing a label can never raise the
+    level. The unknown/untrusted distinction survives in display text only."""
     if origin == "user_explicit":
         return TRUSTED if signed else UNKNOWN  # unsigned user_explicit never parses (8c strips it)
-    if created_by == "user":
-        return USER_ATTESTED
-    if origin == "external_derived":
-        return UNTRUSTED
-    return UNKNOWN
+    if origin == "unknown" and created_by == "unrecorded":
+        from agent.memory_provenance import enabled  # late import: the test seam patches the module attr
+        if enabled():
+            return UNTRUSTED
+    return ORIGIN_TRUST_MAP[origin]
 
 
 def min_level(*levels: str) -> str:
