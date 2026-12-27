@@ -493,6 +493,10 @@ class Ticker:
             return
         out: dict[str, list] = {}
         try:
+            # Вечный хвостовой дежурный (Вл 27.12): инвариант «минимум одна
+            # отложенная на ночь задача есть всегда» поддерживается кодом.
+            from . import night_sentinel as _ns
+            _ns.ensure_for_scopes(conn)
             for scope in self._open_scopes(conn):
                 perm = model.get_permission(conn, scope)
                 if not perm["enabled"]:
