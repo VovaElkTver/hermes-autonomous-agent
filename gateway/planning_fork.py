@@ -36,6 +36,20 @@ def _planning_fork_cfg(user_config: dict) -> dict:
     }
 
 
+def _work_note_content(name: str, note: str, *, advisory: bool = False) -> str:
+    """Work-note text for the parent-transcript join.
+
+    With ``planning.advisory_note`` on, the plan arrives as an ADVISORY question —
+    the parent LLM weighs whether to adopt it (В. 27.12: «если бы мы начали задачу
+    с такого плана — прислушались бы? И пусть LLM решает»). Default keeps the
+    verbatim work-note byte-identical.
+    """
+    if advisory:
+        return (f"[advisory from branch {name}] Если бы мы начали задачу с такого плана — "
+                f"прислушались бы? Принимай только по обоснованию:\n{note}")[:4800]
+    return f"[work-note from branch {name}] {note}"[:4800]
+
+
 def _branch_console_label(branch_id: str, title: str) -> str:
     """The ``⎇ <name>:`` prefix a planning-fork artifact carries.
 
@@ -121,10 +135,14 @@ class GatewayPlanningForkMixin:  # composed into GatewayRunner (session plumbing
         # durable context join into the PARENT transcript (work-note semantics, no LLM)
         note = result.get("response") or result.get("error") or "(пустой ответ ядра)"
         name = title or branch_id  # friendly console name; hex id only as a fallback
+        advisory = False
+        with contextlib.suppress(Exception):
+            from gateway.run import _load_gateway_config
+            advisory = bool(_planning_fork_cfg(_load_gateway_config()).get("advisory_note"))
         with contextlib.suppress(Exception):
             await self._session_db.append_messages_batch(parent_session_id, [
                 dict(role="user",
-                     content=f"[work-note from branch {name}] {note}"[:4800])])
+                     content=_work_note_content(name, note, advisory=advisory))])
         with contextlib.suppress(Exception):
             await self._session_db.set_branch_status(branch_id, "joined", join_strategy="note")
         # Terminality: release the joined branch's session state (fork-guardrails
