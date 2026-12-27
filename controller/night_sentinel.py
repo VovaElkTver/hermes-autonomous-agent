@@ -87,8 +87,8 @@ def gate(now: float | None = None) -> bool:
 def _default_goal(c: dict) -> str:
     return (
         f"{MARKER} Ночной дежурный: ToDo sweep, steering-audit "
-        f"(~/.hermes-dev/scripts/steering_audit.py), сверка незакрытых claims; "
-        f"бюджет <= {c['max_minutes']} минут; отчёт одним сообщением."
+        f"(~/.hermes-dev/scripts/steering_audit.py), сверка незакрытых "
+        f"claims; отчёт одним сообщением."
     )
 
 
@@ -125,11 +125,12 @@ def ensure(conn) -> str | None:
         (wd, f"%{MARKER}%"),
     ).fetchall()
     if rows:
-        # Самолечение после апдейта: живой дежурный, севший в draft старым
-        # кодом (до промоушена), доводится до ready штатным переходом.
+        # Самолечение после апдейта: живой дежурный, севший в draft или
+        # заблокированный старым кодом ('empty plan' до seeding-фикса),
+        # доводится до ready штатными переходами.
         from . import transitions
         for t in rows:
-            if t["state"] == "draft":
+            if t["state"] in ("draft", "blocked"):
                 transitions.transition(conn, t["task_id"], "ready",
                                        basis="night-sentinel heal")
         return None
