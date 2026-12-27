@@ -96,8 +96,9 @@ def workdir_of(c: dict) -> str:
     wd = c.get("workdir") or ""
     if wd:
         return str(Path(wd).expanduser())
-    home = os.environ.get("HERMES_HOME", "~/.hermes")
-    return str((Path(home).expanduser() / "night-sentinel").resolve())
+    # HERMES_HOME canon (Вл 27.12): no literal ~/.hermes fallback.
+    from hermes_cli.config import get_hermes_home
+    return str((get_hermes_home() / "night-sentinel").resolve())
 
 
 def _next_not_before(conn, c: dict, wd: str, now: float) -> float:
