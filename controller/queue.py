@@ -35,6 +35,7 @@ import uuid
 from . import model
 from . import human_presence
 from . import forecast
+from . import night_sentinel as _night
 
 logger = logging.getLogger(__name__)
 
@@ -212,8 +213,14 @@ def eligible(conn, scope: str, now: float | None = None) -> list[dict]:
         except (TypeError, ValueError):
             pr = 0.0
         # Phase B Task B4: adaptive priority when human is absent.
-        pr, _fc = _apply_human_absence_adjustments(
-            conn, scope, r["task_id"], pr)
+        if _night.is_sentinel(r["goal"]):
+            # Вечный хвостовой дежурный (Вл 27.12): тишина/окно решают, а не
+            # absence-бусты; полоса приоритета зарезервирована в контракте.
+            if r["state"] == "ready" and not _night.gate(now):
+                continue
+        else:
+            pr, _fc = _apply_human_absence_adjustments(
+                conn, scope, r["task_id"], pr)
         out.append({**dict(r), "priority": pr})
     out.sort(key=lambda t: (-t["priority"], t["updated_at"]))
     return out
