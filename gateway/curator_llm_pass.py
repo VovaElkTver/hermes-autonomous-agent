@@ -225,6 +225,18 @@ Propose a fix. Respond in JSON with keys:
         return None
 
 
+# Identity of the default dispatcher at import time. Tests/extensions may
+# monkeypatch module attr `_call_llm_curator`; a non-default object means the
+# caller supplied its own transport, so the pass runs its full flow (including
+# bounded-retry bookkeeping) even when env/config carry no credentials.
+_DEFAULT_LLM_CALL = _call_llm_curator
+
+
+def _llm_dispatch_ready() -> bool:
+    """True when a real or injected LLM dispatcher is available."""
+    return _llm_configured() or _call_llm_curator is not _DEFAULT_LLM_CALL
+
+
 def _append_to_ledger(proposal: dict[str, Any], skill_name: str, evidence_count: int) -> None:
     """Append one proposal to $HERMES_HOME/skills/.curator_ledger.jsonl.
 
@@ -264,9 +276,10 @@ def run_curator_pass(state_db_path: str, selection_db_path: str) -> int:
     Returns:
         number of events processed (acked)
     """
-    if not _llm_configured():
+    if not _llm_dispatch_ready():
         # Portability contract: unconfigured deployment = deterministic no-op.
         # Events stay 'pending' so a later configured pass can pick them up.
+        # (An injected _call_llm_curator counts as configured — see above.)
         logger.info("Curator pass: LLM endpoint not configured, skipping")
         return 0
     conn = sqlite3.connect(state_db_path)
