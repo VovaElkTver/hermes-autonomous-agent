@@ -1683,8 +1683,12 @@ DEFAULT_CONFIG = {
         # HERMES_CURATOR_ENDPOINT/MODEL (env wins over config). Lesson of 1a3cbefdb6: a
         # deploy-specific module constant silently broke every node pulling the update.
         "health_llm": {
-            "endpoint": "http://192.168.9.100:8002/v1/chat/completions",
-            "model": "qwen4",
+            # Portability contract (tests/gateway/test_curator_endpoint_portability.py):
+            # NO host-specific addresses in shipped code. Empty endpoint = curator LLM
+            # pass disabled (runs fail soft). Deployments opt in via env
+            # HERMES_CURATOR_ENDPOINT/MODEL or per-node config here.
+            "endpoint": "",
+            "model": "",
             "timeout_s": 30,
         },
     },
