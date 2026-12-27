@@ -26,9 +26,20 @@ def _reset_contextvars():
         var.set(_UNSET)
 
 
-def test_observed_group_queue_command_wake_returns_to_the_shared_session():
-    from tools.kanban_tools import _resolve_notify_target
+def _notify_target_from_session_env() -> dict:
+    """The kanban notify-subscription resolver was excised with the board: rebuild the same
+    wake-route record (former ``add_notify_sub`` kwargs shape) straight from HERMES_SESSION_*."""
+    return {
+        "platform": get_session_env("HERMES_SESSION_PLATFORM", ""),
+        "chat_id": get_session_env("HERMES_SESSION_CHAT_ID", ""),
+        "chat_type": get_session_env("HERMES_SESSION_CHAT_TYPE") or None,
+        "thread_id": get_session_env("HERMES_SESSION_THREAD_ID") or None,
+        "user_id": get_session_env("HERMES_SESSION_USER_ID") or None,
+        "user_id_alt": get_session_env("HERMES_SESSION_USER_ID_ALT") or None,
+    }
 
+
+def test_observed_group_queue_command_wake_returns_to_the_shared_session():
     adapter = _make_adapter(require_mention=True, allowed_chats=["-100"], group_allowed_chats=["-100"],
                             observe_unmentioned_group_messages=True)
     seen = []
@@ -46,10 +57,10 @@ def test_observed_group_queue_command_wake_returns_to_the_shared_session():
     tokens = runner._set_session_env(build_session_context(event.source, GatewayConfig(), event=event))
     try:
         assert get_session_env("HERMES_SESSION_ACTOR_ID") == "111"
-        target = _resolve_notify_target()
+        target = _notify_target_from_session_env()
     finally:
         runner._clear_session_env(tokens)
-    # The notifier rebuilds the wake route from the saved subscription (kanban_watchers_notifier).
+    # The notifier rebuilds the wake route from the saved subscription (notify-watch notifier).
     wake = SessionSource(platform=adapter.platform, chat_id=target["chat_id"], chat_type=target["chat_type"],
                          thread_id=target["thread_id"], user_id=target["user_id"], user_id_alt=target["user_id_alt"])
     assert build_session_key(wake) == creator_key
