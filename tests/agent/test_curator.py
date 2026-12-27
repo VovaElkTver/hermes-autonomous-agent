@@ -1045,7 +1045,7 @@ def test_threaded_llm_pass_keeps_callers_profile_scope(curator_env, tmp_path, mo
     (profile / "skills").mkdir(parents=True)
     seen = {}
 
-    def _pass(prefix, auto_summary, dry_run, before_names):
+    def _pass(prefix, auto_summary, dry_run, before_names, evidence=None):
         seen["home"] = get_hermes_home()
         seen["secret"] = ss.get_secret("CURATOR_PROBE_KEY")
         return f"{prefix}{auto_summary}; llm: stub", c._llm_meta("stub")
