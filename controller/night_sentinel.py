@@ -78,8 +78,6 @@ def gate(now: float | None = None) -> bool:
         return False
     from . import human_presence
 
-    idle_s = time.time() - (now or time.time()) + time.time()
-    # не тащим время через параметр повсюду: Last activity vs now
     idle_s = time.time() - human_presence.last_activity()
     if idle_s < float(c["idle_minutes"]) * 60:
         return False
@@ -133,6 +131,10 @@ def ensure(conn) -> str | None:
     tid = model.create_task(conn, owner="agent", workdir=wd, goal=goal,
                             project_id="night-sentinel")
     _stamp_contract(conn, tid, c)
+    # draft -> ready немедленно (предикат уже в контракте): «вечная» задача не
+    # требует продюсера; guards отработают штатно, wake.notify() разбудит тикер.
+    from . import transitions
+    transitions.transition(conn, tid, "ready", basis="night-sentinel ensure")
     perm = model.get_permission(conn, wd)
     if not perm.get("enabled"):
         # Автономия только этого служебного скоупа; источник 'reconcile' =
