@@ -469,6 +469,12 @@ def activate_dependencies(project_root: Path) -> None:
     """
     import sys
 
+    if os.environ.get("HERMES_ACT_DEBUG"):
+        import traceback
+        with open(os.environ["HERMES_ACT_DEBUG"], "a") as _dbg:
+            _dbg.write(f"\n=== ACT pid={os.getpid()} root={project_root} prefix={sys.prefix}\n")
+            _dbg.write("".join(traceback.format_stack()[-6:-1]))
+
     state = install_state_dir(project_root)
     if state.is_dir():
         from hermes_cli.runtime_state import runtime_lock, recover_publication, lease_generation
@@ -489,6 +495,9 @@ def activate_dependencies(project_root: Path) -> None:
                 environment, release = current, lease_generation(current)
             selected = site_packages(environment)
             if not selected.is_dir() and not runtime_facts_path(project_root).is_file():
+                if os.environ.get("HERMES_ACT_DEBUG"):
+                    with open(os.environ["HERMES_ACT_DEBUG"], "a") as _dbg:
+                        _dbg.write(f"EARLY-RETURN locked-path: selected={selected}\n")
                 return
     else:
         # Sealed payloads still select once, before imports.
