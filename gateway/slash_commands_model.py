@@ -466,16 +466,24 @@ class GatewayModelCommandsMixin:
                 persist_global=ctx.persist_global and global_error is None)
         return reply + ("\n" + t("gateway.model.local_next_turn") if live is not None else "")
 
-    async def _send_model_picker(self, event: MessageEvent, source, adapter, session_key: str, listing_kwargs: dict, on_model_selected) -> bool:
+    async def _send_model_picker(
+        self, event: MessageEvent, source, adapter, session_key: str, listing_kwargs: dict,
+        on_model_selected, providers_override: Optional[list] = None,
+    ) -> bool:
         """Send the interactive /model picker; False when nothing was sent (text fallback). *source*
-        is session-key-normalized so the picker's thread metadata lands where the next turn reads."""
+        is session-key-normalized so the picker's thread metadata lands where the next turn reads.
+        ``providers_override`` lets the provider-only path show ids probed live off its endpoint.
+        """
         from hermes_cli.model_switch_providers import list_picker_providers
-        try:  # off-loop: listing still reads config/disk cache synchronously (#41289)
-            providers = await asyncio.to_thread(
-                list_picker_providers, max_models=50, include_moa=True, **listing_kwargs
-            )
-        except Exception:
-            providers = []
+        if providers_override is not None:
+            providers = providers_override
+        else:
+            try:  # off-loop: listing still reads config/disk cache synchronously (#41289)
+                providers = await asyncio.to_thread(
+                    list_picker_providers, max_models=50, include_moa=True, **listing_kwargs
+                )
+            except Exception:
+                providers = []
         if not providers:
             return False
         result = await adapter.send_model_picker(
@@ -486,6 +494,62 @@ class GatewayModelCommandsMixin:
             metadata=self._thread_metadata_for_source(source, self._reply_anchor_for_event(event)),
         )
         return bool(result.success)
+
+    async def _provider_only_picker(
+        self, event: MessageEvent, ctx: _ModelSwitchContext, provider_arg: str, profile_home
+    ) -> tuple[bool, Optional[str]]:
+        """rtx5000-agent 29.12 (Вл): ``/model --provider <p>`` on a local endpoint with
+        several loaded models: offer those LIVE ids instead of failing with "specify a model".
+
+        Returns ``(handled, reply)``: ``(True, "")`` = picker sent, ``(True, text)`` = text
+        fallback, ``(False, None)`` = 0/1 model, let switch_model keep its normal path.
+        A typed model name never reaches this helper.
+        """
+        from hermes_cli.model_switch import resolve_provider_full
+        from hermes_cli.runtime_provider import _list_local_model_ids
+
+        pdef = resolve_provider_full(provider_arg, ctx.user_provs, ctx.custom_provs)
+        if pdef is None or not pdef.base_url:
+            return False, None  # unknown/no-endpoint provider: switch_model reports its normal error
+        ids = await asyncio.to_thread(_list_local_model_ids, pdef.base_url)
+        if len(ids) < 2:
+            return False, None  # 0/1: unchanged auto-detect path in switch_model()
+        shown = ids[:10]  # Matrix picker has exactly 10 reactions (1-9, 🔟)
+        lines = [f"**{pdef.name}**: {len(ids)} моделей на {pdef.base_url} — выбери одну:"]
+        lines.extend(f"  {i}. `/model {mid} --provider {provider_arg}`" for i, mid in enumerate(shown, 1))
+        if len(ids) > len(shown):
+            lines.append(f"  … и ещё {len(ids) - len(shown)}; полный список: `/model --provider {provider_arg}`")
+        if ctx.one_turn:  # picker commits session-wide; --once must stay explicit
+            return True, "\n".join(lines)
+        adapter = self._delivery_adapter_for(ctx.source)  # type: ignore[attr-defined]
+        if adapter is None or getattr(type(adapter), "send_model_picker", None) is None:
+            return True, "\n".join(lines)
+        providers = [{"slug": pdef.id, "name": pdef.name, "models": shown,
+                      "total_models": len(ids), "api_url": pdef.base_url}]
+
+        async def _picker_switch(model_id: str, provider_slug: str) -> str:
+            result, error = await self._perform_model_switch(
+                ctx, model_id, provider_slug or provider_arg, event.source)
+            if error is not None:
+                return error
+            return await self._commit_model_switch(result, ctx, source=event.source, picker=True)
+
+        async def _on_model_selected(_chat_id: str, model_id: str, provider_slug: str) -> str:
+            if profile_home is None:
+                return await _picker_switch(model_id, provider_slug)
+            from gateway.run import _profile_runtime_scope
+            with _profile_runtime_scope(profile_home):
+                return await _picker_switch(model_id, provider_slug)
+
+        listing_kwargs = dict(
+            current_provider=ctx.current_provider, current_base_url=ctx.current_base_url,
+            current_model=ctx.current_model, user_providers=ctx.user_provs,
+            custom_providers=ctx.custom_provs, excluded_providers=ctx.excluded_provs,
+            non_blocking_catalogs=True, probe_custom_providers=False, probe_current_custom_provider=False)
+        sent = await self._send_model_picker(
+            event, ctx.source, adapter, ctx.session_key, listing_kwargs, _on_model_selected,
+            providers_override=providers)
+        return True, (None if sent else "\n".join(lines))
 
     async def _model_listing_reply(
         self, event: MessageEvent, ctx: _ModelSwitchContext, profile_home
@@ -623,6 +687,11 @@ class GatewayModelCommandsMixin:
         if request.is_reset:
             return await self._handle_model_reset(event, ctx)
         ctx.apply_override(self._session_model_overrides.get(session_key, {}))
+        if request.explicit_provider and not request.target and not request.is_reset:
+            handled, reply = await self._provider_only_picker(
+                event, ctx, request.explicit_provider, profile_home)
+            if handled:
+                return reply
         if not request.target and not request.explicit_provider:
             return await self._model_listing_reply(event, ctx, profile_home)
         result, error = await self._perform_model_switch(ctx, request.target, request.explicit_provider, source)
