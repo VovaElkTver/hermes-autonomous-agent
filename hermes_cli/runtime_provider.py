@@ -507,19 +507,27 @@ def _finalize_base_url(provider: str, api_mode: str, base_url: str) -> str:
 
 def _auto_detect_local_model(base_url: str) -> str:
     """Query a local server for its model name when only one model is loaded."""
+    models = _list_local_model_ids(base_url)
+    return models[0] if len(models) == 1 else ""
+
+
+def _list_local_model_ids(base_url: str) -> list[str]:
+    """rtx5000-agent 29.12 (Вл): all ids a local /v1/models advertises, for choice prompts.
+
+    Shared with ``_auto_detect_local_model`` so the one-model path keeps its exact
+    old behaviour; a failed/empty probe stays an empty list, never an exception.
+    """
     if not base_url:
-        return ""
+        return []
     try:
         import requests
         url = base_url.rstrip("/")
         resp = requests.get((url if url.endswith("/v1") else url + "/v1") + "/models", timeout=(2, 3))
         if resp.ok:
-            models = resp.json().get("data", [])
-            if len(models) == 1 and models[0].get("id", ""):
-                return models[0]["id"]
+            return [str(m["id"]) for m in resp.json().get("data", []) if isinstance(m, dict) and m.get("id")]
     except Exception as exc:
         logger.debug("Auto-detect model from %s failed: %s", base_url, exc)
-    return ""
+    return []
 
 
 def _get_model_config() -> dict[str, Any]:
