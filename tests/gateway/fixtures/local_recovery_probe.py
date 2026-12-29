@@ -89,7 +89,10 @@ def daemon(root, home, env, *, barrier, fixture='local_recovery_daemon.py'):
     with (home / ('first.log' if barrier else 'restart.log')).open('w+') as log:
         proc = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + 120
+            # 300 s: a fresh data root pays a full borrowed-home dependency sync before its
+            # first READY (~2 min floor measured on this host, more under CPU contention);
+            # every later boot in the same home reuses the committed generation and is fast.
+            deadline = time.monotonic() + 300
             desc = {}
             while proc.poll() is None and time.monotonic() < deadline:
                 try:

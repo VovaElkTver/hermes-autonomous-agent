@@ -89,7 +89,10 @@ def _run_gateway_import(
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
+        # 240 s: the import boots the PM bootstrap, and a fresh HERMES_HOME pays a full
+        # borrowed-home dependency sync first (~2 min floor on loaded hosts). The asserted
+        # contract is the bridge's authority ordering, not machine speed.
+        timeout=240,
         check=False,
     )
     if result.returncode != 0:

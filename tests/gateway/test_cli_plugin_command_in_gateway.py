@@ -346,7 +346,10 @@ def test_a_command_a_plugin_reload_removed_is_dispatched_again(tmp_path, monkeyp
                 capsys.readouterr()
                 before = typed('/pidprobe'), typed('/pptwin')
                 if unload == 'disable':
-                    config = json.loads((home / 'config.yaml').read_text())
+                    # The daemon's boot-time config migration may have rewritten the file from our
+                    # JSON seed into schema-dumped YAML; format is an implementation detail.
+                    import hermes_yaml as _yaml
+                    config = _yaml.safe_load((home / 'config.yaml').read_text(encoding='utf-8'))
                     config['plugins'].update(enabled=[], disabled=['probe-cmd'])
                     (home / 'config.yaml').write_text(json.dumps(config))
                 else:

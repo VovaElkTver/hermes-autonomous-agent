@@ -40,7 +40,7 @@ def _run(tmp_path, mode, platform="this platform"):
     result = subprocess.run(
         [sys.executable, str(root / "tests/gateway/fixtures/webapp_listener_peer.py"), mode, str(port), str(dist),
          platform],
-        cwd=root, env=env, capture_output=True, text=True, timeout=120, check=False)
+        cwd=root, env=env, capture_output=True, text=True, timeout=300, check=False)
     receipt = home / "receipt.json"
     assert result.returncode == 0, result.stdout + result.stderr + (receipt.read_text() if receipt.exists() else "")
     return port, json.loads(receipt.read_text())
