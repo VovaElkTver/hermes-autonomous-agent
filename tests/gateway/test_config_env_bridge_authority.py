@@ -80,6 +80,10 @@ def _run_gateway_import(
         "SYSTEMROOT",
         "TEMP",
         "TMP",
+        # conftest pins this for the test process; without it in the child, importing
+        # gateway in a fresh HERMES_HOME boots the PM bootstrap and pays a borrowed-home
+        # dependency sync (uv) per test instead of reading the contract under test.
+        "HERMES_DISABLE_LAZY_INSTALLS",
     ):
         if k in os.environ and k not in env:
             env[k] = os.environ[k]

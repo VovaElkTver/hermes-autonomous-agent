@@ -52,7 +52,13 @@ CHILD_ENV_KEYS = ('PATH', 'LANG', 'TZ', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', '
 
 
 def child_env():
-    return {k: os.environ[k] for k in CHILD_ENV_KEYS if k in os.environ}
+    env = {k: os.environ[k] for k in CHILD_ENV_KEYS if k in os.environ}
+    # conftest sets this for the pytest process so tests never trigger dependency
+    # installs; the child gateway import runs in a fresh HERMES_HOME, and without the
+    # flag it inherits lazy installs enabled and syncs dependencies on every launch.
+    if value := os.environ.get("HERMES_DISABLE_LAZY_INSTALLS"):
+        env["HERMES_DISABLE_LAZY_INSTALLS"] = value
+    return env
 
 
 async def rpc(ws, method, **params):
