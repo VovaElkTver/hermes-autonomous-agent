@@ -147,35 +147,53 @@ def handle_claim_invalidate(args: dict, **_kw) -> str:
 
 
 def handle_evidence_auto(args: dict, **_kw) -> str:
-    """Record measurement with AUTO-captured provenance from live system.
+    """Record evidence with AUTO-captured provenance from the live system.
 
-    Unlike evidence_record (agent-declared), this pulls container/image/model
-    facts from `docker inspect` at record time — the agent cannot mis-remember
-    what was mounted. If no container is running, records with provenance=absent
-    and marks the entry as unverified.
+    Two capture modes (both recorded at call time, so the agent cannot
+    mis-remember the result):
+      * ``container`` — docker inspect (image/mounts), for inference containers;
+      * ``command`` — a shell command (e.g. ``curl -s :8102/health``, ``test -e``,
+        ``systemctl is-active``, ``git rev-parse``): its rc and output tail are
+        stored as provenance; rc==0 → status active, else unverified.
+    With neither, the entry is recorded unverified (provenance=absent).
     """
     import subprocess
-    container = args.get("container", "qwen435")
+    container = str(args.get("container") or "").strip()
+    command = str(args.get("command") or "").strip()
     summary = args.get("summary", "")
     params = args.get("params", {})
 
-    provenance = {"container": container, "source": "auto-captured"}
-    try:
-        out = subprocess.check_output(
-            ["docker", "inspect", container,
-             "--format", "Image={{.Config.Image}} Mounts={{range .Mounts}}{{.Source}};{{end}}"],
-            stderr=subprocess.DEVNULL, timeout=10
-        ).decode().strip()
-        for line in out.split("\n"):
-            if line.startswith("Image="):
-                provenance["image"] = line.split("=", 1)[1]
-            elif line.startswith("Mounts="):
-                # Q2e: host mount paths, NOT a model name — honest key, split
-                # on the explicit delimiter (the old format concatenated
-                # sources without separator and mislabelled them "model").
-                provenance["mounts"] = [m for m in line.split("=", 1)[1].split(";") if m]
-    except Exception:
-        provenance["source"] = "absent"
+    provenance: dict = {"source": "absent"}
+    if container:
+        provenance["container"] = container
+        try:
+            out = subprocess.check_output(
+                ["docker", "inspect", container,
+                 "--format", "Image={{.Config.Image}} Mounts={{range .Mounts}}{{.Source}};{{end}}"],
+                stderr=subprocess.DEVNULL, timeout=10
+            ).decode().strip()
+            provenance["source"] = "auto-captured"
+            for line in out.split("\n"):
+                if line.startswith("Image="):
+                    provenance["image"] = line.split("=", 1)[1]
+                elif line.startswith("Mounts="):
+                    # Q2e: host mount paths, NOT a model name — honest key, split
+                    # on the explicit delimiter (the old format concatenated
+                    # sources without separator and mislabelled them "model").
+                    provenance["mounts"] = [m for m in line.split("=", 1)[1].split(";") if m]
+        except Exception:
+            provenance["source"] = "absent"
+    elif command:
+        provenance["command"] = command
+        try:
+            r = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=15)
+            provenance["exit_code"] = r.returncode
+            provenance["stdout_tail"] = (r.stdout or "")[-400:]
+            provenance["stderr_tail"] = (r.stderr or "")[-200:]
+            provenance["source"] = "auto-captured" if r.returncode == 0 else "command-failed"
+        except Exception as exc:
+            provenance["error"] = str(exc)[:200]
+            provenance["source"] = "command-failed"
 
     graph = _load()
     eid = f"ev-{_uid()}"
@@ -194,30 +212,53 @@ def handle_evidence_auto(args: dict, **_kw) -> str:
 TOOLS = [
     ("evidence_auto", {
         "type": "object",
+        "description": (
+            "Record evidence (доказательство/замер) for the claim-basis graph and return an evidence_id. "
+            "AUTO-captures provenance: pass `container` (docker inspect: image/mounts) or `command` "
+            "(shell read-back: curl -s :8102/health, test -e FILE, systemctl is-active UNIT, git rev-parse) "
+            "— the command's exit code and output tail are stored; rc==0 → status active, else unverified. "
+            "Use before claim_record to back a decision with evidence; without container/command the "
+            "entry is recorded unverified."
+        ),
         "properties": {
-            "container": {"type": "string", "description": "Container name to inspect (default: qwen435)."},
-            "summary": {"type": "string", "description": "What was measured."},
-            "params": {"type": "object", "description": "Measurement parameters (tok/s, ttft, etc)."},
+            "container": {"type": "string", "description": "Optional docker container name to inspect for provenance."},
+            "command": {"type": "string", "description": "Optional shell command whose exit code/output are captured as provenance (e.g. 'curl -s http://127.0.0.1:8102/health')."},
+            "summary": {"type": "string", "description": "What was measured/checked (что проверено)."},
+            "params": {"type": "object", "description": "Optional facts: tok/s, ttft, ports, paths, counts."},
         },
     }, handle_evidence_auto, "📸"),
     ("claim_record", {
         "type": "object",
+        "description": (
+            "Record a claim — a decision or утверждение — linked to evidence_id(s) in the claim-basis "
+            "evidence graph; returns claim_id and status (confirmed if all basis evidence is active, "
+            "else under_review). Use after evidence_auto; summary must state what was decided/claimed."
+        ),
         "properties": {
             "basis": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "List of evidence IDs this claim is based on (from evidence_auto).",
             },
-            "summary": {"type": "string", "description": "What was decided/claimed."},
+            "summary": {"type": "string", "description": "What was decided/claimed (утверждение/решение)."},
         },
         "required": ["basis", "summary"],
     }, handle_claim_record, "📌"),
     ("claim_check", {
         "type": "object",
+        "description": (
+            "Verify the claim-basis graph: check all confirmed claims against their evidence status "
+            "(проверка утверждений/claims), mark stale ones under_review and report already flagged "
+            "claims. Use as a read-back before a final report or when facts may have changed."
+        ),
         "properties": {},
     }, handle_claim_check, "🔍"),
     ("claim_invalidate", {
         "type": "object",
+        "description": (
+            "Invalidate an evidence_id (опровергнуть доказательство): marks it invalidated and moves all "
+            "claims based on it to under_review; returns the affected claim ids."
+        ),
         "properties": {
             "evidence_id": {"type": "string", "description": "Evidence ID that was overturned."},
         },

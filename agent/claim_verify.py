@@ -194,6 +194,8 @@ def build_claim_nudge(agent: Any, final_response: Any, messages: list[dict[str, 
             + "; ".join(lines)
             + ". Сделай read-back (test -e / git ls-remote / systemctl is-active / чтение "
             "изменённого состояния), поправь формулировки по факту или сними утверждения. "
+            "Подкреплённое доказательство можно зафиксировать в claim-basis: evidence_auto "
+            "(command/container) → claim_record → claim_check. "
             "Напоминание однократное за ход; статус понижается только тобой, не гейтом."
         )
     except Exception:  # deliberate boundary — claim probe must never break the turn
