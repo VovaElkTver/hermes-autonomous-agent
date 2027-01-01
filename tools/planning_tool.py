@@ -57,8 +57,8 @@ def plan_multistage(args: dict, parent_agent=None) -> str:
 PLAN_MULTISTAGE_SCHEMA = {
     "name": "plan_multistage",
     "description": (
-        "Run the five-pass planning pipeline (contract → research → strategy → plan → review) "
-        "for a non-trivial task. Returns a status plus artifact refs and, on success, the "
+        "Run the five-pass plan pipeline (contract, research, strategy, plan, review). "
+        "For a non-trivial task: returns a status plus artifact refs and, on success, the "
         "reviewed plan. Planning only — no implementation. A plan with acceptance criteria may "
         "be enqueued/delegated only after a cold 'egm-implementation-readiness' review passes "
         "go/no-go (no-go = rework, blocks enqueue); upstream of that, a standalone cheap "
